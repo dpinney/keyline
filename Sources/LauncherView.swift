@@ -354,9 +354,22 @@ struct LauncherView: View {
                         .buttonStyle(.borderedProminent)
                 }
             } else if model.source == .safari && model.safariCount == 0 {
+                #if os(macOS)
+                if model.liveSafariHistory {
+                    Text(model.safariBusy ? "Reading Safari history…" : "No Safari history available").font(.headline)
+                    if let message = model.safariLiveMessage {
+                        Text(message).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Enable Safari history search").font(.headline)
+                }
+                #else
                 Text("Import Safari history").font(.headline)
-                Button("Open settings") { showSettings = true }
-                    .buttonStyle(.borderedProminent)
+                #endif
+                if !model.safariBusy {
+                    Button("Open settings") { showSettings = true }
+                        .buttonStyle(.borderedProminent)
+                }
             } else if model.source == .contacts && !model.contactsAllowed {
                 Text("Enable Contacts search").font(.headline)
                 Button("Allow Contacts access") { Task { await model.enableContacts() } }

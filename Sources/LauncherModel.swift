@@ -33,6 +33,11 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var mailMessage: String?
     @Published private(set) var safariCount = 0
     @Published private(set) var safariBusy = false
+    #if os(macOS)
+    @Published private(set) var liveSafariHistory = UserDefaults.standard.bool(forKey: "liveSafariHistory")
+    @Published private(set) var safariLiveMessage: String?
+    @Published private(set) var safariNeedsPermission = false
+    #endif
     @Published private(set) var appShortcuts = ApplicationSource.loadShortcuts()
     @Published private(set) var folderNames: [String] = []
     @Published private(set) var folderWarning: String?
@@ -63,6 +68,10 @@ final class LauncherModel: ObservableObject {
     private var appItems: [SearchItem] = []
     private var mailItems: [SearchItem] = []
     private var safariItems: [SearchItem] = []
+    #if os(macOS)
+    private let safariLive = SafariLiveHistorySource()
+    private var safariLastChecked: ContinuousClock.Instant?
+    #endif
     private var mailRefreshedAt: Date?
     private var appRefreshRevision = 0
     private var folderItems: [SearchItem] = []
@@ -137,7 +146,7 @@ final class LauncherModel: ObservableObject {
         await rebuild()
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
-        async let restoreSafari: Void = restoreSafariHistory()
+        async let restoreSafari: Void = startSafariHistory()
         await refreshAppleSources()
         await restore
         await restoreMail
@@ -324,34 +333,47 @@ final class LauncherModel: ObservableObject {
     }
 
     func importSafariHistory(_ url: URL) async {
+        #if os(macOS)
+        guard !liveSafariHistory else { return }
+        #endif
         guard !safariBusy else { return }
         safariBusy = true
         defer { safariBusy = false }
         do {
             let source = safari
-            safariItems = try await Task.detached(priority: .userInitiated) {
+            let items = try await Task.detached(priority: .userInitiated) {
                 try source.importHistory(url: url)
             }.value
-            safariCount = safariItems.count
-            await rebuild()
+            await applySafariItems(items)
         } catch {
             actionError = error.localizedDescription
         }
     }
 
     func clearSafariHistory() async {
+        #if os(macOS)
+        guard !liveSafariHistory else { return }
+        #endif
         guard !safariBusy else { return }
         safariBusy = true
         defer { safariBusy = false }
         do {
             let source = safari
             try await Task.detached { try source.clear() }.value
-            safariItems = []
-            safariCount = 0
-            await rebuild()
+            await applySafariItems([])
         } catch {
             actionError = error.localizedDescription
         }
+    }
+
+    private func startSafariHistory() async {
+        #if os(macOS)
+        if liveSafariHistory {
+            await refreshLiveSafariHistory()
+            return
+        }
+        #endif
+        await restoreSafariHistory()
     }
 
     private func restoreSafariHistory() async {
@@ -360,13 +382,53 @@ final class LauncherModel: ObservableObject {
         defer { safariBusy = false }
         do {
             let source = safari
-            safariItems = try await Task.detached { try source.load() }.value
-            safariCount = safariItems.count
-            if !safariItems.isEmpty { await rebuild() }
+            let items = try await Task.detached { try source.load() }.value
+            await applySafariItems(items)
         } catch {
+            await applySafariItems([])
             actionError = error.localizedDescription
         }
     }
+
+    private func applySafariItems(_ items: [SearchItem]) async {
+        guard safariItems != items else { return }
+        safariItems = items
+        safariCount = items.count
+        await rebuild()
+    }
+
+    #if os(macOS)
+    func setLiveSafariHistory(_ enabled: Bool) async {
+        guard !safariBusy, liveSafariHistory != enabled else { return }
+        liveSafariHistory = enabled
+        UserDefaults.standard.set(enabled, forKey: "liveSafariHistory")
+        safariLastChecked = nil
+        safariLiveMessage = nil
+        safariNeedsPermission = false
+        await startSafariHistory()
+    }
+
+    func refreshLiveSafariHistory(force: Bool = false) async {
+        guard liveSafariHistory, !safariBusy else { return }
+        let now = ContinuousClock.now
+        if !force, let safariLastChecked, now - safariLastChecked < .seconds(2) { return }
+        safariLastChecked = now
+        safariBusy = true
+        defer { safariBusy = false }
+        do {
+            let reader = safariLive
+            let snapshot = try await Task.detached(priority: .utility) { try reader.load() }.value
+            safariLiveMessage = snapshot.warning.map { "Some Safari history is unavailable. \($0.localizedDescription)" }
+            safariNeedsPermission = snapshot.warning == .permissionDenied
+            await applySafariItems(snapshot.items)
+        } catch {
+            let issue = error as? SafariLiveHistorySource.ReadError
+            safariNeedsPermission = issue == .permissionDenied
+            safariLiveMessage = error.localizedDescription
+            if issue != .databaseBusy { await applySafariItems([]) }
+        }
+    }
+    #endif
 
     func enableCalendar() async {
         do {

@@ -8,9 +8,14 @@ let package = Package(
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20"),
     ],
     targets: [
+        .systemLibrary(name: "CSQLite", path: "System/CSQLite", pkgConfig: "sqlite3",
+                       providers: [.apt(["libsqlite3-dev"])]),
         .target(
             name: "KeylineCore",
-            dependencies: [.product(name: "ZIPFoundation", package: "zipfoundation")],
+            dependencies: [
+                .product(name: "ZIPFoundation", package: "zipfoundation"),
+                .target(name: "CSQLite", condition: .when(platforms: [.linux])),
+            ],
             path: "Sources",
             exclude: [
                 "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
@@ -19,9 +24,12 @@ let package = Package(
             ],
             sources: [
                 "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift",
-                "IMAPProtocol.swift", "SafariHistorySource.swift",
+                "IMAPProtocol.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift",
             ]
         ),
-        .testTarget(name: "KeylineCoreTests", dependencies: ["KeylineCore"]),
+        .testTarget(name: "KeylineCoreTests", dependencies: [
+            "KeylineCore",
+            .target(name: "CSQLite", condition: .when(platforms: [.linux])),
+        ]),
     ]
 )

@@ -4,13 +4,13 @@ import Foundation
 import ZIPFoundation
 #endif
 
-/// Imports a snapshot of Safari's exported history. The app never opens Safari's private database.
+/// Imports a snapshot of Safari's exported history and normalizes Safari visits for search.
 struct SafariHistorySource: Sendable {
     private static let maxJSONBytes = 24 * 1_024 * 1_024
     private static let maxArchiveBytes = 64 * 1_024 * 1_024
     private static let maxExpandedBytes = 64 * 1_024 * 1_024
     private static let maxArchiveEntries = 512
-    private static let maxRows = 20_000
+    static let maxRows = 20_000
 
     private let directory: URL?
 
@@ -159,7 +159,7 @@ struct SafariHistorySource: Sendable {
         #endif
     }
 
-    private func historyRows(in data: Data) throws -> [ExportRow]? {
+    private func historyRows(in data: Data) throws -> [Visit]? {
         do {
             return try JSONDecoder().decode(ExportEnvelope.self, from: data).history
         } catch let error as ImportError {
@@ -169,7 +169,7 @@ struct SafariHistorySource: Sendable {
         }
     }
 
-    private func merge(_ rows: [ExportRow], into byURL: inout [String: Record]) throws {
+    func merge(_ rows: [Visit], into byURL: inout [String: Record]) throws {
         for (index, row) in rows.enumerated() {
             if index.isMultiple(of: 128) { try Task.checkCancellation() }
             guard let text = row.url, text.utf8.count <= 8_192,
@@ -200,7 +200,7 @@ struct SafariHistorySource: Sendable {
         }
     }
 
-    private func mostRecent(_ records: [String: Record]) -> [Record] {
+    func mostRecent(_ records: [String: Record]) -> [Record] {
         Array(records.values.sorted { lhs, rhs in
             if lhs.lastVisitMicroseconds != rhs.lastVisitMicroseconds {
                 return lhs.lastVisitMicroseconds > rhs.lastVisitMicroseconds
@@ -209,7 +209,7 @@ struct SafariHistorySource: Sendable {
         }.prefix(Self.maxRows))
     }
 
-    private func searchItems(from records: [Record]) -> [SearchItem] {
+    func searchItems(from records: [Record]) -> [SearchItem] {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
@@ -237,14 +237,14 @@ struct SafariHistorySource: Sendable {
         return String(value, radix: 16)
     }
 
-    private struct Record: Codable {
+    struct Record: Codable {
         let url: URL
         let title: String
         let lastVisitMicroseconds: Int64
     }
 
     private struct ExportEnvelope: Decodable {
-        let history: [ExportRow]?
+        let history: [Visit]?
 
         private enum CodingKeys: String, CodingKey {
             case metadata, history
@@ -260,7 +260,7 @@ struct SafariHistorySource: Sendable {
                 return
             }
             do {
-                history = try container.decode([ExportRow].self, forKey: .history)
+                history = try container.decode([Visit].self, forKey: .history)
             } catch {
                 throw ImportError.damagedHistory
             }
@@ -277,7 +277,7 @@ struct SafariHistorySource: Sendable {
         }
     }
 
-    private struct ExportRow: Decodable {
+    struct Visit: Decodable {
         let url: String?
         let title: String?
         let lastVisitMicroseconds: Int64?
@@ -285,6 +285,12 @@ struct SafariHistorySource: Sendable {
         enum CodingKeys: String, CodingKey {
             case url, title
             case lastVisitMicroseconds = "time_usec"
+        }
+
+        init(url: String, title: String?, lastVisitMicroseconds: Int64) {
+            self.url = url
+            self.title = title
+            self.lastVisitMicroseconds = lastVisitMicroseconds
         }
 
         init(from decoder: any Decoder) throws {

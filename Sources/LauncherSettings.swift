@@ -197,23 +197,63 @@ struct LauncherSettings: View {
 
     private var safari: some View {
         Section("Safari History") {
-            if model.safariCount > 0 {
-                Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
-            }
-            Button("Import Safari history", systemImage: "square.and.arrow.down") {
-                importType = .safari
-                showingImporter = true
-            }
+            #if os(macOS)
+            Toggle("Search live Safari history", isOn: Binding(
+                get: { model.liveSafariHistory },
+                set: { enabled in Task { await model.setLiveSafariHistory(enabled) } }
+            ))
             .disabled(model.safariBusy)
-            Text("Export History from Safari and select its ZIP or History.json.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if model.safariCount > 0 {
-                Button("Clear imported history", role: .destructive) {
-                    Task { await model.clearSafariHistory() }
+
+            if model.liveSafariHistory {
+                if model.safariBusy && model.safariCount == 0 && model.safariLiveMessage == nil {
+                    ProgressView("Reading Safari history").controlSize(.small)
+                } else if model.safariCount > 0 || model.safariLiveMessage == nil {
+                    Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
+                }
+                if let message = model.safariLiveMessage {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.safariNeedsPermission,
+                   let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                    Link("Open Full Disk Access settings", destination: settings)
+                    Text("Add Keyline.app in Privacy & Security. If macOS offers folder-specific access, select Safari’s history folders.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Refresh Safari history", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshLiveSafariHistory(force: true) }
                 }
                 .disabled(model.safariBusy)
+            } else {
+                Text("Read Safari’s current history on this Mac. macOS may ask you to grant Full Disk Access.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                safariImport
             }
+            #else
+            safariImport
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var safariImport: some View {
+        if model.safariCount > 0 {
+            Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
+        }
+        Button("Import Safari history", systemImage: "square.and.arrow.down") {
+            importType = .safari
+            showingImporter = true
+        }
+        .disabled(model.safariBusy)
+        Text("Export History from Safari and select its ZIP or History.json.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        if model.safariCount > 0 {
+            Button("Clear imported history", role: .destructive) {
+                Task { await model.clearSafariHistory() }
+            }
+            .disabled(model.safariBusy)
         }
     }
 

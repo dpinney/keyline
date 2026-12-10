@@ -23,6 +23,7 @@ struct KeylineApp: App {
                 .background(MacLauncherWindow(launcher: launcher, id: "launcher"))
                 .onReceive(NotificationCenter.default.publisher(for: .keylineLauncherDidShow)) { _ in
                     model.refocus()
+                    Task { await model.refreshLiveSafariHistory() }
                 }
         }
         .defaultSize(width: 600, height: 515)
@@ -88,6 +89,19 @@ private struct LauncherLifecycle: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in
                 Task { await model.reloadContacts() }
             }
+        #if os(macOS)
+            .task(id: scenePhase == .active && model.liveSafariHistory) {
+                guard scenePhase == .active, model.liveSafariHistory else { return }
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(15))
+                    } catch {
+                        return
+                    }
+                    await model.refreshLiveSafariHistory()
+                }
+            }
+        #endif
         #if os(iOS)
             .onReceive(NotificationCenter.default.publisher(for: .showKeyline)) { _ in show() }
         #endif
