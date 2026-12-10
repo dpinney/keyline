@@ -57,16 +57,28 @@ final class SafariLiveHistoryTests: XCTestCase {
                     PRAGMA journal_mode=WAL;
                     INSERT INTO history_items VALUES (1, 'https://example.com/report');
                     INSERT INTO history_visits VALUES (1, 1, 724692800, 'Saved report');
+                    PRAGMA wal_checkpoint(TRUNCATE);
                     """)
             }
             let manager = FileManager.default
+            // Apple’s SQLite can retain the empty sidecars after the last connection closes.
+            let wal = location.path + "-wal"
+            if manager.fileExists(atPath: wal) {
+                let attributes = try manager.attributesOfItem(atPath: wal)
+                let size = try XCTUnwrap(attributes[.size] as? NSNumber)
+                guard size.intValue == 0 else { return XCTFail("The fixture WAL was not fully checkpointed") }
+                try manager.removeItem(atPath: wal)
+            }
+            let sharedMemory = location.path + "-shm"
+            if manager.fileExists(atPath: sharedMemory) { try manager.removeItem(atPath: sharedMemory) }
+
             let parent = location.deletingLastPathComponent().path
             try manager.setAttributes([.posixPermissions: 0o400], ofItemAtPath: location.path)
             try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: parent)
             defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent) }
-            XCTAssertFalse(manager.fileExists(atPath: location.path + "-wal"))
+            XCTAssertFalse(manager.fileExists(atPath: wal))
             XCTAssertEqual(try source.load().items.map(\.title), ["Saved report"])
-            XCTAssertFalse(manager.fileExists(atPath: location.path + "-wal"))
+            XCTAssertFalse(manager.fileExists(atPath: wal))
         }
     }
 
