@@ -1,7 +1,7 @@
 import Foundation
 
 enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
-    case drive, files, calendar, contacts, reminders, apps, bookmark, sample
+    case drive, files, calendar, contacts, reminders, apps, mail, safari, bookmark, sample
 
     var title: String {
         switch self {
@@ -11,6 +11,8 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .contacts: "Contacts"
         case .reminders: "Reminders"
         case .apps: "Apps"
+        case .mail: "Mail"
+        case .safari: "Safari History"
         case .bookmark: "Bookmarks"
         case .sample: "Demo"
         }

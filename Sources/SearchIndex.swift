@@ -65,11 +65,13 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     func forCloudSync() -> Self {
-        // Contacts identifiers are device-specific. Their learned queries may
-        // contain phone numbers or email addresses even when entered under All.
+        // Learned queries may contain private identifiers even under All.
+        func staysOnDevice(_ id: String) -> Bool {
+            ["contact:", "mail:", "safari:"].contains(where: id.hasPrefix)
+        }
         var copy = self
-        copy.countsByItem = countsByItem.filter { !$0.key.hasPrefix("contact:") }
-        copy.preferences = preferences.filter { !$0.value.itemID.hasPrefix("contact:") }
+        copy.countsByItem = countsByItem.filter { !staysOnDevice($0.key) }
+        copy.preferences = preferences.filter { !staysOnDevice($0.value.itemID) }
         return copy
     }
 

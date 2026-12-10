@@ -88,10 +88,14 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(index.search("work", source: .contacts), [])
     }
 
-    func testCloudLearningKeepsContactQueriesOnTheDevice() {
+    func testCloudLearningKeepsPrivateSourceQueriesOnTheDevice() {
         let person = item("Jane", id: "contact:jane", source: .contacts)
+        let message = item("Invoice", id: "mail:account:17", source: .mail)
+        let visit = item("Portal", id: "safari:private-page", source: .safari)
         let document = item("Quarterly Plan")
         var usage = SearchUsage()
+        usage.recordOpen(message, query: "private invoice", source: .mail)
+        usage.setPreferred(visit, for: "internal portal")
         usage.recordOpen(person, query: "jane@example.com")
         usage.setPreferred(person, for: "jane", source: .contacts)
         usage.recordOpen(document, query: "qp")
@@ -101,6 +105,9 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertNil(portable.preferredID(for: "jane@example.com"))
         XCTAssertNil(portable.preferredID(for: "jane", source: .contacts))
         XCTAssertEqual(portable.openCount(for: person), 0)
+        XCTAssertNil(portable.preferredID(for: "private invoice", source: .mail))
+        XCTAssertNil(portable.preferredID(for: "internal portal"))
+        XCTAssertEqual(portable.openCount(for: message), 0)
         XCTAssertEqual(portable.preferredID(for: "qp"), document.id)
     }
 

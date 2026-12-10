@@ -17,6 +17,8 @@ struct LauncherSettings: View {
     @State private var appName = ""
     @State private var appDestination = ""
     @State private var savingApp = false
+    @State private var mailUsername = ""
+    @State private var mailPassword = ""
 
     private var cloudAvailable: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "KeylineICloudLearningEnabled") as? String) == "YES"
@@ -34,6 +36,8 @@ struct LauncherSettings: View {
 
             Form {
                 drive
+                mail
+                safari
                 Section("Apple sources") {
                     Button("Allow Calendar access", systemImage: "calendar") {
                         Task { await model.enableCalendar() }
@@ -130,7 +134,7 @@ struct LauncherSettings: View {
         #endif
         .fileImporter(
             isPresented: $showingImporter,
-            allowedContentTypes: [importType == .learning ? .json : .folder],
+            allowedContentTypes: importType.contentTypes,
             allowsMultipleSelection: false
         ) { result in
             receiveImport(result)
@@ -146,6 +150,70 @@ struct LauncherSettings: View {
             Button("OK") { errorMessage = nil; model.actionError = nil }
         } message: {
             Text(errorMessage ?? model.actionError ?? "")
+        }
+    }
+
+    private var mail: some View {
+        Section("iCloud Mail") {
+            if let username = model.mailUsername {
+                Label(username, systemImage: "envelope")
+                Text("\(model.mailCount.formatted()) inbox messages indexed")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Refresh Inbox", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshMail(force: true) }
+                }
+                .disabled(model.mailBusy)
+                Button("Disconnect Mail", role: .destructive) {
+                    Task { await model.disconnectMail() }
+                }
+                .disabled(model.mailBusy)
+            } else {
+                TextField("iCloud Mail username", text: $mailUsername)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.emailAddress)
+                    #endif
+                    .autocorrectionDisabled()
+                SecureField("App-specific password", text: $mailPassword)
+                Button("Connect iCloud Mail", systemImage: "envelope") {
+                    let account = mailUsername
+                    let password = mailPassword
+                    mailPassword = ""
+                    Task { await model.connectMail(username: account, appPassword: password) }
+                }
+                .disabled(model.mailBusy || mailUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || mailPassword.isEmpty)
+                Link("Create an app-specific password", destination: URL(string: "https://account.apple.com/")!)
+                    .font(.footnote)
+            }
+            if model.mailBusy {
+                ProgressView("Reading iCloud Mail headers").controlSize(.small)
+            }
+            if let message = model.mailMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var safari: some View {
+        Section("Safari History") {
+            if model.safariCount > 0 {
+                Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
+            }
+            Button("Import Safari history", systemImage: "square.and.arrow.down") {
+                importType = .safari
+                showingImporter = true
+            }
+            .disabled(model.safariBusy)
+            Text("Export History from Safari and select its ZIP or History.json.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if model.safariCount > 0 {
+                Button("Clear imported history", role: .destructive) {
+                    Task { await model.clearSafariHistory() }
+                }
+                .disabled(model.safariBusy)
+            }
         }
     }
 
@@ -258,6 +326,8 @@ struct LauncherSettings: View {
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
                 try model.importLearning(bytes)
+            } else if importType == .safari {
+                Task { await model.importSafariHistory(url) }
             } else {
                 let writable = importType == .copyFolder
                 Task { await model.addFolder(url, writable: writable) }
@@ -268,7 +338,15 @@ struct LauncherSettings: View {
     }
 
     private enum ImportType {
-        case folder, copyFolder, learning
+        case folder, copyFolder, learning, safari
+
+        var contentTypes: [UTType] {
+            switch self {
+            case .folder, .copyFolder: [.folder]
+            case .learning: [.json]
+            case .safari: [.json, .zip]
+            }
+        }
     }
 }
 

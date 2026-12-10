@@ -14,6 +14,7 @@ struct LauncherSearchField: NSViewRepresentable {
     let enterFolder: () -> Bool
     let leaveFolder: () -> Bool
     let cancelSend: () -> Bool
+    let preview: () -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -32,6 +33,7 @@ struct LauncherSearchField: NSViewRepresentable {
         context.coordinator.parent = self
         field.placeholderString = placeholder
         field.setAccessibilityLabel(placeholder)
+        field.preview = preview
         if let editor = field.currentEditor() as? NSTextView {
             if !editor.hasMarkedText() && editor.string != text {
                 editor.string = text
@@ -46,9 +48,15 @@ struct LauncherSearchField: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ field: SearchTextField, coordinator: Coordinator) {
+        field.removePreviewMonitor()
+    }
+
     final class SearchTextField: NSTextField {
         var lastFocusRequest: Int?
+        var preview: (() -> Bool)?
         private var pendingFocus = false
+        private var previewMonitor: Any?
 
         func requestFocus() {
             pendingFocus = true
@@ -60,7 +68,30 @@ struct LauncherSearchField: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            removePreviewMonitor()
+            if window != nil {
+                // AppKit sends printable keys to the shared field editor.
+                previewMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    self?.handlePreviewKey(event) == true ? nil : event
+                }
+            }
             if pendingFocus { requestFocus() }
+        }
+
+        func removePreviewMonitor() {
+            guard let previewMonitor else { return }
+            NSEvent.removeMonitor(previewMonitor)
+            self.previewMonitor = nil
+        }
+
+        private func handlePreviewKey(_ event: NSEvent) -> Bool {
+            guard event.characters == " ",
+                  event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
+                  let window, event.window === window,
+                  let editor = currentEditor() as? NSTextView, window.firstResponder === editor,
+                  !editor.hasMarkedText() else { return false }
+            let selection = editor.selectedRange()
+            return selection.length == 0 && selection.location == editor.string.utf16.count && preview?() == true
         }
     }
 
@@ -107,6 +138,7 @@ struct LauncherSearchField: UIViewRepresentable {
     let enterFolder: () -> Bool
     let leaveFolder: () -> Bool
     let cancelSend: () -> Bool
+    let preview: () -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -134,6 +166,7 @@ struct LauncherSearchField: UIViewRepresentable {
         field.enterFolder = enterFolder
         field.leaveFolder = leaveFolder
         field.cancelSend = cancelSend
+        field.preview = preview
         if field.markedTextRange == nil && field.text != text { field.text = text }
         if field.lastFocusRequest != focusRequest {
             field.lastFocusRequest = focusRequest
@@ -149,6 +182,7 @@ struct LauncherSearchField: UIViewRepresentable {
         var enterFolder: (() -> Bool)?
         var leaveFolder: (() -> Bool)?
         var cancelSend: (() -> Bool)?
+        var preview: (() -> Bool)?
         private var pendingFocus = false
         private var handledPresses: Set<UIPress> = []
 
@@ -191,6 +225,7 @@ struct LauncherSearchField: UIViewRepresentable {
             case (.keyboardTab, .shift): return cancelSend?() == true
             case (.keyboardRightArrow, []): return caretIs(at: endOfDocument) && enterFolder?() == true
             case (.keyboardLeftArrow, []): return caretIs(at: beginningOfDocument) && leaveFolder?() == true
+            case (.keyboardSpacebar, []): return caretIs(at: endOfDocument) && preview?() == true
             default: return false
             }
         }

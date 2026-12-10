@@ -16,14 +16,10 @@ struct LauncherView: View {
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openURL) private var openURL
     @State private var showSettings = false
-    @State private var event: CalendarEventDetail?
-    @State private var person: ContactDetail?
-    @State private var reminder: AppleReminderDetail?
-    @State private var example: SearchItem?
     @State private var previewURL: URL?
     @State private var scopedRoot: URL?
+    @State private var temporaryPreviewFolder: URL?
     @State private var opening = false
 
     private var background: Color {
@@ -59,47 +55,6 @@ struct LauncherView: View {
             #else
             LauncherSettings(model: model)
             #endif
-        }
-        .sheet(item: $event, onDismiss: model.refocus) { event in
-            detailSheet(title: event.title, symbol: "calendar") {
-                Text(event.calendar).foregroundStyle(.secondary)
-                if event.isAllDay {
-                    Label(event.start.formatted(date: .abbreviated, time: .omitted), systemImage: "clock")
-                } else {
-                    Label("\(event.start.formatted(date: .abbreviated, time: .shortened)) – \(event.end.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
-                }
-                if let location = event.location, !location.isEmpty {
-                    Label(location, systemImage: "mappin")
-                }
-                if let notes = event.notes, !notes.isEmpty { Text(notes).textSelection(.enabled) }
-                if let url = event.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    Link("Event link", destination: url)
-                }
-            }
-        }
-        .sheet(item: $person, onDismiss: model.refocus) { contact in
-            contactSheet(contact)
-        }
-        .sheet(item: $reminder, onDismiss: model.refocus) { reminder in
-            reminderSheet(reminder)
-        }
-        .sheet(item: $example, onDismiss: model.refocus) { item in
-            detailSheet(title: item.title, symbol: item.icon) {
-                Text(item.detail).foregroundStyle(.secondary)
-                Text("Open an example to teach Keyline your abbreviation. Connect Google Drive to search your own files.")
-                Button("Connect Google Drive") {
-                    example = nil
-                    Task { await model.connectDrive() }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!model.googleConfigured || model.driveBusy)
-            }
-        }
-        .onChange(of: model.contactsAllowed) { _, allowed in
-            if !allowed { person = nil }
-        }
-        .onChange(of: model.remindersAllowed) { _, allowed in
-            if !allowed { reminder = nil }
         }
         #if os(macOS)
         .sheet(isPresented: Binding(
@@ -197,7 +152,8 @@ struct LauncherView: View {
                 tab: { model.beginSend() },
                 enterFolder: { model.enterFolder() },
                 leaveFolder: model.goBack,
-                cancelSend: model.cancelSend
+                cancelSend: model.cancelSend,
+                preview: { preview(model.selected) }
             )
             .frame(height: 34)
             if model.hasQuery {
@@ -305,7 +261,7 @@ struct LauncherView: View {
         let selected = model.selectedID == item.id
         return HStack(spacing: 2) {
             Button {
-                open(item)
+                if !model.enterFolder(item) { open(item) }
             } label: {
                 HStack(spacing: 11) {
                     Image(systemName: item.icon)
@@ -360,6 +316,12 @@ struct LauncherView: View {
         }
         .background(selected ? accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         .contextMenu {
+            if model.sendTitle == nil {
+                Button("Quick Look", systemImage: "eye") { _ = preview(item) }
+                if model.canEnterFolder(item) {
+                    Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
+                }
+            }
             if model.hasQuery && model.isGlobalSearch {
                 Button("Use for this abbreviation", systemImage: "pin") {
                     model.prefer(item)
@@ -385,6 +347,16 @@ struct LauncherView: View {
                     Button("Open settings") { showSettings = true }
                         .buttonStyle(.borderedProminent)
                 }
+            } else if model.source == .mail && model.mailCount == 0 {
+                Text(model.mailBusy ? "Reading iCloud Mail…" : "Search iCloud Mail").font(.headline)
+                if !model.mailBusy {
+                    Button("Open settings") { showSettings = true }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if model.source == .safari && model.safariCount == 0 {
+                Text("Import Safari history").font(.headline)
+                Button("Open settings") { showSettings = true }
+                    .buttonStyle(.borderedProminent)
             } else if model.source == .contacts && !model.contactsAllowed {
                 Text("Enable Contacts search").font(.headline)
                 Button("Allow Contacts access") { Task { await model.enableContacts() } }
@@ -450,9 +422,9 @@ struct LauncherView: View {
             if model.sendTitle != nil {
                 Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
-                Text("← back  ·  → browse  ·  ⇥ send").foregroundStyle(.secondary)
-            } else if let hotKeyLabel {
-                Text(hotKeyLabel + "  ·  → browse  ·  ⇥ send").foregroundStyle(.secondary)
+                Text("← back  ·  → browse  ·  Space preview  ·  ↵ open").foregroundStyle(.secondary)
+            } else if hotKeyLabel != nil {
+                Text("Space preview  ·  ↵ open  ·  ⇥ send").foregroundStyle(.secondary)
             }
             #endif
         }
@@ -462,6 +434,8 @@ struct LauncherView: View {
     private func finishPreview() {
         scopedRoot?.stopAccessingSecurityScopedResource()
         scopedRoot = nil
+        if let temporaryPreviewFolder { try? FileManager.default.removeItem(at: temporaryPreviewFolder) }
+        temporaryPreviewFolder = nil
         model.refocus()
     }
 
@@ -479,56 +453,66 @@ struct LauncherView: View {
     private func open(_ item: SearchItem?) {
         guard let item, !opening, !model.navigationLoading else { return }
         if model.activateNavigationItem(item) { return }
+
         let currentQuery = model.query
-        let query = model.isGlobalSearch ? currentQuery : ""
+        let learningQuery = model.isGlobalSearch ? currentQuery : ""
         let source = model.source
-        switch item.source {
-        case .sample:
-            model.recordOpen(item, query: query, source: source)
-            example = item
-        case .calendar:
-            guard let found = model.event(item) else {
-                model.actionError = "This event is no longer available."
-                Task { await model.reloadCalendar() }
-                return
-            }
-            model.recordOpen(item, query: query, source: source)
-            event = found
-        case .contacts:
-            guard let found = model.contact(item) else {
-                model.actionError = "This contact is no longer available."
-                Task { await model.reloadContacts() }
-                return
-            }
-            model.recordOpen(item, query: query, source: source)
-            person = found
-        case .reminders:
-            guard let found = model.reminder(item) else {
-                model.actionError = "This reminder is no longer available."
-                Task { await model.reloadReminders() }
-                return
-            }
-            model.recordOpen(item, query: query, source: source)
-            reminder = found
-        case .apps:
-            opening = true
-            Task {
-                defer { opening = false }
-                if await ApplicationSource.open(item) {
-                    model.recordOpen(item, query: query, source: source)
-                    if model.query == currentQuery && model.source == source {
-                        model.reset(refocusSearch: false)
-                        dismiss()
-                    }
-                } else {
-                    model.actionError = "Couldn’t launch \(item.title). Check that the app or shortcut is available on this device."
+        opening = true
+        Task {
+            defer { opening = false }
+            do {
+                try await openInDefaultApp(item)
+                model.recordOpen(item, query: learningQuery, source: source)
+                if model.query == currentQuery && model.source == source {
+                    if model.isGlobalSearch { model.reset(refocusSearch: false) }
+                    dismiss()
                 }
+            } catch is CancellationError {
+                return
+            } catch {
+                model.actionError = error.localizedDescription
             }
+        }
+    }
+
+    private func openInDefaultApp(_ item: SearchItem) async throws {
+        switch item.source {
         case .files:
-            opening = true
-            Task {
-                defer { opening = false }
+            let file = try await model.file(item)
+            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: file.fileURL, rootURL: file.rootURL))
+        case .apps:
+            guard await ApplicationSource.open(item) else {
+                throw OpenResultError.applicationUnavailable(item.title)
+            }
+        case .calendar, .contacts, .reminders:
+            try await PlatformHandoff.openAppleApp(item.source)
+        case .mail:
+            if let url = item.url {
                 do {
+                    try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
+                    return
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try await PlatformHandoff.openAppleApp(.mail)
+                }
+            } else {
+                try await PlatformHandoff.openAppleApp(.mail)
+            }
+        default:
+            guard let url = item.url else { throw OpenResultError.noTarget(item.title) }
+            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
+        }
+    }
+
+    @discardableResult
+    private func preview(_ item: SearchItem?) -> Bool {
+        guard let item, !opening, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
+        opening = true
+        Task {
+            defer { opening = false }
+            do {
+                if item.source == .files {
                     let file = try await model.file(item)
                     let access = file.rootURL.startAccessingSecurityScopedResource()
                     guard FileManager.default.isReadableFile(atPath: file.fileURL.path) else {
@@ -537,137 +521,63 @@ struct LauncherView: View {
                     }
                     if access { scopedRoot = file.rootURL }
                     previewURL = file.fileURL
-                    model.recordOpen(item, query: query, source: source)
-                } catch {
-                    model.actionError = error.localizedDescription
-                }
-            }
-        default:
-            guard let url = item.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-                model.actionError = "This item does not have an available link."
-                return
-            }
-            opening = true
-            openURL(url) { accepted in
-                opening = false
-                if accepted {
-                    model.recordOpen(item, query: query, source: source)
-                    if model.query == currentQuery && model.source == source {
-                        if model.isGlobalSearch { model.reset(refocusSearch: false) }
-                        dismiss()
-                    }
+                } else if let url = item.url, url.isFileURL {
+                    previewURL = url
                 } else {
-                    model.actionError = "The system could not open this link."
+                    previewURL = try makeMetadataPreview(item)
                 }
+            } catch {
+                model.actionError = error.localizedDescription
+            }
+        }
+        return true
+    }
+
+    private func makeMetadataPreview(_ item: SearchItem) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyline-preview-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let filename = item.title.replacingOccurrences(of: "/", with: " ")
+            .replacingOccurrences(of: ":", with: " ")
+        let url = folder.appendingPathComponent(String(filename.prefix(80)) + ".txt")
+        var lines = [item.title, item.detail]
+        if let link = item.url, ["http", "https"].contains(link.scheme ?? "") {
+            lines.append(link.absoluteString)
+        }
+        if let contact = model.contact(item), item.source == .contacts {
+            lines += (contact.emails + contact.phones + contact.addresses).map(\.value)
+        }
+        if item.source == .reminders, let notes = model.reminder(item)?.notes {
+            lines.append(notes)
+        }
+        if item.source == .calendar, let event = model.event(item) {
+            lines.append(event.start.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened))
+            if let location = event.location { lines.append(location) }
+        }
+
+        do {
+            try Data(lines.filter { !$0.isEmpty }.joined(separator: "\n\n").utf8).write(to: url, options: .atomic)
+            temporaryPreviewFolder = folder
+            return url
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    private enum OpenResultError: LocalizedError {
+        case noTarget(String)
+        case applicationUnavailable(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noTarget(let title): "No app destination is available for \(title)."
+            case .applicationUnavailable(let title): "Couldn’t launch \(title). Check that the app or shortcut is installed."
             }
         }
     }
 
-    private func contactSheet(_ contact: ContactDetail) -> some View {
-        detailSheet(title: contact.name, symbol: "person.crop.circle") {
-            if let organization = contact.organization {
-                Text(organization).foregroundStyle(.secondary)
-            }
-            ForEach(contact.emails) { field in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(field.label).font(.caption).foregroundStyle(.secondary)
-                    if let link = contactURL("mailto", value: field.value) {
-                        Link(field.value, destination: link)
-                            .accessibilityLabel("Email \(field.value)")
-                    } else {
-                        Text(field.value).textSelection(.enabled)
-                    }
-                }
-            }
-            ForEach(contact.phones) { field in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(field.label).font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        Text(field.value).textSelection(.enabled)
-                        #if os(iOS)
-                        if let link = contactURL("tel", value: field.value) {
-                            Link("Call", destination: link)
-                                .accessibilityLabel("Call \(field.value)")
-                        }
-                        #endif
-                        if let link = contactURL("sms", value: field.value) {
-                            Link("Message", destination: link)
-                                .accessibilityLabel("Message \(field.value)")
-                        }
-                    }
-                }
-            }
-            ForEach(contact.addresses) { field in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(field.label).font(.caption).foregroundStyle(.secondary)
-                    Text(field.value).textSelection(.enabled)
-                }
-            }
-        }
-    }
-
-    private func contactURL(_ scheme: String, value: String) -> URL? {
-        let recipient: String
-        if scheme == "mailto" {
-            guard value.contains("@"), !value.contains(where: { $0.isWhitespace || ",;?#%".contains($0) }),
-                  !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
-            recipient = value
-        } else {
-            let number = value.prefix { !",;xX#".contains($0) }
-            let digits = number.utf8.filter { (48...57).contains($0) }
-            guard digits.count >= 3 else { return nil }
-            recipient = (value.hasPrefix("+") ? "+" : "") + String(decoding: digits, as: UTF8.self)
-        }
-        var parts = URLComponents()
-        parts.scheme = scheme
-        parts.path = recipient
-        return parts.url
-    }
-
-    private func reminderSheet(_ reminder: AppleReminderDetail) -> some View {
-        detailSheet(title: reminder.title, symbol: "checklist") {
-            Text(reminder.list).foregroundStyle(.secondary)
-            if let due = reminder.dueDate {
-                Label(due.formatted(date: .abbreviated, time: reminder.isAllDay ? .omitted : .shortened),
-                      systemImage: "calendar")
-            }
-            if reminder.priority > 0 {
-                Label(reminder.priority <= 4 ? "High priority" : reminder.priority == 5 ? "Medium priority" : "Low priority",
-                      systemImage: "flag")
-            }
-            if let notes = reminder.notes, !notes.isEmpty {
-                Text(notes).textSelection(.enabled)
-            }
-            if let url = reminder.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                Link("Reminder link", destination: url)
-            }
-        }
-    }
-
-    private func detailSheet<Content: View>(
-        title: String, symbol: String, @ViewBuilder content: () -> Content
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top) {
-                    Label(title, systemImage: symbol).font(.title2.bold())
-                    Spacer()
-                    Button("Done") {
-                        event = nil
-                        person = nil
-                        reminder = nil
-                        example = nil
-                    }
-                }
-                content()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
-        }
-        #if os(macOS)
-        .frame(width: 470, height: 270)
-        #endif
-    }
 }
 
 #if os(macOS)

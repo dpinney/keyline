@@ -27,6 +27,12 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var contactsCount = 0
     @Published private(set) var remindersCount = 0
     @Published private(set) var appsCount = 0
+    @Published private(set) var mailUsername: String?
+    @Published private(set) var mailCount = 0
+    @Published private(set) var mailBusy = false
+    @Published private(set) var mailMessage: String?
+    @Published private(set) var safariCount = 0
+    @Published private(set) var safariBusy = false
     @Published private(set) var appShortcuts = ApplicationSource.loadShortcuts()
     @Published private(set) var folderNames: [String] = []
     @Published private(set) var folderWarning: String?
@@ -44,6 +50,8 @@ final class LauncherModel: ObservableObject {
     private let contacts = ContactSource()
     private let reminders = AppleReminderSource()
     private let folders = AppleFolderSource()
+    private let mail = MailSource()
+    private let safari = SafariHistorySource()
     private var driveCache: DriveCache?
     private var driveBrowser: DriveBrowser?
     private var driveBrowserDate: Date?
@@ -53,6 +61,9 @@ final class LauncherModel: ObservableObject {
     private var contactItems: [SearchItem] = []
     private var reminderItems: [SearchItem] = []
     private var appItems: [SearchItem] = []
+    private var mailItems: [SearchItem] = []
+    private var safariItems: [SearchItem] = []
+    private var mailRefreshedAt: Date?
     private var appRefreshRevision = 0
     private var folderItems: [SearchItem] = []
     private var index = SearchIndex(items: [])
@@ -111,7 +122,7 @@ final class LauncherModel: ObservableObject {
     }
 
     var availableSources: [SearchSource] {
-        var sources: [SearchSource] = [.drive, .apps, .contacts, .reminders]
+        var sources: [SearchSource] = [.drive, .mail, .safari, .apps, .contacts, .reminders]
         if calendarCount > 0 { sources.append(.calendar) }
         if !folderNames.isEmpty { sources.append(.files) }
         if showExamples { sources.append(.sample) }
@@ -125,19 +136,25 @@ final class LauncherModel: ObservableObject {
         if UserDefaults.standard.bool(forKey: "syncLearning") { setSyncLearning(true) }
         await rebuild()
         async let restore: Void = restoreDrive()
+        async let restoreMail: Void = refreshMail()
+        async let restoreSafari: Void = restoreSafariHistory()
         await refreshAppleSources()
         await restore
+        await restoreMail
+        await restoreSafari
     }
 
     func foregrounded() async {
         guard ready else { return }
         async let updateDrive: Void = refreshDrive()
+        async let updateMail: Void = refreshMail()
         if folderRefreshedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
             await refreshAppleSources()
         } else if contactsAllowed != contacts.canRead || remindersAllowed != (reminders.status == .fullAccess) {
             await refreshPersonalSources()
         }
         await updateDrive
+        await updateMail
     }
 
     func refocus() {
@@ -247,6 +264,108 @@ final class LauncherModel: ObservableObject {
         driveBusy = true
         defer { driveBusy = false }
         await syncDrive()
+    }
+
+    func connectMail(username: String, appPassword: String) async {
+        guard !mailBusy else { return }
+        mailBusy = true
+        defer { mailBusy = false }
+        do {
+            applyMail(try await mail.connect(username: username, appPassword: appPassword))
+            await rebuild()
+        } catch is CancellationError {
+            return
+        } catch {
+            mailMessage = error.localizedDescription
+        }
+    }
+
+    func refreshMail(force: Bool = false) async {
+        guard !mailBusy, force || mailRefreshedAt.map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
+        mailBusy = true
+        defer { mailBusy = false }
+        do {
+            mailUsername = await mail.connectedUsername()
+            if let snapshot = try await mail.refresh() {
+                applyMail(snapshot)
+                await rebuild()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            mailRefreshedAt = Date()
+            mailMessage = error.localizedDescription
+        }
+    }
+
+    func disconnectMail() async {
+        guard !mailBusy else { return }
+        mailBusy = true
+        defer { mailBusy = false }
+        do {
+            try await mail.disconnect()
+            mailUsername = nil
+            mailItems = []
+            mailCount = 0
+            mailMessage = nil
+            mailRefreshedAt = nil
+            await rebuild()
+        } catch {
+            mailMessage = error.localizedDescription
+        }
+    }
+
+    private func applyMail(_ snapshot: MailSnapshot) {
+        mailUsername = snapshot.username
+        mailItems = snapshot.items
+        mailCount = snapshot.items.count
+        mailRefreshedAt = snapshot.updatedAt
+        mailMessage = snapshot.credentialsPersisted ? nil : "Connected for this session. Re-enter the app-specific password after quitting."
+    }
+
+    func importSafariHistory(_ url: URL) async {
+        guard !safariBusy else { return }
+        safariBusy = true
+        defer { safariBusy = false }
+        do {
+            let source = safari
+            safariItems = try await Task.detached(priority: .userInitiated) {
+                try source.importHistory(url: url)
+            }.value
+            safariCount = safariItems.count
+            await rebuild()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func clearSafariHistory() async {
+        guard !safariBusy else { return }
+        safariBusy = true
+        defer { safariBusy = false }
+        do {
+            let source = safari
+            try await Task.detached { try source.clear() }.value
+            safariItems = []
+            safariCount = 0
+            await rebuild()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func restoreSafariHistory() async {
+        guard !safariBusy else { return }
+        safariBusy = true
+        defer { safariBusy = false }
+        do {
+            let source = safari
+            safariItems = try await Task.detached { try source.load() }.value
+            safariCount = safariItems.count
+            if !safariItems.isEmpty { await rebuild() }
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 
     func enableCalendar() async {
@@ -528,8 +647,8 @@ final class LauncherModel: ObservableObject {
 
     @discardableResult
     func activateNavigationItem(_ row: SearchItem) -> Bool {
-        if canEnterFolder(row) { return enterFolder(row) }
         guard let send = page.send else { return false }
+        if canEnterFolder(row) { return enterFolder(row) }
         guard !navigationLoading else { return true }
 
         if case .folders(let destination, _, _, _, let canCopy) = page,
@@ -786,7 +905,7 @@ final class LauncherModel: ObservableObject {
         let snapshot = driveCache?.snapshot
         let cachedBrowser = driveBrowserDate == snapshot?.updatedAt ? driveBrowser : nil
         let localItems = calendarItems + contactItems + reminderItems + appItems + folderItems
-            + (showExamples ? KeylineExamples.items : [])
+            + mailItems + safariItems + (showExamples ? KeylineExamples.items : [])
         let rebuilt = await Task.detached(priority: .userInitiated) {
             let browser = cachedBrowser ?? snapshot?.browser
             return (SearchIndex(items: (snapshot?.items ?? []) + localItems), browser)

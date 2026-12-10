@@ -43,6 +43,48 @@ enum PlatformHandoff {
         #endif
     }
 
+    static func openInDefaultApp(_ payload: HandoffPayload) async throws {
+        let access = try sharedAccess(for: payload, allowingMailMessage: true)
+        #if os(macOS)
+        defer { withExtendedLifetime(access) {} }
+        _ = try await NSWorkspace.shared.open(payload.url, configuration: .init())
+        #else
+        guard payload.url.isFileURL else {
+            guard await UIApplication.shared.open(payload.url) else { throw HandoffError.linkOpenFailed }
+            return
+        }
+        let (_, view) = try presentationContext()
+        guard documentOpenSession == nil else { throw HandoffError.openInProgress }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let session = DocumentOpenSession(url: payload.url, access: access) { result in
+                documentOpenSession = nil
+                continuation.resume(with: result)
+            }
+            documentOpenSession = session
+            session.show(in: view)
+        }
+        #endif
+    }
+
+    static func openAppleApp(_ source: SearchSource) async throws {
+        #if os(macOS)
+        let bundleID: String
+        switch source {
+        case .calendar: bundleID = "com.apple.iCal"
+        case .contacts: bundleID = "com.apple.AddressBook"
+        case .reminders: bundleID = "com.apple.reminders"
+        case .mail: bundleID = "com.apple.mail"
+        default: throw HandoffError.unavailableItem
+        }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            throw HandoffError.applicationUnavailable(source.title)
+        }
+        _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        #else
+        throw HandoffError.recordOpenUnavailable(source.title)
+        #endif
+    }
+
     static func open(_ payload: HandoffPayload, with application: HandoffApplication) async throws {
         #if os(macOS)
         let access = try sharedAccess(for: payload)
@@ -87,16 +129,7 @@ enum PlatformHandoff {
         shareSession = session
         session.show(in: view)
         #else
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows)
-        var presenter = windows.first(where: \.isKeyWindow)?.rootViewController
-        while let next = presenter?.presentedViewController, !next.isBeingDismissed {
-            presenter = next
-        }
-        guard let presenter, let view = presenter.viewIfLoaded, view.window != nil else {
-            throw HandoffError.noWindow
-        }
-        guard !(presenter is UIActivityViewController) else { throw HandoffError.shareInProgress }
+        let (presenter, view) = try presentationContext()
         let activity = UIActivityViewController(activityItems: [payload.url], applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
             popover.sourceView = view
@@ -113,8 +146,12 @@ enum PlatformHandoff {
         #endif
     }
 
-    private static func sharedAccess(for payload: HandoffPayload) throws -> HandoffAccess {
-        guard payload.isSupported else { throw HandoffError.unavailableItem }
+    private static func sharedAccess(
+        for payload: HandoffPayload, allowingMailMessage: Bool = false
+    ) throws -> HandoffAccess {
+        guard payload.isSupported || (allowingMailMessage && MailMessageLink.isValid(payload.url)) else {
+            throw HandoffError.unavailableItem
+        }
         let access = HandoffAccess(root: payload.rootURL)
         if payload.url.isFileURL, !FileManager.default.isReadableFile(atPath: payload.url.path) {
             throw HandoffError.unavailableItem
@@ -124,6 +161,22 @@ enum PlatformHandoff {
 
     #if os(macOS)
     private static var shareSession: MacShareSession?
+    #else
+    private static var documentOpenSession: DocumentOpenSession?
+
+    private static func presentationContext() throws -> (UIViewController, UIView) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows)
+        var presenter = windows.first(where: \.isKeyWindow)?.rootViewController
+        while let next = presenter?.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+        }
+        guard let presenter, let view = presenter.viewIfLoaded, view.window != nil else {
+            throw HandoffError.noWindow
+        }
+        guard !(presenter is UIActivityViewController) else { throw HandoffError.shareInProgress }
+        return (presenter, view)
+    }
     #endif
 }
 
@@ -133,14 +186,24 @@ private enum HandoffError: LocalizedError {
     case clipboardUnavailable
     case shareInProgress
     case useShareSheet
+    case openInProgress
+    case noDocumentHandler
+    case linkOpenFailed
+    case applicationUnavailable(String)
+    case recordOpenUnavailable(String)
 
     var errorDescription: String? {
         switch self {
         case .unavailableItem: "The selected item is no longer available."
-        case .noWindow: "Open the Keyline window to share this item."
+        case .noWindow: "Open the Keyline window to complete this action."
         case .clipboardUnavailable: "The system clipboard is unavailable."
         case .shareInProgress: "Finish the current share first."
         case .useShareSheet: "Use the share sheet to send this item to an app."
+        case .openInProgress: "Finish the current Open In menu first."
+        case .noDocumentHandler: "No compatible app could open this item."
+        case .linkOpenFailed: "The system could not open this link."
+        case .applicationUnavailable(let name): "\(name) is unavailable on this Mac."
+        case .recordOpenUnavailable(let name): "iOS does not provide a direct link to this result in \(name)."
         }
     }
 }
@@ -205,6 +268,62 @@ private final class MacShareSession: NSObject, NSSharingServicePickerDelegate, N
         let callback = finish
         finish = nil
         callback?(error)
+    }
+}
+#elseif os(iOS)
+@MainActor
+private final class DocumentOpenSession: NSObject, UIDocumentInteractionControllerDelegate {
+    private let access: HandoffAccess
+    private let controller: UIDocumentInteractionController
+    private var finish: ((Result<Void, Error>) -> Void)?
+    private var isSending = false
+
+    init(url: URL, access: HandoffAccess, finish: @escaping (Result<Void, Error>) -> Void) {
+        self.access = access
+        self.finish = finish
+        controller = UIDocumentInteractionController(url: url)
+        super.init()
+        controller.delegate = self
+    }
+
+    func show(in view: UIView) {
+        let bounds = view.bounds
+        let anchor = CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        if !controller.presentOpenInMenu(from: anchor, in: view, animated: true) {
+            complete(.failure(HandoffError.noDocumentHandler))
+        }
+    }
+
+    nonisolated func documentInteractionController(
+        _ controller: UIDocumentInteractionController,
+        willBeginSendingToApplication application: String?
+    ) {
+        MainActor.assumeIsolated {
+            isSending = true
+        }
+    }
+
+    nonisolated func documentInteractionController(
+        _ controller: UIDocumentInteractionController,
+        didEndSendingToApplication application: String?
+    ) {
+        Task { @MainActor [weak self] in
+            self?.complete(.success(()))
+        }
+    }
+
+    nonisolated func documentInteractionControllerDidDismissOpenInMenu(_ controller: UIDocumentInteractionController) {
+        // A selection also dismisses the menu. Let its send callback run before treating it as cancellation.
+        Task { @MainActor [weak self] in
+            guard let self, !self.isSending else { return }
+            self.complete(.failure(CancellationError()))
+        }
+    }
+
+    private func complete(_ result: Result<Void, Error>) {
+        let callback = finish
+        finish = nil
+        callback?(result)
     }
 }
 #endif
