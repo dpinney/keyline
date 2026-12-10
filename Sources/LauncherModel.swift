@@ -1,0 +1,956 @@
+import Foundation
+import EventKit
+import SwiftUI
+
+@MainActor
+final class LauncherModel: ObservableObject {
+    @Published var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            rank()
+        }
+    }
+    @Published var source: SearchSource? {
+        didSet { rank() }
+    }
+    @Published private(set) var results: [SearchItem] = []
+    @Published private(set) var selectedID: String?
+    @Published private(set) var driveCount = 0
+    @Published private(set) var driveUpdatedAt: Date?
+    @Published private(set) var driveCoveragePartial = false
+    @Published private(set) var account: GoogleAuth.Account?
+    @Published private(set) var driveBusy = false
+    @Published private(set) var driveMessage: String?
+    @Published private(set) var calendarCount = 0
+    @Published private(set) var contactsAllowed = false
+    @Published private(set) var remindersAllowed = false
+    @Published private(set) var contactsCount = 0
+    @Published private(set) var remindersCount = 0
+    @Published private(set) var appsCount = 0
+    @Published private(set) var appShortcuts = ApplicationSource.loadShortcuts()
+    @Published private(set) var folderNames: [String] = []
+    @Published private(set) var folderWarning: String?
+    @Published private(set) var showExamples = true
+    @Published private(set) var focusRequest = 0
+    @Published var actionError: String?
+    @Published private(set) var actionStatus: String?
+    @Published private(set) var navigationLoading = false
+    @Published private var page: LauncherPage = .search
+
+    private let auth = GoogleAuth()
+    private let drive = DriveSync()
+    private let storage = LauncherStorage()
+    private let calendar = AppleCalendarSource()
+    private let contacts = ContactSource()
+    private let reminders = AppleReminderSource()
+    private let folders = AppleFolderSource()
+    private var driveCache: DriveCache?
+    private var driveBrowser: DriveBrowser?
+    private var driveBrowserDate: Date?
+    private var history: [LauncherPosition] = []
+    private var navigationRevision = 0
+    private var calendarItems: [SearchItem] = []
+    private var contactItems: [SearchItem] = []
+    private var reminderItems: [SearchItem] = []
+    private var appItems: [SearchItem] = []
+    private var appRefreshRevision = 0
+    private var folderItems: [SearchItem] = []
+    private var index = SearchIndex(items: [])
+    private var usage = SearchUsage()
+    private var buildRevision = 0
+    private var ready = false
+    private var refreshedAt: Date?
+    private var folderRefreshedAt: Date?
+    private var cloudObserver: NSObjectProtocol?
+    @Published private(set) var syncLearning = false
+
+    var googleConfigured: Bool { auth.isConfigured }
+
+    var selected: SearchItem? { results.first { $0.id == selectedID } }
+    var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var isGlobalSearch: Bool {
+        if case .search = page { return true }
+        return false
+    }
+
+    var canGoBack: Bool { !history.isEmpty || navigationLoading }
+
+    var browsing: Bool {
+        if case .folders = page { return true }
+        return false
+    }
+
+    var browseTitle: String {
+        guard case .folders(let folder, _, _, _, _) = page else { return "Folders" }
+        return folder?.title ?? "Folders"
+    }
+
+    var browseAtRoot: Bool {
+        if case .folders(nil, _, _, _, _) = page { return true }
+        return false
+    }
+
+    var sendTitle: String? { page.send?.origin.title }
+
+    var isChoosingCopyFolder: Bool {
+        if case .folders(_, _, _, let send, _) = page { return send != nil }
+        return false
+    }
+
+    var searchPlaceholder: String {
+        if isChoosingCopyFolder { return "Filter destination folders" }
+        if sendTitle != nil { return "Find an app, folder, or action" }
+        if browsing { return "Filter this folder" }
+        return "Search by name or initials"
+    }
+
+    var isReturnTarget: Bool {
+        guard isGlobalSearch, hasQuery, let selected else { return false }
+        return usage.preferredID(for: query, source: source) == selected.id
+    }
+
+    var availableSources: [SearchSource] {
+        var sources: [SearchSource] = [.drive, .apps, .contacts, .reminders]
+        if calendarCount > 0 { sources.append(.calendar) }
+        if !folderNames.isEmpty { sources.append(.files) }
+        if showExamples { sources.append(.sample) }
+        return sources
+    }
+
+    func start() async {
+        guard !ready else { return }
+        ready = true
+        usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+        if UserDefaults.standard.bool(forKey: "syncLearning") { setSyncLearning(true) }
+        await rebuild()
+        async let restore: Void = restoreDrive()
+        await refreshAppleSources()
+        await restore
+    }
+
+    func foregrounded() async {
+        guard ready else { return }
+        async let updateDrive: Void = refreshDrive()
+        if folderRefreshedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
+            await refreshAppleSources()
+        } else if contactsAllowed != contacts.canRead || remindersAllowed != (reminders.status == .fullAccess) {
+            await refreshPersonalSources()
+        }
+        await updateDrive
+    }
+
+    func refocus() {
+        focusRequest += 1
+    }
+
+    func reset(refocusSearch: Bool = true) {
+        cancelNavigationLoad()
+        page = .search
+        history = []
+        actionStatus = nil
+        query = ""
+        source = nil
+        if refocusSearch { refocus() }
+    }
+
+    func setExamples(_ enabled: Bool) async {
+        showExamples = enabled
+        if !enabled && source == .sample { source = nil }
+        await rebuild()
+    }
+
+    func move(_ offset: Int) {
+        guard !results.isEmpty else { return }
+        let current = results.firstIndex { $0.id == selectedID } ?? 0
+        selectedID = results[min(max(current + offset, 0), results.count - 1)].id
+    }
+
+    func prefer(_ item: SearchItem) {
+        guard isGlobalSearch, hasQuery else { return }
+        usage.setPreferred(item, for: query, source: source)
+        persistLearning()
+        rank()
+    }
+
+    func recordOpen(_ item: SearchItem, query: String, source: SearchSource?) {
+        usage.recordOpen(item, query: query, source: source)
+        persistLearning()
+        if self.query == query && self.source == source { rank(keepingSelection: true) }
+    }
+
+    func exportLearning() throws -> Data {
+        try JSONEncoder().encode(usage)
+    }
+
+    func importLearning(_ data: Data) throws {
+        guard data.count <= 8 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+        usage.merge(try JSONDecoder().decode(SearchUsage.self, from: data))
+        persistLearning()
+        rank(keepingSelection: hasQuery)
+    }
+
+    func setSyncLearning(_ enabled: Bool) {
+        syncLearning = enabled
+        UserDefaults.standard.set(enabled, forKey: "syncLearning")
+        if let cloudObserver { NotificationCenter.default.removeObserver(cloudObserver) }
+        cloudObserver = nil
+        guard enabled else { return }
+        let cloud = NSUbiquitousKeyValueStore.default
+        cloudObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: cloud,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.mergeCloudLearning() }
+        }
+        cloud.synchronize()
+        if cloud.data(forKey: "learning") == nil { publishLearning() }
+        mergeCloudLearning()
+    }
+
+    func connectDrive() async {
+        guard !driveBusy else { return }
+        driveBusy = true
+        driveMessage = nil
+        defer { driveBusy = false }
+        do {
+            let signedIn = try await auth.signIn()
+            await applyAccount(signedIn)
+            await syncDrive()
+        } catch is CancellationError {
+            return
+        } catch {
+            driveMessage = error.localizedDescription
+        }
+    }
+
+    func disconnectDrive() async {
+        guard !driveBusy else { return }
+        auth.signOut()
+        account = nil
+        driveCache = nil
+        driveBrowser = nil
+        driveBrowserDate = nil
+        if !isGlobalSearch { reset() }
+        refreshedAt = nil
+        driveMessage = nil
+        updateDriveSummary()
+        try? storage.remove("drive-index.json")
+        showExamples = true
+        await rebuild()
+    }
+
+    func refreshDrive(force: Bool = false) async {
+        guard account != nil, !driveBusy else { return }
+        guard force || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        driveBusy = true
+        defer { driveBusy = false }
+        await syncDrive()
+    }
+
+    func enableCalendar() async {
+        do {
+            if try await calendar.requestAccess() {
+                await reloadCalendar()
+            } else {
+                actionError = "Allow calendar access in system settings to search your events."
+            }
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func event(_ item: SearchItem) -> CalendarEventDetail? {
+        calendar.detail(for: item.id)
+    }
+
+    func reloadCalendar(reindex: Bool = true) async {
+        let items = await calendar.items()
+        guard !Task.isCancelled else { return }
+        calendarItems = items
+        calendarCount = calendarItems.count
+        if calendarItems.isEmpty && source == .calendar { source = nil }
+        if reindex { await rebuild() }
+    }
+
+    func contact(_ item: SearchItem) -> ContactDetail? {
+        contacts.detail(for: item.id)
+    }
+
+    func reminder(_ item: SearchItem) -> AppleReminderDetail? {
+        reminders.detail(for: item.id)
+    }
+
+    func enableContacts() async {
+        do {
+            let granted = try await contacts.requestAccess()
+            await reloadContacts(reportErrors: true)
+            if !granted { actionError = "Allow Contacts access in system settings to search your contacts." }
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func enableReminders() async {
+        do {
+            let granted = try await reminders.requestAccess()
+            await reloadReminders()
+            if !granted { actionError = "Allow Reminders access in system settings to search your reminders." }
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func reloadContacts(reindex: Bool = true, reportErrors: Bool = false) async {
+        do {
+            let items = try await contacts.items()
+            guard !Task.isCancelled else { return }
+            contactItems = contacts.canRead ? items : []
+        } catch is CancellationError {
+            return
+        } catch {
+            contactItems = []
+            if reportErrors { actionError = error.localizedDescription }
+        }
+        contactsAllowed = contacts.canRead
+        contactsCount = contactItems.count
+        if reindex { await rebuild() }
+    }
+
+    func reloadReminders(reindex: Bool = true) async {
+        let items = await reminders.items()
+        guard !Task.isCancelled else { return }
+        remindersAllowed = reminders.status == .fullAccess
+        reminderItems = remindersAllowed ? items : []
+        remindersCount = reminderItems.count
+        if reindex { await rebuild() }
+    }
+
+    func refreshEventSources() async {
+        async let events: Void = reloadCalendar(reindex: false)
+        await reloadReminders(reindex: false)
+        await events
+        await rebuild()
+    }
+
+    func reloadApplications(reindex: Bool = true) async {
+        appRefreshRevision += 1
+        let revision = appRefreshRevision
+        let items = await ApplicationSource.items(custom: appShortcuts)
+        guard revision == appRefreshRevision, !Task.isCancelled else { return }
+        appItems = items
+        appsCount = items.count
+        if reindex { await rebuild() }
+    }
+
+    @discardableResult
+    func addAppShortcut(name: String, destination: String) async -> Bool {
+        do {
+            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            var next = appShortcuts
+            let previous = next.firstIndex { $0.name.compare(cleanName, options: .caseInsensitive) == .orderedSame }
+            let shortcut = try ApplicationSource.makeShortcut(
+                name: name, destination: destination, id: previous.map { next[$0].id } ?? UUID()
+            )
+            if let previous {
+                next[previous] = shortcut
+            } else {
+                next.append(shortcut)
+            }
+            next.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            try ApplicationSource.saveShortcuts(next)
+            appShortcuts = next
+            await reloadApplications()
+            return true
+        } catch {
+            actionError = error.localizedDescription
+            return false
+        }
+    }
+
+    func removeAppShortcut(_ id: UUID) async {
+        do {
+            let next = appShortcuts.filter { $0.id != id }
+            try ApplicationSource.saveShortcuts(next)
+            appShortcuts = next
+            await reloadApplications()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func addFolder(_ url: URL, writable: Bool = false) async {
+        do {
+            try await folders.add(url, writable: writable)
+            await reloadFolders()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    func removeFolders() async {
+        await folders.removeAll()
+        if !isGlobalSearch { reset() }
+        await reloadFolders()
+    }
+
+    func file(_ item: SearchItem) async throws -> AppleFolderFile {
+        try await folders.resolve(item.id)
+    }
+
+    func toggleBrowse() {
+        if browsing && sendTitle == nil {
+            while browsing && !history.isEmpty { _ = goBack() }
+            return
+        }
+        guard isGlobalSearch, !navigationLoading else { return }
+        let revision = beginNavigationLoad()
+        Task {
+            let items = await browseRoots()
+            let page = await folderPage(nil, items: items, send: nil, canCopyHere: false)
+            guard finishNavigationLoad(revision) else { return }
+            push(page)
+        }
+    }
+
+    func canSend(_ item: SearchItem) -> Bool {
+        guard sendTitle == nil else { return false }
+        return item.source == .files || safeWebURL(item.url) != nil
+    }
+
+    @discardableResult
+    func beginSend(_ item: SearchItem? = nil) -> Bool {
+        guard let item = item ?? selected, canSend(item) else { return false }
+        guard !navigationLoading else { return true }
+        let revision = beginNavigationLoad()
+        let learningQuery = isGlobalSearch ? query : ""
+        let learningSource = source
+        let knownFolders = folderItems.filter(\.isFolder)
+        Task {
+            do {
+                let payload: HandoffPayload
+                var roots: [SearchItem] = []
+                var destinations: [SearchItem] = []
+                if item.source == .files {
+                    let file = try await folders.resolve(item.id)
+                    payload = HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+                    roots = await folders.roots(writableOnly: true)
+                    destinations = await folders.writableFolders(knownFolders)
+                } else if let url = safeWebURL(item.url) {
+                    payload = HandoffPayload(url: url, rootURL: nil)
+                } else {
+                    _ = finishNavigationLoad(revision)
+                    return
+                }
+                guard revision == navigationRevision else { return }
+                let actions = [
+                    SendChoice.reference(isFile: payload.url.isFileURL),
+                    SendChoice.share()
+                ] + PlatformHandoff.applications(for: payload).map(SendChoice.application)
+                let send = PendingSend(origin: item, payload: payload, query: learningQuery,
+                                       source: learningSource, choices: actions)
+                let shortcuts = actions.map(\.row) + roots
+                let available = actions.map(\.row) + destinations + roots
+                let sendIndex = await Task.detached(priority: .userInitiated) {
+                    SearchIndex(items: available)
+                }.value
+                guard finishNavigationLoad(revision) else { return }
+                push(.send(send, shortcuts, sendIndex))
+            } catch {
+                if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    func cancelSend() -> Bool {
+        guard page.send != nil else { return false }
+        while page.send != nil && !history.isEmpty { _ = goBack() }
+        return true
+    }
+
+    @discardableResult
+    func goBack() -> Bool {
+        let wasLoading = navigationLoading
+        cancelNavigationLoad()
+        guard let previous = history.popLast() else { return wasLoading }
+        page = previous.page
+        query = previous.query
+        rank(retaining: previous.selectedID)
+        refocus()
+        return true
+    }
+
+    func canEnterFolder(_ item: SearchItem) -> Bool {
+        guard item.isFolder else { return false }
+        if item.source == .drive { return driveBrowser?.containsFolder(id: item.id) ?? false }
+        return item.source == .files || item.source == .sample
+    }
+
+    @discardableResult
+    func enterFolder(_ item: SearchItem? = nil) -> Bool {
+        guard let item = item ?? selected, canEnterFolder(item) else { return false }
+        guard !navigationLoading else { return true }
+        let revision = beginNavigationLoad()
+        let send = page.send
+        Task {
+            do {
+                let items: [SearchItem]
+                var canCopyHere = false
+                switch item.source {
+                case .files:
+                    items = try await folders.children(of: item.id)
+                    if send != nil { canCopyHere = await folders.canCopy(to: item.id) }
+                case .drive:
+                    guard let driveBrowser, driveBrowser.containsFolder(id: item.id) else {
+                        if finishNavigationLoad(revision) { actionError = "This folder is unavailable in the current Drive index." }
+                        return
+                    }
+                    items = await Task.detached(priority: .userInitiated) {
+                        driveBrowser.children(of: item.id)
+                    }.value
+                case .sample:
+                    items = KeylineExamples.children(of: item)
+                default:
+                    items = []
+                }
+                let page = await folderPage(item, items: items, send: send, canCopyHere: canCopyHere)
+                guard finishNavigationLoad(revision) else { return }
+                push(page)
+            } catch {
+                if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    func activateNavigationItem(_ row: SearchItem) -> Bool {
+        if canEnterFolder(row) { return enterFolder(row) }
+        guard let send = page.send else { return false }
+        guard !navigationLoading else { return true }
+
+        if case .folders(let destination, _, _, _, let canCopy) = page,
+           row.id == SendChoice.copyHere.id, let destination, canCopy {
+            let revision = beginNavigationLoad()
+            Task {
+                do {
+                    let copy = try await folders.copy(send.origin.id, to: destination.id)
+                    if finishNavigationLoad(revision) { _ = cancelSend() }
+                    actionStatus = "Copied \(copy.lastPathComponent)"
+                    await reloadFolders()
+                } catch {
+                    _ = finishNavigationLoad(revision)
+                    actionError = error.localizedDescription
+                }
+            }
+            return true
+        }
+
+        guard let choice = send.choices.first(where: { $0.row.id == row.id }) else { return true }
+        do {
+            switch choice.action {
+            case .reference:
+                try PlatformHandoff.copyReference(send.payload)
+                _ = cancelSend()
+                actionStatus = send.payload.url.isFileURL ? "Path copied" : "Link copied"
+            case .share:
+                try PlatformHandoff.share(send.payload) { [weak self] error in
+                    self?.actionError = error.localizedDescription
+                }
+            case .application(let app):
+                let revision = beginNavigationLoad()
+                Task {
+                    do {
+                        try await PlatformHandoff.open(send.payload, with: app)
+                        recordOpen(send.origin, query: send.query, source: send.source)
+                        if finishNavigationLoad(revision) { _ = cancelSend() }
+                    } catch {
+                        if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+                    }
+                }
+            }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        return true
+    }
+
+    private func browseRoots() async -> [SearchItem] {
+        let local = await folders.roots()
+        return local + (driveBrowser?.browseRoots() ?? []) + (showExamples ? [KeylineExamples.browseRoot] : [])
+    }
+
+    private func refreshBrowsePage() async {
+        guard !navigationLoading, case .folders(let folder, _, _, nil, _) = page else { return }
+        let revision = navigationRevision
+        let items: [SearchItem]
+        switch folder?.source {
+        case nil:
+            items = await browseRoots()
+        case .files:
+            guard let folder else { return }
+            items = (try? await folders.children(of: folder.id)) ?? []
+        case .drive:
+            guard let folder, let driveBrowser else { return }
+            items = await Task.detached(priority: .userInitiated) {
+                driveBrowser.children(of: folder.id)
+            }.value
+        default:
+            return
+        }
+        let refreshed = await folderPage(folder, items: items, send: nil, canCopyHere: false)
+        guard revision == navigationRevision, !navigationLoading else { return }
+        page = refreshed
+        rank(keepingSelection: true)
+    }
+
+    private func folderPage(
+        _ item: SearchItem?, items: [SearchItem], send: PendingSend?, canCopyHere: Bool
+    ) async -> LauncherPage {
+        let destinationsOnly = send != nil
+        let (rows, pageIndex) = await Task.detached(priority: .userInitiated) {
+            let rows = Self.orderedFolders(destinationsOnly ? items.filter(\.isFolder) : items)
+            return (rows, SearchIndex(items: rows))
+        }.value
+        return .folders(item, rows, pageIndex, send, canCopyHere)
+    }
+
+    private nonisolated static func orderedFolders(_ items: [SearchItem]) -> [SearchItem] {
+        var seen: Set<String> = []
+        return items.filter { seen.insert($0.id).inserted }.sorted {
+            if $0.isFolder != $1.isFolder { return $0.isFolder }
+            let comparison = $0.title.localizedStandardCompare($1.title)
+            return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
+        }
+    }
+
+    private func safeWebURL(_ url: URL?) -> URL? {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
+    private func push(_ next: LauncherPage) {
+        history.append(LauncherPosition(page: page, query: query, selectedID: selectedID))
+        page = next
+        query = ""
+        rank()
+        refocus()
+    }
+
+    private func beginNavigationLoad() -> Int {
+        navigationRevision += 1
+        navigationLoading = true
+        actionStatus = nil
+        return navigationRevision
+    }
+
+    @discardableResult
+    private func finishNavigationLoad(_ revision: Int) -> Bool {
+        guard revision == navigationRevision else { return false }
+        navigationLoading = false
+        return true
+    }
+
+    private func cancelNavigationLoad() {
+        navigationRevision += 1
+        navigationLoading = false
+    }
+
+    private func refreshAppleSources() async {
+        async let refreshFiles: Void = reloadFolders()
+        await refreshPersonalSources()
+        await refreshFiles
+    }
+
+    private func refreshPersonalSources() async {
+        async let events: Void = reloadCalendar(reindex: false)
+        async let people: Void = reloadContacts(reindex: false)
+        async let todos: Void = reloadReminders(reindex: false)
+        await reloadApplications(reindex: false)
+        await events
+        await people
+        await todos
+        await rebuild()
+    }
+
+    private func reloadFolders() async {
+        folderRefreshedAt = Date()
+        folderNames = await folders.folderNames()
+        do {
+            folderItems = try await folders.scan()
+            folderWarning = await folders.scanWarning
+        } catch is CancellationError {
+            return
+        } catch {
+            folderItems = []
+            folderWarning = error.localizedDescription
+        }
+        if folderNames.isEmpty && source == .files { source = nil }
+        await rebuild()
+    }
+
+    private func restoreDrive() async {
+        guard auth.hasSavedSignIn, !driveBusy else { return }
+        driveBusy = true
+        defer { driveBusy = false }
+        // The last index belongs to the Google sign-in retained in this app's
+        // Keychain. Load it before contacting Google so a cold launch works offline.
+        let storage = storage
+        let cached = await Task.detached(priority: .userInitiated) {
+            try? storage.read(DriveCache.self, name: "drive-index.json")
+        }.value
+        if let cached {
+            driveCache = cached
+            await applyAccount(GoogleAuth.Account(id: cached.owner, email: cached.snapshot.email))
+        }
+        do {
+            if let signedIn = try await auth.restore() {
+                await applyAccount(signedIn)
+                await syncDrive()
+            } else {
+                account = nil
+                driveCache = nil
+                driveBrowser = nil
+                driveBrowserDate = nil
+                if !isGlobalSearch { reset() }
+                updateDriveSummary()
+                showExamples = true
+                try? storage.remove("drive-index.json")
+                await rebuild()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if let savedAccount = auth.account { await applyAccount(savedAccount) }
+            driveMessage = error.localizedDescription
+        }
+    }
+
+    private func applyAccount(_ signedIn: GoogleAuth.Account) async {
+        if driveCache?.owner != signedIn.id {
+            driveCache = nil
+            driveBrowser = nil
+            driveBrowserDate = nil
+            if !isGlobalSearch { reset() }
+            let storage = storage
+            let stored = await Task.detached(priority: .userInitiated) {
+                try? storage.read(DriveCache.self, name: "drive-index.json")
+            }.value
+            if stored?.owner == signedIn.id { driveCache = stored }
+        }
+        account = signedIn
+        showExamples = false
+        if source == .sample { source = nil }
+        updateDriveSummary()
+        await rebuild()
+    }
+
+    private func syncDrive() async {
+        guard let account else { return }
+        do {
+            refreshedAt = Date()
+            driveMessage = nil
+            let accessToken = try await auth.accessToken()
+            let snapshot = try await drive.sync(previous: driveCache?.snapshot, accessToken: accessToken)
+            let cache = DriveCache(owner: account.id, snapshot: snapshot)
+            driveCache = cache
+            updateDriveSummary()
+            await rebuild()
+            let storage = storage
+            do {
+                try await Task.detached(priority: .utility) {
+                    try storage.write(cache, name: "drive-index.json")
+                }.value
+            } catch {
+                driveMessage = "The index is available now, but could not be saved for offline use."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            driveMessage = error.localizedDescription
+        }
+    }
+
+    private func updateDriveSummary() {
+        driveCount = driveCache?.snapshot.count ?? 0
+        driveUpdatedAt = driveCache?.snapshot.updatedAt
+        driveCoveragePartial = driveCache?.snapshot.coverageIsPartial ?? false
+    }
+
+    private func rebuild() async {
+        buildRevision += 1
+        let revision = buildRevision
+        let snapshot = driveCache?.snapshot
+        let cachedBrowser = driveBrowserDate == snapshot?.updatedAt ? driveBrowser : nil
+        let localItems = calendarItems + contactItems + reminderItems + appItems + folderItems
+            + (showExamples ? KeylineExamples.items : [])
+        let rebuilt = await Task.detached(priority: .userInitiated) {
+            let browser = cachedBrowser ?? snapshot?.browser
+            return (SearchIndex(items: (snapshot?.items ?? []) + localItems), browser)
+        }.value
+        guard revision == buildRevision else { return }
+        index = rebuilt.0
+        driveBrowser = rebuilt.1
+        driveBrowserDate = snapshot?.updatedAt
+        if isGlobalSearch {
+            rank(keepingSelection: hasQuery)
+        } else {
+            await refreshBrowsePage()
+        }
+    }
+
+    private func rank(keepingSelection: Bool = false) {
+        rank(retaining: keepingSelection ? selectedID : nil)
+    }
+
+    private func rank(retaining id: String?) {
+        switch page {
+        case .search:
+            results = index.search(query, usage: usage, source: source)
+        case .folders(_, let contents, let browserIndex, _, let canCopy):
+            let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
+            results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
+        case .send(_, let shortcuts, let sendIndex):
+            results = hasQuery ? sendIndex.search(query, limit: sendIndex.count) : shortcuts
+        }
+        selectedID = results.first { $0.id == id }?.id ?? results.first?.id
+    }
+
+    private func persistLearning() {
+        do {
+            try storage.write(usage, name: "learning.json")
+        } catch {
+            actionError = "Keyline could not save your learned shortcuts."
+        }
+        if syncLearning { publishLearning() }
+    }
+
+    private func publishLearning() {
+        guard let data = try? JSONEncoder().encode(usage.forCloudSync()), data.count < 900_000 else { return }
+        NSUbiquitousKeyValueStore.default.set(data, forKey: "learning")
+    }
+
+    private func mergeCloudLearning() {
+        guard syncLearning,
+              let data = NSUbiquitousKeyValueStore.default.data(forKey: "learning"),
+              let remote = try? JSONDecoder().decode(SearchUsage.self, from: data) else { return }
+        usage.merge(remote.forCloudSync())
+        try? storage.write(usage, name: "learning.json")
+        if !usage.forCloudSync().hasSameRecords(as: remote) { publishLearning() }
+        rank(keepingSelection: hasQuery)
+    }
+}
+
+private enum LauncherPage {
+    case search
+    case folders(SearchItem?, [SearchItem], SearchIndex, PendingSend?, Bool)
+    case send(PendingSend, [SearchItem], SearchIndex)
+
+    var send: PendingSend? {
+        switch self {
+        case .search: nil
+        case .folders(_, _, _, let send, _): send
+        case .send(let send, _, _): send
+        }
+    }
+}
+
+private struct LauncherPosition {
+    let page: LauncherPage
+    let query: String
+    let selectedID: String?
+}
+
+private struct PendingSend {
+    let origin: SearchItem
+    let payload: HandoffPayload
+    let query: String
+    let source: SearchSource?
+    let choices: [SendChoice]
+}
+
+private struct SendChoice {
+    enum Action {
+        case reference, share, application(HandoffApplication)
+    }
+
+    let row: SearchItem
+    let action: Action
+
+    static let copyHere = makeRow("copy-here", "Copy here", "Copy into the current folder", "doc.on.doc")
+
+    static func reference(isFile: Bool) -> Self {
+        Self(row: makeRow("clipboard", isFile ? "Copy path" : "Copy link", "Clipboard", "clipboard"),
+             action: .reference)
+    }
+
+    static func share() -> Self {
+        Self(row: makeRow("share", "Share", "System share options", "square.and.arrow.up"), action: .share)
+    }
+
+    static func application(_ app: HandoffApplication) -> Self {
+        Self(row: makeRow("app:" + app.id.absoluteString, app.name, "Open with this app", "app"),
+             action: .application(app))
+    }
+
+    private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
+        SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: .files, icon: icon)
+    }
+}
+
+private struct DriveCache: Codable, Sendable {
+    let owner: String
+    let snapshot: DriveSnapshot
+}
+
+private struct LauncherStorage: Sendable {
+    func read<Value: Decodable>(_ type: Value.Type, name: String) throws -> Value {
+        try JSONDecoder().decode(type, from: Data(contentsOf: try file(name)))
+    }
+
+    func write<Value: Encodable>(_ value: Value, name: String) throws {
+        let url = try file(name)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    }
+
+    func remove(_ name: String) throws {
+        try FileManager.default.removeItem(at: file(name))
+    }
+
+    private func file(_ name: String) throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true)
+            .appendingPathComponent("Keyline", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: false)
+    }
+}
+
+enum KeylineExamples {
+    static let browseRoot = sample("browse", "Example files", "Demo", "folder")
+
+    static let items: [SearchItem] = [
+        sample("thtz", "THTZ — Thoughts", "Personal · Google Doc", "doc.text"),
+        sample("strategy", "Research Strategy", "Work · Google Slides", "rectangle.on.rectangle"),
+        sample("solar", "Solar Roof Estimates", "Home · Google Sheet", "tablecells"),
+        sample("roadmap", "Microgrid Deployment Roadmap", "Work · Google Doc", "doc.text"),
+        sample("budget", "Microgrid Deployment Budget", "Work · Google Sheet", "tablecells"),
+        sample("retro", "Meeting Retrospective", "Work · Google Doc", "doc.text"),
+        sample("reports", "Weekly Research Briefing", "Personal · Folder", "folder")
+    ]
+
+    static func children(of item: SearchItem) -> [SearchItem] {
+        if item.id == browseRoot.id { return items }
+        return [
+            sample("research-notes", "Research Briefing Notes", "Demo · Google Doc", "doc.text"),
+            sample("research-links", "Reading List", "Demo · Google Sheet", "tablecells")
+        ]
+    }
+
+    private static func sample(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
+        SearchItem(id: "example:" + id, title: title, detail: detail, url: nil, source: .sample, icon: icon)
+    }
+}

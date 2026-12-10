@@ -1,2 +1,50 @@
-# keyline
+# Keyline
+
 yet another apple custom keyboard launcher
+
+Keyline is a keyboard-first search launcher for macOS and iPhone. The same Swift search engine ranks both devices. Try the built-in demo before connecting an account.
+
+## Run
+
+1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
+2. Type `mr` in the demo. Use ↑ or ↓ to choose a match and Return to open it. The first item you open for `mr` becomes its Return target. Open another match and retry `mr` to see the original target stay put. Use **Use for this abbreviation** from a result's context menu to reassign it. On Mac, ⌘Return assigns the highlighted result.
+3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
+
+## Browse and Send To
+
+- **Browse** with the folder button or ⌘B on Mac. Choose a root, then use → or Return to open a folder and ← to retrace your steps. Type to filter the current folder. On iPhone, tap a folder and use the Back button. On either platform you can start by searching for a folder and entering it.
+- **Browse folders on your device** by choosing **Add a browse folder** in Settings. A single grant covers descendants. Choose a broad root such as Documents, a volume, or an iCloud Drive folder if the platform's picker offers it. Google Drive browsing uses the same local metadata index as search.
+- **Send To** with Tab on a selected file or Drive item. On iPhone, tap the Send To arrow on a result, or press Tab on a hardware keyboard. Type a compatible Mac app, an indexed writable folder, or an action such as Share. Return or a tap chooses the destination. Shift–Tab or Escape cancels.
+- **Copy into a folder** by granting it through **Add a copy destination**. From Send To, choose the folder, browse deeper if needed, then choose **Copy here**. This copies local and Files-provider items, leaves originals in place, and rejects an existing item with the same name. For a Drive result, Send To shares or copies its link.
+- **Share** presents the system share UI on both devices. On Mac, you can also open the selected file or link in a specific compatible app.
+
+## Contacts, Reminders, and Apps
+
+- **Contacts** searches the names, organizations, emails, and phone numbers you permit Keyline to read. Open a contact to see their details and start a call, message, or email where supported. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
+- **Reminders** searches incomplete reminders across your lists by title, list name, or formatted due date. Open one to see its due date, notes, priority, and link. Keyline uses EventKit for read-only access to your reminders.
+- **Apps on Mac** searches installed apps in standard Applications folders and running apps. Select a result and press Return to launch it.
+- **Apps on iPhone** includes starter launch links. To add another app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → Apps → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
+
+Use the Contacts and Reminders filters or Settings to grant access. iOS supports limited Contacts access when the system offers it.
+
+## Connect Google Drive
+
+1. Create or select a project in [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API**, and configure the Google Auth Platform consent screen. For a personal Gmail account with **External / Testing**, add your Google account as a test user. A Workspace account may require administrator approval.
+2. Add the scope `https://www.googleapis.com/auth/drive.metadata.readonly` in **Data Access**. Create an OAuth client of type **iOS** with bundle ID `org.pinney.keyline`. The same client works on macOS. If you change the bundle ID in Xcode use the same value in Google Cloud.
+3. Copy `Configuration/Local.xcconfig.example` to `Configuration/Local.xcconfig`. Enter your Apple team, client ID and reversed client ID, as shown in the example. The reverse of `123-abc.apps.googleusercontent.com` is `com.googleusercontent.apps.123-abc`. This OAuth client has no client secret in the app. For Google Sign-In on Mac, use Apple Development signing and uncomment `KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS.entitlements`. Add that setting to an existing `Local.xcconfig` if it already configures Google Sign-In. If you use the iCloud entitlement file, keep that setting instead.
+4. Rebuild, open Keyline settings, and connect Google Drive on both devices. The app builds a local index of filenames, folders and open links. It incrementally refreshes after foregrounding and also checks shared drives periodically. Use **Refresh index** to refresh on demand. If Google reports incomplete shared-drive coverage, Settings shows it. Google expires external testing refresh tokens after seven days for this scope. Reconnect after expiration.
+
+[Google Sign-In setup](https://developers.google.com/identity/sign-in/ios/start-integrating) · [Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+## Other sources and learning
+
+- **Calendar** indexes the past 90 days and the next year from accounts already in Apple Calendar. Opening a result shows the event in Keyline.
+- **Files** indexes the iCloud Drive or local folders you select in Settings. Files open in Quick Look. The global index skips hidden files and stops after 25,000 entries per selected folder. Browsing reads each folder directly. Access depends on the file provider returning a browseable folder.
+- **Learning** is local by default. In Settings, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. To enable automatic learning sync, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
+- **Mail and Safari** are outside this build. iPhone invocation uses Shortcuts or the app icon. macOS has system-wide hotkeys.
+
+Drive search covers metadata. Google opens the file through its system URL, using the browser or Google app the system selects. The local index contains file names and links, and search learns from opens made in Keyline. It stays usable while offline after a successful index, though opening Drive content can require network access.
+
+## Development
+
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The native UI and live OAuth still need an Xcode/device smoke test.
