@@ -20,12 +20,27 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -project Keyline.xcodeproj \
-            -scheme Keyline -configuration Debug \
+            -scheme Keyline -configuration Release \
             -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/Keyline" \
             ONLY_ACTIVE_ARCH=YES build
-      - name: Verify the app bundle
+      - name: Package and verify Keyline.app
         run: |
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          app="$RUNNER_TEMP/Keyline/Build/Products/Release/Keyline.app"
+          archive="$RUNNER_TEMP/Keyline-macOS-arm64.zip"
           test -x "$app/Contents/MacOS/Keyline"
-          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/Keyline")" = arm64
+          codesign --verify --deep --strict "$app"
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+
+          unpacked="$(mktemp -d "$RUNNER_TEMP/Keyline-package.XXXXXX")"
+          /usr/bin/ditto -x -k "$archive" "$unpacked"
+          test -x "$unpacked/Keyline.app/Contents/MacOS/Keyline"
+          codesign --verify --deep --strict "$unpacked/Keyline.app"
+          shasum -a 256 "$archive"
+      - name: Upload the Mac download
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-macOS-arm64.zip
+          archive: false
+          if-no-files-found: error
