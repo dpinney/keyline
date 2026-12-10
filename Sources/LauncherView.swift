@@ -101,13 +101,32 @@ struct LauncherView: View {
         .onChange(of: model.remindersAllowed) { _, allowed in
             if !allowed { reminder = nil }
         }
+        #if os(macOS)
+        .sheet(isPresented: Binding(
+            get: { previewURL != nil },
+            set: { if !$0 { previewURL = nil } }
+        ), onDismiss: finishPreview) {
+            if let previewURL {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(previewURL.lastPathComponent)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Done") { self.previewURL = nil }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    .padding(12)
+                    MacFilePreview(url: previewURL)
+                        .frame(minWidth: 600, minHeight: 420)
+                }
+            }
+        }
+        #else
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { _, url in
-            guard url == nil else { return }
-            scopedRoot?.stopAccessingSecurityScopedResource()
-            scopedRoot = nil
-            model.refocus()
+            if url == nil { finishPreview() }
         }
+        #endif
         .alert("Keyline", isPresented: Binding(
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
@@ -440,6 +459,12 @@ struct LauncherView: View {
         .font(.caption)
     }
 
+    private func finishPreview() {
+        scopedRoot?.stopAccessingSecurityScopedResource()
+        scopedRoot = nil
+        model.refocus()
+    }
+
     private func escape() {
         if model.cancelSend() { return }
         if model.navigationLoading {
@@ -644,3 +669,26 @@ struct LauncherView: View {
         #endif
     }
 }
+
+#if os(macOS)
+private struct MacFilePreview: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> NSView {
+        guard let view = QLPreviewView(frame: .zero, style: .normal) else {
+            return NSTextField(labelWithString: "Quick Look is unavailable.")
+        }
+        view.shouldCloseWithWindow = false
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let view = nsView as? QLPreviewView, view.previewItem?.previewItemURL != url else { return }
+        view.previewItem = url as NSURL
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        (nsView as? QLPreviewView)?.close()
+    }
+}
+#endif
