@@ -17,11 +17,15 @@ final class KeylineUITests: XCTestCase {
         // Exercise the same editor on a preconfigured build. Never start
         // Google authorization or submit real credentials from CI.
         let change = app.buttons["Change client ID"]
-        if change.exists { change.tap() }
+        let preconfigured = change.exists
+        if preconfigured { change.tap() }
         let field = app.textFields["Google iOS client ID"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Drive")
         field.tap()
+        if preconfigured, let current = field.value as? String {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
         field.typeText("12345-abc")
         let save = app.buttons["Save client ID"]
         save.tap()
@@ -42,6 +46,14 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
         capture("Keyline-iPhone-Mail")
+        app.buttons["Done"].tap()
+        // Exercise the launcher entry point on the unconfigured distribution.
+        if !preconfigured {
+            let setup = app.buttons["Set up Google Drive"]
+            XCTAssertTrue(setup.waitForExistence(timeout: 10))
+            setup.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+        }
         app.terminate()
         #else
         throw XCTSkip("Use a disposable simulator for account setup.")

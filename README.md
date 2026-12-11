@@ -1,6 +1,6 @@
 # Keyline
 
-Keyline 0.6.1 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+Keyline 0.6.2 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
 
 ## Install on iPhone
 
@@ -21,7 +21,7 @@ The installer uses your configured Xcode team or detects a single Apple Developm
 ## Run
 
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
-2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a file or use the Quick Look context menu.
+2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
 
 ## Browse and Send To

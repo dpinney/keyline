@@ -91,9 +91,6 @@ private struct LauncherLifecycle: ViewModifier {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
-                #if os(iOS)
-                model.refocus()
-                #endif
                 Task { await model.foregrounded() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in

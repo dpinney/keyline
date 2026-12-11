@@ -65,6 +65,11 @@ struct LauncherView: View {
         #endif
     }
 
+    private var showDriveSetup: Bool {
+        model.isGlobalSearch && model.source == nil && !model.hasQuery &&
+            !model.initialLoad && model.account == nil && !model.driveBusy
+    }
+
     private var spacing: CGFloat {
         #if os(iOS)
         compact ? 3 : 8
@@ -74,10 +79,10 @@ struct LauncherView: View {
     }
 
     private var background: Color {
-        colorScheme == .dark ? Color(red: 0.09, green: 0.13, blue: 0.15) : Color(red: 0.97, green: 0.97, blue: 0.94)
+        colorScheme == .dark ? Color(red: 0.08, green: 0.11, blue: 0.13) : Color(red: 0.96, green: 0.97, blue: 0.97)
     }
     private var surface: Color {
-        colorScheme == .dark ? Color(red: 0.14, green: 0.19, blue: 0.21) : .white
+        colorScheme == .dark ? Color(red: 0.12, green: 0.16, blue: 0.19) : .white
     }
     private var accent: Color {
         colorScheme == .dark ? Color(red: 0.52, green: 0.85, blue: 0.80) : Color(red: 0.09, green: 0.39, blue: 0.38)
@@ -360,33 +365,47 @@ struct LauncherView: View {
     }
 
     private var fileOnboarding: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        setupCard("Search Files", icon: "folder") {
             #if os(macOS)
-            Text("Browse folders on this Mac")
-                .font(.subheadline.weight(.semibold))
-            Text("Add a folder for browsing and Quick Look. Spotlight already searches filenames on this Mac.")
-                .font(.footnote).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text("Add a folder for browsing and Quick Look. Spotlight already searches this Mac.")
+                .foregroundStyle(.secondary)
             #else
-            Text("Search iCloud Drive and Files")
-                .font(.subheadline.weight(.semibold))
-            Text("Add a folder to search it and its subfolders. If Files only lets you select documents, pin them individually.")
-                .font(.footnote).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text("Choose a folder from Files, or pin individual documents from any provider the picker offers.")
+                .foregroundStyle(.secondary)
             #endif
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(spacing: 12))
+                : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
                     .buttonStyle(.borderedProminent)
                 Button("Pin Files", systemImage: "pin") { pickingFiles = true }
                     .buttonStyle(.bordered)
             }
-            .font(.subheadline.weight(.medium))
         }
+    }
+
+    private var driveOnboarding: some View {
+        setupCard("Google Drive", icon: "externaldrive") {
+            Text("Search file and folder names. Your index is available offline after the first sync.")
+                .foregroundStyle(.secondary)
+            Button(model.googleConfigured ? "Sign in with Google" : "Set up Google Drive", action: connectDrive)
+                .buttonStyle(.bordered)
+        }
+    }
+
+    private func setupCard<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            content()
+                .font(.footnote)
+        }
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+        .padding(14)
+        .background(surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.06)))
     }
 
     private func handleSelection(_ result: Result<[URL], Error>, folder: Bool) {
@@ -485,9 +504,16 @@ struct LauncherView: View {
     private var resultList: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 3) {
-                    if showFileSetup { fileOnboarding.padding(.bottom, 6) }
-                    if model.results.isEmpty && !showFileSetup { emptyResults }
+                LazyVStack(spacing: 4) {
+                    if showFileSetup || showDriveSetup {
+                        VStack(spacing: 8) {
+                            if showFileSetup { fileOnboarding }
+                            if showDriveSetup { driveOnboarding }
+                        }
+                        .padding(.bottom, 8)
+                        .id("source-setup")
+                    }
+                    if model.results.isEmpty && !showFileSetup && !showDriveSetup { emptyResults }
                     ForEach(model.results) { item in
                         resultRow(item)
                             .id(item.id)
@@ -499,30 +525,46 @@ struct LauncherView: View {
             .refreshable { await model.refreshFileSources() }
             #endif
             .onChange(of: model.selectedID) { _, id in
-                if let id, !(showFileSetup && id == model.results.first?.id) { scroll.scrollTo(id) }
+                if (showFileSetup || showDriveSetup) && id == model.results.first?.id {
+                    scroll.scrollTo("source-setup", anchor: .top)
+                } else if let id {
+                    scroll.scrollTo(id)
+                }
             }
+        }
+    }
+
+    private func resultTint(_ source: SearchSource) -> Color {
+        switch source {
+        case .drive, .safari: .blue
+        case .mail, .contacts: .indigo
+        case .calendar, .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
+        default: accent
         }
     }
 
     private func resultRow(_ item: SearchItem) -> some View {
         let selected = model.selectedID == item.id
+        let tint = resultTint(item.source)
+        let detail = item.detail.isEmpty ? item.source.title : item.detail
         return HStack(spacing: 2) {
             Button {
+                guard activeOperation == nil else { return }
                 cancelPending()
                 if !model.enterFolder(item) { open(item) }
             } label: {
                 HStack(spacing: 11) {
                     Image(systemName: item.icon)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(accent)
-                        .frame(width: 34, height: 34)
-                        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(tint)
+                        .frame(width: 35, height: 35)
+                        .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
                             .font(.body.weight(selected ? .semibold : .medium))
-                            .lineLimit(1)
-                        Text(item.detail.isEmpty ? item.source.title : item.detail)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -532,7 +574,7 @@ struct LauncherView: View {
                         Image(systemName: "pin.fill")
                             .font(.caption)
                             .foregroundStyle(accent)
-                            .accessibilityLabel("Return target")
+                            .accessibilityHidden(true)
                     }
                     if model.canEnterFolder(item) {
                         Image(systemName: "chevron.right")
@@ -548,8 +590,11 @@ struct LauncherView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(item.title)
+            .accessibilityValue(selected && model.isReturnTarget ? detail + ", learned abbreviation" : detail)
             #if os(iOS)
-            if model.sendTitle == nil && !item.isFolder && item.source == .files {
+            if model.sendTitle == nil && !item.isFolder && item.source != .apps &&
+                (!dynamicTypeSize.isAccessibilitySize || selected) {
                 Button { _ = preview(item) } label: {
                     Image(systemName: "eye").font(.system(size: 16))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -574,7 +619,14 @@ struct LauncherView: View {
                 .accessibilityLabel("Send \(item.title)")
             }
         }
-        .background(selected ? accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .background(selected ? accent.opacity(0.11) : surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(accent.opacity(0.30))
+                    .allowsHitTesting(false)
+            }
+        }
         .contextMenu {
             if model.sendTitle == nil {
                 Button("Quick Look", systemImage: "eye") { _ = preview(item) }
@@ -660,10 +712,12 @@ struct LauncherView: View {
                     Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
                         .buttonStyle(.borderedProminent)
                 }
+            } else if model.initialLoad || model.folderBusy && model.hasFileGrants && model.source == .files {
+                ProgressView("Loading indexed items…").controlSize(.small)
             } else if model.fullTextSearching {
-                Text("Searching contents…").font(.headline)
+                ProgressView("Searching contents…").controlSize(.small)
             } else if searchingFileIndex {
-                Text("Searching Spotlight…").font(.headline)
+                ProgressView("Searching Spotlight…").controlSize(.small)
             } else {
                 Text(model.driveBusy && model.driveCount == 0 ? "Building your Drive index…"
                      : model.hasQuery ? "No matching items" : "No indexed items")
@@ -712,12 +766,7 @@ struct LauncherView: View {
                     .buttonStyle(.plain)
                     .help(message)
                     .foregroundStyle(.secondary)
-            } else if model.account == nil && model.isGlobalSearch && model.source == nil &&
-                        !model.driveBusy && !model.hasQuery && !model.initialLoad {
-                Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(accent)
-            } else if model.account != nil && model.source != .files {
+            } else if model.account != nil && model.source == .drive {
                 Text("\(model.driveCount.formatted()) Drive items")
                     .foregroundStyle(.secondary)
             }
@@ -783,6 +832,7 @@ struct LauncherView: View {
     }
 
     private func request(_ action: SelectionAction) -> Bool {
+        guard activeOperation == nil, previewURL == nil else { return false }
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
         if let item = model.keyboardSelection { return perform(action, on: item) }
@@ -819,8 +869,8 @@ struct LauncherView: View {
     }
 
     private func open(_ item: SearchItem) {
-        cancelPending()
         guard activeOperation == nil, !model.navigationLoading, previewURL == nil else { return }
+        cancelPending()
         if model.activateNavigationItem(item) { return }
 
         let currentQuery = model.query
@@ -892,8 +942,8 @@ struct LauncherView: View {
 
     @discardableResult
     private func preview(_ item: SearchItem) -> Bool {
-        cancelPending()
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
+        cancelPending()
         let operation = UUID()
         activeOperation = operation
         let task = Task {

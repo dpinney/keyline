@@ -55,7 +55,7 @@ struct LauncherSettings: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Keyline settings").font(.title2.bold())
+                Text("Keyline settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Done") { dismiss() }
             }
@@ -64,6 +64,7 @@ struct LauncherSettings: View {
 
             Picker("Settings", selection: Binding(get: { tab }, set: { value in
                 focused = nil
+                if value != .mail { mailPassword = "" }
                 selectedTab = value
             })) {
                 ForEach(SettingsTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
@@ -502,7 +503,10 @@ struct LauncherSettings: View {
                 Text(id).font(.footnote.monospaced()).textSelection(.enabled)
                 ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
                 if model.account == nil {
-                    Button("Change client ID") { changingClient = true }
+                    Button("Change client ID") {
+                        changingClient = true
+                        clientInput = id
+                    }
                         .disabled(model.driveBusy)
                     if model.usingImportedClient {
                         Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
