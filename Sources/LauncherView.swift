@@ -163,7 +163,7 @@ struct LauncherView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 17)).frame(width: 36, height: 36)
+                    Image(systemName: "plus").font(.system(size: 17)).frame(width: 40, height: 40).contentShape(Rectangle())
                 }
                 #if os(macOS)
                 .menuStyle(.borderlessButton)
@@ -176,7 +176,7 @@ struct LauncherView: View {
                 } label: {
                     Image(systemName: model.browsing ? "magnifyingglass" : "folder")
                         .font(.system(size: 17))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 40, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(model.browsing ? accent : .secondary)
@@ -188,7 +188,7 @@ struct LauncherView: View {
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 17))
-                    .frame(width: 36, height: 34)
+                    .frame(width: 40, height: 40).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -224,7 +224,7 @@ struct LauncherView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 34)
+                        .frame(width: 30, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -241,6 +241,8 @@ struct LauncherView: View {
                     .padding(.vertical, 5)
                     .foregroundStyle(model.searchesFullText ? accent : .secondary)
                     .background(model.searchesFullText ? accent.opacity(0.12) : .clear, in: Capsule())
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
@@ -348,6 +350,7 @@ struct LauncherView: View {
                 .padding(.vertical, 7)
                 .foregroundStyle(selected ? accent : .secondary)
                 .background(selected ? accent.opacity(0.12) : Color.clear, in: Capsule())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

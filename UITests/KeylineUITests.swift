@@ -12,7 +12,6 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
         let eye = app.buttons["Quick Look for Aster Report.txt"]
         XCTAssertTrue(eye.waitForExistence(timeout: 15), app.debugDescription)
-        capture("Keyline-iPhone-Simulator")
         // Force a real cold start. The new process only has the saved bookmark
         // and cached titles. No fixture arguments are passed a second time.
         app.terminate()
@@ -29,12 +28,17 @@ final class KeylineUITests: XCTestCase {
         // Check the touch UI rather than only calling the search model.
         app.buttons["Clear search"].tap()
         XCTAssertTrue(app.buttons["Quick Look for Meeting notes.txt"].waitForExistence(timeout: 10))
+        app.buttons["Files"].tap()
+        capture("Keyline-iPhone-Simulator")
         field.tap()
         field.typeText("ar")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
         eye.tap()
-        let presented = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: eye)
-        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 12), .completed, app.debugDescription)
+        // The launcher remains in the accessibility tree underneath Quick Look.
+        // Check the actual document body, which cannot appear in a title result.
+        let body = NSPredicate(format: "value == %@ OR label == %@", "quartzindigo", "quartzindigo")
+        let text = app.textViews.matching(body).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 25), app.debugDescription)
         capture("Keyline-iPhone-QuickLook")
         #else
         throw XCTSkip("Use a disposable simulator for the file fixtures.")

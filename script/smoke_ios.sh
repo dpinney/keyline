@@ -66,3 +66,15 @@ if [[ $status -ne 0 ]]; then
 fi
 grep -q 'testFileLaunchAndColdSearchLink.*passed' "$derived/Phone-$$.log"
 echo "Verified bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+# Give the human-readable attachments stable names, independent of XCTest UUIDs.
+python3 - "$output" <<'PY'
+import json, pathlib, shutil, sys
+folder = pathlib.Path(sys.argv[1])
+manifest = folder / 'manifest.json'
+if manifest.exists():
+    for test in json.loads(manifest.read_text()):
+        for item in test.get('attachments', []):
+            name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
+            if name in ['Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook']:
+                shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
+PY
