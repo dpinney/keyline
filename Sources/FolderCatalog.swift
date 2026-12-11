@@ -108,14 +108,13 @@ enum FolderCatalog {
             visited += 1
             do {
                 let components = Array(file.pathComponents.dropFirst(depth))
-                guard !components.isEmpty, let value = try entry(at: file, components: components) else {
-                    entries.skipDescendants()
-                    continue
-                }
+                // DirectoryEnumerator never follows symbolic links. Calling
+                // skipDescendants on a non-directory can skip the next real
+                // directory's children, depending on enumeration order.
+                guard !components.isEmpty, let value = try entry(at: file, components: components) else { continue }
                 if !directoriesOnly || value.isFolder { scan.entries.append(value) }
             } catch {
                 if firstFailure == nil { firstFailure = error }
-                entries.skipDescendants()
             }
         }
         try Task.checkCancellation()

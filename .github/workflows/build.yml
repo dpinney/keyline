@@ -18,6 +18,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Test search and source parsers
         run: swift test -j 2
+      - name: Measure title search on 50,000 items
+        run: |
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/KeylineBenchmark"
+          "$RUNNER_TEMP/KeylineBenchmark" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build Keyline
         run: |
           xcodebuild -version
