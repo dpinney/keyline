@@ -97,6 +97,15 @@ final class LauncherModel: ObservableObject {
     var googleConfigured: Bool { auth.isConfigured }
 
     var selected: SearchItem? { results.first { $0.id == selectedID } }
+    var keyboardSelection: SearchItem? {
+        if isGlobalSearch, fullTextSearching, !movedSelection,
+           let preferred = usage.preferredID(for: query, source: source, fullText: searchesFullText),
+           preferred != selectedID {
+            // Wait for a learned content result instead of opening the temporary first row.
+            return nil
+        }
+        return selected
+    }
     var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var isGlobalSearch: Bool {
@@ -687,8 +696,10 @@ final class LauncherModel: ObservableObject {
         let wasLoading = navigationLoading
         cancelNavigationLoad()
         guard let previous = history.popLast() else { return wasLoading }
+        let sameQuery = query == previous.query
         page = previous.page
         query = previous.query
+        if isGlobalSearch, sameQuery { scheduleFullText(keepingSelection: true) }
         rank(retaining: previous.selectedID)
         refocus()
         return true

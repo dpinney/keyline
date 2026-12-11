@@ -146,7 +146,7 @@ struct LauncherView: View {
                 text: $model.query,
                 placeholder: model.searchPlaceholder,
                 focusRequest: model.focusRequest,
-                submit: { open(model.selected) },
+                submit: { open(model.keyboardSelection) },
                 move: model.move,
                 escape: escape,
                 tab: { model.beginSend() },
