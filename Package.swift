@@ -18,12 +18,12 @@ let package = Package(
             ],
             path: "Sources",
             exclude: [
-                "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
+                "PinnedFiles.swift", "SimulatorSmoke.swift", "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
                 "LauncherSearchField.swift", "LauncherSettings.swift", "LauncherView.swift", "MacHotKey.swift",
                 "PlatformHandoff.swift", "MailSource.swift", "LocalTextSearch.swift",
             ],
             sources: [
-                "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift",
+                "FolderCatalog.swift", "LauncherFiles.swift", "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift",
                 "IMAPProtocol.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",
             ]
         ),

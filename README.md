@@ -1,19 +1,33 @@
 # Keyline
 
-yet another apple custom keyboard launcher
+Keyline 0.6.0 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
 
-Keyline is a keyboard-first search launcher for macOS and iPhone. The same Swift search engine ranks both devices. Try the built-in demo before connecting an account.
+## Install on iPhone
+
+Use a Mac with Xcode 16 or newer and a signed-in Apple account. Connect and unlock your iPhone, trust the Mac, pair in Xcode and enable Developer Mode. From the repository, run the following command with your Apple team ID.
+
+```bash
+bash script/install_iphone.sh --team ABCDE12345
+```
+
+Omit `--team` if `DEVELOPMENT_TEAM` is already set in Xcode or Configuration/Local.xcconfig. The installer selects a single available iPhone, provisions and signs the app, verifies the profile and launches Keyline. With multiple phones, pass `--device IPHONE_UDID` using the list it prints. Use your own bundle ID in Local.xcconfig if your team cannot register the default. This is a development install. A free Personal Team build needs periodic renewal. The unsigned CI archive is for inspection and cannot be installed through Files or TestFlight.
+
+1. Tap **Add Folder**. Pick a folder in iCloud Drive or On My iPhone. If a provider only offers individual documents, use **Pin Files**. Both choices keep the originals in place. No Google configuration is needed for Files.
+2. Type a few initials. Tap the eye for Quick Look. Tap a file to bring up iOS Open In, a folder to browse, or the arrow to send. Pull down on results to refresh. Long-press a result to assign a specific abbreviation.
+3. Assign **Open Keyline Search** to the Action button in Shortcuts. It returns to an empty title search from any folder. A shortcut can also open `keyline://search?q=annual%20plan` to prefill the query without launching an item or starting a remote content search.
+4. Relaunch to check that pinned titles and previously scanned folders are still searchable. Keyline rechecks access before opening a document. Only selected items are accessible. A stale or revoked grant may require reselecting the item. Forget an individual grant in Settings to remove it from Keyline.
+5. For account-wide Google Drive search, [configure Google Sign-In](#connect-google-drive) before building. CI uses placeholders. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
 
 ## Run
 
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
-2. Type `mr` in the demo and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, use the result’s Quick Look context menu.
+2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a file or use the Quick Look context menu.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
 
 ## Browse and Send To
 
 - **Browse** with the folder button or ⌘B on Mac. Choose a root, then use → to enter a folder and ← to retrace your steps. Return opens a selected folder in its default app. Type to filter the current folder. On iPhone, tap a folder and use the Back button. On either platform you can start by searching for a folder and entering it.
-- **Browse folders on your device** by choosing **Add a browse folder** in Settings. A single grant covers descendants. Choose a broad root such as Documents, a volume, or an iCloud Drive folder if the platform's picker offers it. Google Drive browsing uses the same local metadata index as search.
+- **Browse folders on your device** by choosing **Add Folder** in Settings. A single grant covers descendants. Choose a broad root such as Documents, a volume, or an iCloud Drive folder if the platform's picker offers it. Google Drive browsing uses the same local metadata index as search.
 - **Send To** with Tab on a selected file or Drive item. On iPhone, tap the Send To arrow on a result, or press Tab on a hardware keyboard. Type a compatible Mac app, an indexed writable folder, or an action such as Share. Return or a tap chooses the destination. Shift–Tab or Escape cancels.
 - **Copy into a folder** by granting it through **Add a copy destination**. From Send To, choose the folder, browse deeper if needed, then choose **Copy here**. This copies local and Files-provider items, leaves originals in place, and rejects an existing item with the same name. For a Drive result, Send To shares or copies its link.
 - **Share** presents the system share UI on both devices. On Mac, you can also open the selected file or link in a specific compatible app.
@@ -61,7 +75,7 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 ## Other sources and learning
 
 - **Calendar** indexes the past 90 days and the next year from accounts already in Apple Calendar. Space previews the event’s metadata and Return opens Calendar where available.
-- **Files** indexes the iCloud Drive or local folders you select in Settings. Files open in Quick Look. The global index skips hidden files and stops after 25,000 entries per selected folder. Browsing reads each folder directly. Access depends on the file provider returning a browseable folder.
+- **Files** uses Spotlight on Mac and a local title catalog for folders you select on iPhone. The phone scans up to 25,000 entries per folder and skips hidden files. Folder scans request metadata only. A cached title can remain searchable if its provider is temporarily offline. Open, Quick Look and sharing can require downloading the chosen file. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
 - **Learning** is local by default. In Settings, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. To enable automatic learning sync, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
 - **iPhone invocation** uses Shortcuts or the app icon. macOS has system-wide hotkeys.
 
@@ -69,4 +83,4 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The native UI and live OAuth still need an Xcode/device smoke test.
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. With an installed runtime, the simulator smoke test exercises nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live OAuth, provider downloads, Open In destinations and Action button behavior require a signed device test.

@@ -68,12 +68,22 @@ final class GoogleAuth {
         return try authorizedAccount(from: result.user)
     }
 
-    func accessToken() async throws -> String {
-        guard isConfigured, let user = GIDSignIn.sharedInstance.currentUser else { throw AuthError.signedOut }
+    func accessToken(expectedAccountID: String? = nil) async throws -> String {
+        guard isConfigured else { throw AuthError.configurationMissing }
+        try Task.checkCancellation()
+        // A cold start without network can leave the SDK without a current
+        // user while the on-disk catalog is usable. Retry silently on refresh,
+        // and never label a different user's files with the cached owner.
+        if GIDSignIn.sharedInstance.currentUser == nil {
+            _ = try await restore()
+        }
+        try Task.checkCancellation()
+        guard let user = GIDSignIn.sharedInstance.currentUser else { throw AuthError.signedOut }
         let account = try authorizedAccount(from: user)
+        if let expectedAccountID, expectedAccountID != account.id { throw AuthError.signedOut }
         let refreshed = try await user.refreshTokensIfNeeded()
         try Task.checkCancellation()
-        guard self.account?.id == account.id else { throw AuthError.signedOut }
+        guard self.account?.id == account.id, refreshed.userID == account.id else { throw AuthError.signedOut }
         return refreshed.accessToken.tokenString
     }
 

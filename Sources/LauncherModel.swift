@@ -49,9 +49,16 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var safariNeedsPermission = false
     #endif
     @Published private(set) var appShortcuts = ApplicationSource.loadShortcuts()
-    @Published private(set) var folderNames: [String] = []
+    @Published private(set) var folderRoots: [SearchItem] = []
+    @Published private(set) var pinnedFiles: [SearchItem] = []
+    @Published private(set) var folderBusy = false
+    @Published private(set) var folderCount = 0
+    @Published private(set) var showingCachedFiles = false
+    @Published private(set) var initialLoad = true
+    @Published private(set) var launchRequest = 0
+    var hasFileGrants: Bool { !folderRoots.isEmpty || !pinnedFiles.isEmpty }
     @Published private(set) var folderWarning: String?
-    @Published private(set) var showExamples = true
+    @Published private(set) var showExamples = UserDefaults.standard.bool(forKey: "showExamples")
     @Published private(set) var focusRequest = 0
     @Published var actionError: String?
     @Published private(set) var actionStatus: String?
@@ -65,14 +72,33 @@ final class LauncherModel: ObservableObject {
     private let contacts = ContactSource()
     private let reminders = AppleReminderSource()
     private let folders = AppleFolderSource()
+    private let pins = PinnedFiles()
+    private var folderRevision = 0
+    private var folderScan: Task<[SearchItem], Error>?
+    #if os(iOS)
+    private let folderCache = FolderTitleCache()
+    private var folderIndex: Task<SearchIndex, Never>?
+    #endif
     private let mail = MailSource()
     private let safari = SafariHistorySource()
     #if os(iOS)
     private let localText = LocalTextSearch()
     #endif
-    private var driveCache: DriveCache?
+    private var driveCache: DriveCache? {
+        didSet {
+            guard driveCache?.snapshot.hasSameIndex(as: oldValue?.snapshot) != true else { return }
+            driveIndex?.cancel()
+            driveBrowser = nil
+            driveIndex = driveCache.map { value in
+                Task.detached(priority: .userInitiated) {
+                    let browser = value.snapshot.browser
+                    return (SearchIndex(items: value.snapshot.items), browser)
+                }
+            }
+        }
+    }
+    private var driveIndex: Task<(SearchIndex, DriveBrowser), Never>?
     private var driveBrowser: DriveBrowser?
-    private var driveBrowserDate: Date?
     private var history: [LauncherPosition] = []
     private var navigationRevision = 0
     private var calendarItems: [SearchItem] = []
@@ -86,11 +112,24 @@ final class LauncherModel: ObservableObject {
     private var safariLastChecked: ContinuousClock.Instant?
     private let spotlight = SpotlightFileSearch()
     private var spotlightTask: Task<Void, Never>?
+    private var learnedFileTask: Task<Void, Never>?
+    private var learnedFiles: [SearchItem] = []
     private var spotlightItems: [SearchItem] = []
     #endif
     private var mailRefreshedAt: Date?
     private var appRefreshRevision = 0
-    private var folderItems: [SearchItem] = []
+    private var folderItems: [SearchItem] = [] {
+        didSet {
+            #if os(iOS)
+            let items = folderItems
+            folderCount = items.count
+            folderIndex?.cancel()
+            folderIndex = items.isEmpty ? nil : Task.detached(priority: .userInitiated) {
+                SearchIndex(items: items)
+            }
+            #endif
+        }
+    }
     private var index = SearchIndex(items: [])
     private var contentMatches: [SearchItem] = []
     private var fullTextTask: Task<Void, Never>?
@@ -112,14 +151,22 @@ final class LauncherModel: ObservableObject {
         #else
         let searching = fullTextSearching
         #endif
-        if isGlobalSearch, searching, !movedSelection,
-           let preferred = usage.preferredID(for: query, source: source, fullText: searchesFullText),
-           preferred != selectedID {
+        if isGlobalSearch, !movedSelection, let preferred = learnedTarget,
+           preferred != selectedID, searching || initialLoad ||
+            (folderBusy && preferred.hasPrefix("file:")) ||
+            (driveBusy && preferred.hasPrefix("drive:")) {
             // Wait for a learned content result instead of opening the temporary first row.
             return nil
         }
         return selected
     }
+    var learnedTarget: String? {
+        if let scoped = usage.preferredID(for: query, source: source, fullText: searchesFullText) { return scoped }
+        guard let source, let global = usage.preferredID(for: query, fullText: searchesFullText) else { return nil }
+        let prefixes: [SearchSource: [String]] = [.files: ["file:", "pin:", "spotlight:"], .drive: ["drive:"], .mail: ["mail:"]]
+        return prefixes[source]?.contains(where: global.hasPrefix) == true ? global : nil
+    }
+
     var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var isGlobalSearch: Bool {
@@ -160,17 +207,12 @@ final class LauncherModel: ObservableObject {
 
     var isReturnTarget: Bool {
         guard isGlobalSearch, hasQuery, let selected else { return false }
-        return usage.preferredID(for: query, source: source, fullText: searchesFullText) == selected.id
+        return learnedTarget == selected.id
     }
 
     var availableSources: [SearchSource] {
-        var sources: [SearchSource] = [.drive, .mail, .safari, .apps, .contacts, .reminders]
+        var sources: [SearchSource] = [.files, .drive, .apps, .contacts, .mail, .safari, .reminders]
         if calendarCount > 0 { sources.append(.calendar) }
-        #if os(macOS)
-        sources.insert(.files, at: 1)
-        #else
-        if !folderNames.isEmpty { sources.append(.files) }
-        #endif
         if showExamples { sources.append(.sample) }
         return sources
     }
@@ -180,18 +222,21 @@ final class LauncherModel: ObservableObject {
         ready = true
         usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
         if UserDefaults.standard.bool(forKey: "syncLearning") { setSyncLearning(true) }
+        pinnedFiles = await pins.items()
+        folderRoots = await folders.roots()
         await rebuild()
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
         async let restoreSafari: Void = startSafariHistory()
-        await refreshAppleSources()
+        await refreshAppleSources(restoreCache: true)
+        initialLoad = false
         await restore
         await restoreMail
         await restoreSafari
     }
 
     func foregrounded() async {
-        guard ready else { return }
+        guard ready, !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
         if folderRefreshedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
@@ -205,6 +250,22 @@ final class LauncherModel: ObservableObject {
 
     func refocus() {
         focusRequest += 1
+    }
+
+    func launchSearch(_ text: String = "") {
+        // Clear the old scope before assigning the incoming query. External
+        // launchers can never start a network text search on the user's behalf.
+        if searchesFullText {
+            searchesFullText = false
+            cancelFullText()
+            #if os(iOS)
+            Task { await localText.clear() }
+            #endif
+        }
+        reset(refocusSearch: false)
+        query = text
+        launchRequest += 1
+        refocus()
     }
 
     func reset(refocusSearch: Bool = true) {
@@ -229,6 +290,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func setExamples(_ enabled: Bool) async {
+        UserDefaults.standard.set(enabled, forKey: "showExamples")
         showExamples = enabled
         if !enabled && source == .sample { source = nil }
         await rebuild()
@@ -264,7 +326,7 @@ final class LauncherModel: ObservableObject {
         guard data.count <= 8 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
         usage.merge(try JSONDecoder().decode(SearchUsage.self, from: data))
         persistLearning()
-        rank(keepingSelection: hasQuery)
+        rank(keepingSelection: movedSelection)
     }
 
     func setSyncLearning(_ enabled: Bool) {
@@ -309,13 +371,11 @@ final class LauncherModel: ObservableObject {
         driveCache = nil
         refreshFullText(for: .drive)
         driveBrowser = nil
-        driveBrowserDate = nil
         if !isGlobalSearch { reset() }
         refreshedAt = nil
         driveMessage = nil
         updateDriveSummary()
         try? storage.remove("drive-index.json")
-        showExamples = true
         await rebuild()
     }
 
@@ -629,21 +689,63 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func removeFolders() async {
-        #if os(iOS)
-        if source == nil || source == .files { cancelFullText() }
-        #endif
-        await folders.removeAll()
+    func addFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        do {
+            try await pins.add(urls)
+        } catch {
+            actionError = error.localizedDescription
+        }
+        await refreshPins()
+    }
+
+    private func refreshPins() async {
+        pinnedFiles = await pins.items()
         #if os(iOS)
         await localText.clear()
-        #else
-        scheduleSpotlight()
         #endif
-        if !isGlobalSearch { reset() }
-        await reloadFolders()
+        refreshFullText(for: .files)
+        await rebuild()
+    }
+
+    func forget(_ item: SearchItem) async {
+        do {
+            if item.id.hasPrefix("pin:") {
+                try await pins.remove(item.id)
+                if !isGlobalSearch { reset() }
+                await refreshPins()
+            } else if let grant = FolderCatalog.grantID(for: item) {
+                folderScan?.cancel()
+                folderRevision += 1
+                try await folders.remove(grant)
+                if !isGlobalSearch { reset() }
+                folderItems.removeAll { FolderCatalog.grantID(for: $0) == grant }
+                #if os(iOS)
+                await localText.clear()
+                try? await folderCache.replace(with: folderItems, revision: folderRevision)
+                #else
+                scheduleSpotlight()
+                #endif
+                refreshFullText(for: .files)
+                await rebuild()
+                await reloadFolders()
+            }
+        } catch {
+            folderBusy = false
+            actionError = error.localizedDescription
+        }
     }
 
     func file(_ item: SearchItem) async throws -> AppleFolderFile {
+        if item.id.hasPrefix("pin:") {
+            let document = try await pins.resolve(item.id)
+            let latest = await pins.items()
+            if pinnedFiles != latest {
+                pinnedFiles = latest
+                await rebuild()
+            }
+            return document
+        }
         #if os(macOS)
         if item.id.hasPrefix("spotlight:"), let url = item.url, url.isFileURL {
             if let bookmarked = await folders.matchSpotlightItems([item]).first, bookmarked.id != item.id,
@@ -830,8 +932,21 @@ final class LauncherModel: ObservableObject {
                 _ = cancelSend()
                 actionStatus = send.payload.url.isFileURL ? "Path copied" : "Link copied"
             case .share:
-                try PlatformHandoff.share(send.payload) { [weak self] error in
-                    self?.actionError = error.localizedDescription
+                let revision = beginNavigationLoad()
+                Task {
+                    do {
+                        var payload = send.payload
+                        if send.origin.source == .files, !send.origin.isFolder {
+                            let file = try await self.file(send.origin).preparedForAccess()
+                            payload = HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+                        }
+                        guard finishNavigationLoad(revision) else { return }
+                        try PlatformHandoff.share(payload) { [weak self] error in
+                            self?.actionError = error.localizedDescription
+                        }
+                    } catch {
+                        if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+                    }
                 }
             case .application(let app):
                 let revision = beginNavigationLoad()
@@ -853,7 +968,7 @@ final class LauncherModel: ObservableObject {
 
     private func browseRoots() async -> [SearchItem] {
         let local = await folders.roots()
-        return local + (driveBrowser?.browseRoots() ?? []) + (showExamples ? [KeylineExamples.browseRoot] : [])
+        return local + pinnedFiles + (driveBrowser?.browseRoots() ?? []) + (showExamples ? [KeylineExamples.browseRoot] : [])
     }
 
     private func refreshBrowsePage() async {
@@ -936,8 +1051,8 @@ final class LauncherModel: ObservableObject {
         navigationLoading = false
     }
 
-    private func refreshAppleSources() async {
-        async let refreshFiles: Void = reloadFolders()
+    private func refreshAppleSources(restoreCache: Bool = false) async {
+        async let refreshFiles: Void = reloadFolders(restoreCache: restoreCache)
         await refreshPersonalSources()
         await refreshFiles
     }
@@ -953,30 +1068,88 @@ final class LauncherModel: ObservableObject {
         await rebuild()
     }
 
-    private func reloadFolders() async {
-        folderRefreshedAt = Date()
-        folderNames = await folders.folderNames()
+    func refreshFileSources() async {
+        async let driveRefresh: Void = refreshDrive(force: true)
+        await reloadFolders()
+        await driveRefresh
+    }
+
+    func reloadFolders(restoreCache: Bool = false) async {
+        folderScan?.cancel()
+        folderRevision += 1
+        let revision = folderRevision
+        folderBusy = true
+        defer {
+            if revision == folderRevision {
+                folderScan = nil
+                folderBusy = false
+                folderRefreshedAt = Date()
+            }
+        }
+        let roots = await folders.roots()
+        guard revision == folderRevision else { return }
+        folderRoots = roots
         #if os(iOS)
-        let previousItems = folderItems
+        if restoreCache {
+            let saved = await folderCache.load(grants: await folders.grantIDs())
+            guard revision == folderRevision else { return }
+            if !saved.isEmpty {
+                showingCachedFiles = true
+                folderItems = saved
+                refreshFullText(for: .files)
+                await rebuild()
+                guard revision == folderRevision else { return }
+            }
+        }
         #endif
-        do {
+        let scan = Task { [folders] in
             #if os(macOS)
-            folderItems = try await folders.scan(writableFoldersOnly: true)
+            return try await folders.scan(writableFoldersOnly: true)
             #else
-            folderItems = try await folders.scan()
+            return try await folders.scan()
             #endif
-            folderWarning = await folders.scanWarning
+        }
+        folderScan = scan
+        do {
+            let fresh = try await scan.value
+            let warning = await folders.scanWarning
+            let updatedRoots = await folders.roots()
+            #if os(iOS)
+            let unavailable = await folders.unavailableGrantIDs
+            let previous = folderItems
+            let merged = await Task.detached(priority: .userInitiated) {
+                FolderCatalog.merging(fresh, cached: previous, unavailable: unavailable)
+            }.value
+            #else
+            let merged = fresh
+            #endif
+            guard revision == folderRevision else { return }
+            folderRoots = updatedRoots
+            folderWarning = warning
+            #if os(iOS)
+            showingCachedFiles = merged.count > fresh.count
+            #endif
+            if merged != folderItems {
+                folderItems = merged
+                refreshFullText(for: .files)
+                #if os(iOS)
+                do {
+                    try await folderCache.replace(with: merged, revision: revision)
+                } catch {
+                    folderWarning = "Couldn’t save the file list for offline search."
+                }
+                #endif
+                await rebuild()
+            } else if !isGlobalSearch {
+                await refreshBrowsePage()
+            }
         } catch is CancellationError {
             return
         } catch {
-            folderItems = []
+            guard revision == folderRevision else { return }
+            showingCachedFiles = !folderItems.isEmpty
             folderWarning = error.localizedDescription
         }
-        #if os(iOS)
-        if folderNames.isEmpty && source == .files { source = nil }
-        if previousItems != folderItems { refreshFullText(for: .files) }
-        #endif
-        await rebuild()
     }
 
     private func restoreDrive() async {
@@ -1002,10 +1175,8 @@ final class LauncherModel: ObservableObject {
                 driveCache = nil
                 refreshFullText(for: .drive)
                 driveBrowser = nil
-                driveBrowserDate = nil
-                if !isGlobalSearch { reset() }
+            if !isGlobalSearch { reset() }
                 updateDriveSummary()
-                showExamples = true
                 try? storage.remove("drive-index.json")
                 await rebuild()
             }
@@ -1019,16 +1190,20 @@ final class LauncherModel: ObservableObject {
 
     private func applyAccount(_ signedIn: GoogleAuth.Account) async {
         let previousAccount = account
+        if previousAccount?.id == signedIn.id, driveCache?.owner == signedIn.id {
+            account = signedIn
+            return
+        }
         if driveCache?.owner != signedIn.id {
             driveCache = nil
             driveBrowser = nil
-            driveBrowserDate = nil
             if !isGlobalSearch { reset() }
             let storage = storage
             let stored = await Task.detached(priority: .userInitiated) {
                 try? storage.read(DriveCache.self, name: "drive-index.json")
             }.value
             if stored?.owner == signedIn.id { driveCache = stored }
+            else if stored != nil { try? storage.remove("drive-index.json") }
         }
         account = signedIn
         if previousAccount?.id != signedIn.id { refreshFullText(for: .drive) }
@@ -1038,19 +1213,33 @@ final class LauncherModel: ObservableObject {
         await rebuild()
     }
 
+    private func showFirstPage(_ snapshot: DriveSnapshot, owner: String) async {
+        guard account?.id == owner, driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
+        driveCache = DriveCache(owner: owner, snapshot: snapshot)
+        updateDriveSummary()
+        refreshFullText(for: .drive)
+        await rebuild()
+    }
+
     private func syncDrive() async {
         guard let account else { return }
         do {
-            refreshedAt = Date()
             driveMessage = nil
-            let accessToken = try await auth.accessToken()
-            let snapshot = try await drive.sync(previous: driveCache?.snapshot, accessToken: accessToken)
+            let accessToken = try await auth.accessToken(expectedAccountID: account.id)
+            let previous = driveCache?.snapshot
+            let snapshot = try await drive.sync(previous: previous, accessToken: accessToken) { [weak self] page in
+                await self?.showFirstPage(page, owner: account.id)
+            }
+            guard self.account?.id == account.id else { return }
+            refreshedAt = Date()
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
-            let hadSnapshot = driveCache != nil
+            let changed = !snapshot.hasSameIndex(as: driveCache?.snapshot)
             driveCache = cache
-            if !hadSnapshot { refreshFullText(for: .drive) }
             updateDriveSummary()
-            await rebuild()
+            if changed {
+                refreshFullText(for: .drive)
+                await rebuild()
+            }
             let storage = storage
             do {
                 try await Task.detached(priority: .utility) {
@@ -1083,6 +1272,9 @@ final class LauncherModel: ObservableObject {
     #if os(macOS)
     private func cancelSpotlight() {
         spotlightTask?.cancel()
+        learnedFileTask?.cancel()
+        learnedFileTask = nil
+        learnedFiles = []
         spotlightTask = nil
         spotlightItems = []
         spotlightSearching = false
@@ -1099,37 +1291,41 @@ final class LauncherModel: ObservableObject {
         let paths = learned.compactMap { usage.spotlightURL(for: $0) }
         let bookmarkIDs = Set(learned.filter { $0.hasPrefix("file:") })
         spotlightSearching = true
+        // A trained abbreviation should work before a system-wide query
+        // finishes. Resolve only its previously granted file, off the UI thread.
+        if !paths.isEmpty || !bookmarkIDs.isEmpty {
+            learnedFileTask = Task { [weak self, folders] in
+                var saved = await Task.detached(priority: .userInitiated) {
+                    paths.compactMap { url -> SearchItem? in
+                        var directory: ObjCBool = false
+                        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path, isDirectory: &directory)
+                        else { return nil }
+                        return SpotlightFileSearch.item(for: url, isFolder: directory.boolValue)
+                    }
+                }.value
+                for id in bookmarkIDs.sorted() {
+                    guard !Task.isCancelled else { return }
+                    if let item = try? await folders.itemAtFileID(id) { saved.append(item) }
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.learnedFiles = saved
+                self.learnedFileTask = nil
+                self.spotlightSearching = self.spotlightTask != nil
+                self.rank(keepingSelection: self.movedSelection)
+            }
+        }
         spotlightTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-            await self?.searchSpotlight(text, fullText: fullText, preferredURLs: paths, bookmarkIDs: bookmarkIDs)
+            do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+            await self?.searchSpotlight(text, fullText: fullText)
         }
     }
 
-    private func searchSpotlight(
-        _ text: String, fullText: Bool, preferredURLs: [URL], bookmarkIDs: Set<String>
-    ) async {
+    private func searchSpotlight(_ text: String, fullText: Bool) async {
         do {
             let found = try await spotlight.search(text, fullText: fullText)
             let matched = await folders.matchSpotlightItems(found.items)
-            let savedPaths = await Task.detached(priority: .userInitiated) {
-                preferredURLs.compactMap { url -> SearchItem? in
-                    var isDirectory: ObjCBool = false
-                    guard url.isFileURL, FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
-                        return nil
-                    }
-                    return SpotlightFileSearch.item(for: url, isFolder: isDirectory.boolValue)
-                }
-            }.value
-            var saved = savedPaths
-            for id in bookmarkIDs where !matched.contains(where: { $0.id == id }) {
-                if let item = try? await folders.itemAtFileID(id) { saved.append(item) }
-            }
             guard !Task.isCancelled else { return }
-            let savedURLs = Set(saved.compactMap { $0.url?.standardizedFileURL })
-            spotlightItems = saved + matched.filter { row in
-                guard let url = row.url?.standardizedFileURL else { return true }
-                return !savedURLs.contains(url)
-            }
+            spotlightItems = matched
             if found.partial { spotlightStatus = "Spotlight results are partial. Try a narrower search." }
         } catch is CancellationError {
             return
@@ -1138,7 +1334,7 @@ final class LauncherModel: ObservableObject {
             spotlightStatus = error.localizedDescription
         }
         guard !Task.isCancelled else { return }
-        spotlightSearching = false
+        spotlightSearching = learnedFileTask != nil
         spotlightTask = nil
         rank(keepingSelection: movedSelection)
     }
@@ -1166,7 +1362,7 @@ final class LauncherModel: ObservableObject {
         let cache = (scope == nil || scope == .drive) ? driveCache : nil
         let searchMail = (scope == nil || scope == .mail) && mailUsername != nil
         #if os(iOS)
-        let files = (scope == nil || scope == .files) ? folderItems : []
+        let files = (scope == nil || scope == .files) ? pinnedFiles + folderItems : []
         #else
         let files: [SearchItem] = []
         #endif
@@ -1188,7 +1384,7 @@ final class LauncherModel: ObservableObject {
                 group.addTask { [auth, drive] in
                     await ContentSearchResult.search(.drive) {
                         guard await auth.account?.id == driveCache.owner else { throw CancellationError() }
-                        let token = try await auth.accessToken()
+                        let token = try await auth.accessToken(expectedAccountID: driveCache.owner)
                         let match = try await drive.searchFullText(text, snapshot: driveCache.snapshot, accessToken: token)
                         return (match.items, match.coverageIsPartial)
                     }
@@ -1201,10 +1397,11 @@ final class LauncherModel: ObservableObject {
             }
             #if os(iOS)
             if !files.isEmpty {
-                group.addTask { [localText, folders] in
+                group.addTask { [localText, folders, pins] in
                     await ContentSearchResult.search(.files) {
                         let match = try await localText.search(query: text, items: files) { id in
-                            try await folders.resolve(id)
+                            if id.hasPrefix("pin:") { return try await pins.resolve(id) }
+                            return try await folders.resolve(id)
                         }
                         return (match.items, match.partial)
                     }
@@ -1235,25 +1432,27 @@ final class LauncherModel: ObservableObject {
     private func rebuild() async {
         buildRevision += 1
         let revision = buildRevision
-        let snapshot = driveCache?.snapshot
-        let cachedBrowser = driveBrowserDate == snapshot?.updatedAt ? driveBrowser : nil
-        #if os(macOS)
-        let searchFiles: [SearchItem] = []
-        #else
-        let searchFiles = folderItems
+        let currentDrive = driveIndex
+        #if os(iOS)
+        let currentFiles = folderIndex
         #endif
-        let localItems = calendarItems + contactItems + reminderItems + appItems + searchFiles
+        let localItems = calendarItems + contactItems + reminderItems + appItems + pinnedFiles
             + mailItems + safariItems + (showExamples ? KeylineExamples.items : [])
-        let rebuilt = await Task.detached(priority: .userInitiated) {
-            let browser = cachedBrowser ?? snapshot?.browser
-            return (SearchIndex(items: (snapshot?.items ?? []) + localItems), browser)
+        let prepared = await currentDrive?.value
+        var reusable: [SearchIndex] = []
+        if let prepared { reusable.append(prepared.0) }
+        #if os(iOS)
+        if let files = await currentFiles?.value { reusable.append(files) }
+        #endif
+        guard revision == buildRevision else { return }
+        let rebuilt = await Task.detached(priority: .userInitiated) { [reusable] in
+            SearchIndex(items: localItems, reusing: reusable)
         }.value
         guard revision == buildRevision else { return }
-        index = rebuilt.0
-        driveBrowser = rebuilt.1
-        driveBrowserDate = snapshot?.updatedAt
+        index = rebuilt
+        driveBrowser = prepared?.1
         if isGlobalSearch {
-            rank(keepingSelection: hasQuery)
+            rank(keepingSelection: movedSelection)
         } else {
             await refreshBrowsePage()
         }
@@ -1267,8 +1466,13 @@ final class LauncherModel: ObservableObject {
         switch page {
         case .search:
             #if os(macOS)
-            let titleMatches = searchesFullText ? [] : spotlightItems
-            let contents = searchesFullText ? contentMatches + spotlightItems : []
+            let learnedURLs = Set(learnedFiles.compactMap { $0.url?.standardizedFileURL })
+            let matches = learnedFiles + spotlightItems.filter { item in
+                guard !learnedURLs.isEmpty, let url = item.url else { return true }
+                return !learnedURLs.contains(url.standardizedFileURL)
+            }
+            let titleMatches = searchesFullText ? [] : matches
+            let contents = searchesFullText ? contentMatches + matches : []
             #else
             let titleMatches: [SearchItem] = []
             let contents = contentMatches
@@ -1306,7 +1510,7 @@ final class LauncherModel: ObservableObject {
         usage.merge(remote.forCloudSync())
         try? storage.write(usage, name: "learning.json")
         if !usage.forCloudSync().hasSameRecords(as: remote) { publishLearning() }
-        rank(keepingSelection: hasQuery)
+        rank(keepingSelection: movedSelection)
     }
 }
 

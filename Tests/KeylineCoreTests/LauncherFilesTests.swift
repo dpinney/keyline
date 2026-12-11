@@ -1,0 +1,42 @@
+import Foundation
+import XCTest
+@testable import KeylineCore
+
+final class LauncherFilesTests: XCTestCase {
+    func testOnlySearchRoutesCanPrefillTheTitleField() throws {
+        func request(_ value: String) throws -> String? {
+            LauncherRequest(url: try XCTUnwrap(URL(string: value)))?.query
+        }
+        XCTAssertEqual(try request("keyline://search"), "")
+        XCTAssertEqual(try request("keyline://search?q=Grid%20Plan%20%23maybee&open=1"), "Grid Plan #maybee")
+        XCTAssertNil(try request("keyline://open?q=something"))
+        XCTAssertNil(try request("keyline://search/file"))
+        XCTAssertNil(try request("keyline://search?q=title%0Asecond"))
+        XCTAssertNil(try request("https://search?q=book"))
+        XCTAssertNil(try request("keyline://search?q=" + String(repeating: "a", count: 1_025)))
+    }
+
+    func testFreshLaunchRestoresOnlyGrantedTitlesAndForgettingWinsOverDelayedSaves() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = FolderTitleCache(directory: dir)
+        let a = UUID(), b = UUID()
+        let first = SearchItem(id: "file:\(a.uuidString):Annual Plan.pdf", title: "Annual Plan.pdf",
+                               detail: "Reports", url: nil, source: .files, icon: "doc")
+        let second = SearchItem(id: "file:\(b.uuidString):Secret.txt", title: "Secret.txt",
+                                detail: "Notes", url: nil, source: .files, icon: "doc")
+        let other = SearchItem(id: "mail:private", title: "Sensitive", detail: "Inbox",
+                               url: nil, source: .mail, icon: "envelope")
+        try await cache.replace(with: [first, second, other], revision: 1)
+        let cold = await FolderTitleCache(directory: dir).load(grants: [a])
+        XCTAssertEqual(cold, [first])
+        XCTAssertEqual(SearchIndex(items: cold).search("ap").first, first)
+        let bytes = try Data(contentsOf: dir.appendingPathComponent("folder-titles-v1.json"))
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("Sensitive"))
+        try await cache.replace(with: [], revision: 3)
+        try await cache.replace(with: [first], revision: 2)
+        let afterRemoval = await cache.load(grants: [a, b])
+        XCTAssertTrue(afterRemoval.isEmpty)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    }
+}

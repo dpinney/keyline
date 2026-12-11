@@ -1,0 +1,114 @@
+import Foundation
+import XCTest
+@testable import KeylineCore
+
+final class LauncherRankingTests: XCTestCase {
+    private func row(_ id: String, _ title: String, _ source: SearchSource = .drive) -> SearchItem {
+        SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
+    }
+
+    func testMergingPreparedSourcesMatchesFreshIndexAndPreservesFirstCopy() {
+        let drive = [row("a", "Zulu"), row("b", "Shared"), row("c", "Alpha")]
+        let files = [row("b", "Conflicting title", .files), row("d", "Álpha", .files), row("e", "Moon", .files)]
+        let local = [row("a", "Another conflict"), row("f", "Next", .mail), row("f", "Duplicate")]
+        let prepared = [SearchIndex(items: drive), SearchIndex(items: []), SearchIndex(items: files)]
+        let merged = SearchIndex(items: local, reusing: prepared)
+        let fresh = SearchIndex(items: drive + files + local)
+        XCTAssertEqual(merged.count, 6)
+        for key in ["", "alpha", "shared", "zx", "a", "moon", "next", "conflict"] {
+            XCTAssertEqual(merged.search(key), fresh.search(key), key)
+            XCTAssertEqual(merged.search(key, source: .files), fresh.search(key, source: .files), key)
+        }
+        XCTAssertEqual(SearchIndex(items: [], reusing: [merged]).search(""), fresh.search(""))
+    }
+
+    func testShortcutsMatchUnboundedRankingWithRenamesAndLateArrivals() {
+        let reports = (0..<700).map { row("report-\($0)", "Monthly Report March \($0)") }
+        let renamed = row("favorite", "Quarterly totals")
+        let scoped = row("drive", "Vacation budget")
+        let indexed = row("spotlight:added", "MR", .files)
+        let body = row("mail:late", "Electricity", .mail)
+        let index = SearchIndex(items: [renamed, scoped], reusing: [SearchIndex(items: reports)])
+        var usage = SearchUsage()
+        usage.recordOpen(renamed, query: "mr")
+        usage.setPreferred(scoped, for: "mr", source: .drive)
+        usage.recordOpen(reports[670], query: "march")
+        for query in ["m", "mr", "M R", "m2", "mz", "rr", "march", "ec"] {
+            let sources: [SearchSource?] = [nil, .drive, .files, .mail]
+            for source in sources {
+                let expected = index.search(query, usage: usage, source: source, limit: 2_000, fullText: true,
+                                            contentMatches: [body], indexedTitleMatches: [indexed, indexed])
+                let bounded = index.search(query, usage: usage, source: source, limit: 32, fullText: true,
+                                           contentMatches: [body], indexedTitleMatches: [indexed, indexed])
+                XCTAssertEqual(bounded, Array(expected.prefix(32)), query)
+            }
+        }
+        XCTAssertEqual(index.search("mr", usage: usage, limit: 1), [renamed])
+        XCTAssertEqual(index.search("mr", usage: usage, source: .drive, limit: 1), [scoped])
+        XCTAssertEqual(index.search("mr", indexedTitleMatches: [indexed]).first, indexed)
+        XCTAssertEqual(index.search("mr", usage: usage, limit: 2), [renamed, reports[670]])
+    }
+
+    func testShortKeyFallsBackToFuzzyAndBodyHitsWithoutDuplicateRows() {
+        let projects = (0..<600).map { row("project-\($0)", "Project \($0)") }
+        let fuzzy = row("fuzzy", "Input Zone")
+        let metadata = row("metadata", "Estimate", .files)
+        let index = SearchIndex(items: projects + [fuzzy])
+        XCTAssertEqual(index.search("pz", contentMatches: [metadata]), [fuzzy])
+        XCTAssertEqual(index.search("pz", fullText: true, contentMatches: [metadata, fuzzy, metadata]),
+                       [fuzzy, metadata])
+    }
+
+    func testFileGrantAbbreviationsAndCountsRemainLocal() throws {
+        let folderFile = row("file:grant-uuid:private.pdf", "Private", .files)
+        let pinnedFile = row("pin:pin-uuid", "Pinned", .files)
+        let shared = row("drive:stable", "Drive")
+        var usage = SearchUsage()
+        usage.recordOpen(folderFile, query: "secret")
+        usage.recordOpen(pinnedFile, query: "attachment", source: .files)
+        usage.recordOpen(shared, query: "shared")
+        let local = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertEqual(local.preferredID(for: "attachment", source: .files), pinnedFile.id)
+        let sharedUsage = local.forCloudSync()
+        XCTAssertNil(sharedUsage.preferredID(for: "attachment", source: .files))
+        XCTAssertNil(sharedUsage.preferredID(for: "secret"))
+        XCTAssertEqual(sharedUsage.openCount(for: pinnedFile), 0)
+        XCTAssertEqual(sharedUsage.openCount(for: folderFile), 0)
+        XCTAssertEqual(sharedUsage.preferredID(for: "shared"), shared.id)
+        XCTAssertEqual(sharedUsage.openCount(for: shared), 1)
+    }
+
+    func testSymbolOnlyQueriesDoNotReturnUnrelatedFavorites() {
+        let frequent = row("frequent", "Budget")
+        let tagged = row("tagged", "Roadmap #maybee")
+        let emoji = row("emoji", "Work 📌")
+        let index = SearchIndex(items: [frequent, tagged, emoji])
+        var usage = SearchUsage()
+        usage.recordOpen(frequent, query: "bud")
+        XCTAssertEqual(index.search("   ", usage: usage).first, frequent)
+        XCTAssertEqual(index.search("#", usage: usage), [tagged])
+        XCTAssertEqual(index.search("📌", usage: usage), [emoji])
+        XCTAssertEqual(index.search("!?", usage: usage), [])
+    }
+
+    #if os(macOS)
+    func testSpotlightIDsPreserveLearnedShortcutsAcrossUpgrade() {
+        let url = URL(fileURLWithPath: "/Users/example/Documents/Monthly Report.pdf", isDirectory: false)
+        XCTAssertEqual(SpotlightFileSearch.id(for: url), "spotlight:b273c2b8519a383d47cbe4caf99e6d00")
+    }
+
+    func testSpotlightInitialsAreAnchoredAndUseOnlyTheFilename() async {
+        await MainActor.run {
+            let predicate = SpotlightFileSearch.filenamePredicate(["mr"])
+            for name in ["Monthly Report.pdf", "Meeting-Record", "Model_Results.xlsx", "TeamRoster"] {
+                XCTAssertTrue(predicate.evaluate(with: [NSMetadataItemFSNameKey: name]), name)
+            }
+            XCTAssertFalse(predicate.evaluate(with: [NSMetadataItemFSNameKey: "Mirror",
+                                                      "kMDItemTextContent": "Monthly report"]))
+            let multiple = SpotlightFileSearch.filenamePredicate(["report", "2025"])
+            XCTAssertTrue(multiple.evaluate(with: [NSMetadataItemFSNameKey: "2025 Annual Report.pdf"]))
+            XCTAssertFalse(multiple.evaluate(with: [NSMetadataItemFSNameKey: "Annual Report.pdf"]))
+        }
+    }
+    #endif
+}

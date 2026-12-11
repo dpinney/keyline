@@ -1,4 +1,4 @@
-name: Keyline macOS build
+name: Keyline for Mac and iPhone
 
 on:
   push:
@@ -48,17 +48,67 @@ jobs:
           if-no-files-found: error
 
   ios:
-    name: iOS Simulator build
+    name: iPhone Release build and Simulator smoke test
     runs-on: xcode-27
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
+      - name: Check the iPhone installer with simulated devices and signing
+        run: bash script/tests/install_iphone.sh
+      - name: Build for iPhone (unsigned)
+        run: |
+          xcodebuild -project Keyline.xcodeproj \
+            -scheme Keyline -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Verify the iPhone archive
+        run: |
+          app="$RUNNER_TEMP/Keyline-iOS/Build/Products/Release-iphoneos/Keyline.app"
+          archive="$RUNNER_TEMP/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip"
+          /usr/bin/ditto -c -k --keepParent "$app" "$archive"
+          unpacked="$(mktemp -d "$RUNNER_TEMP/Keyline-device.XXXXXX")"
+          /usr/bin/ditto -x -k "$archive" "$unpacked"
+          bundle="$unpacked/Keyline.app"
+          test -x "$bundle/Keyline"
+          lipo "$bundle/Keyline" -verify_arch arm64
+          test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$bundle/Info.plist")" = iPhoneOS
+          cmp "$app/Keyline" "$bundle/Keyline"
+          shasum -a 256 "$archive"
+          echo "The iPhone Release bundle is unsigned. Installation requires Apple signing." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the unsigned iPhone build for inspection
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip
+          archive: false
+          if-no-files-found: error
       - name: Build for iOS Simulator
         run: |
           xcodebuild -project Keyline.xcodeproj \
             -scheme Keyline -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGN_IDENTITY=- build
+      - name: Exercise Files and keyline://search on an iPhone Simulator
+        id: smoke
+        timeout-minutes: 5
+        run: |
+          bash script/smoke_ios.sh \
+            "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app" \
+            "$RUNNER_TEMP/Keyline-iPhone-Simulator.png"
+      - name: Upload the iPhone Simulator screenshot
+        if: steps.smoke.outputs.captured == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-iPhone-Simulator.png
+          archive: false
+          if-no-files-found: error
+      - name: Upload the iPhone Simulator search screenshot
+        if: steps.smoke.outputs.captured == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-iPhone-Simulator-search.png
+          archive: false
+          if-no-files-found: error

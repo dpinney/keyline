@@ -1,3 +1,4 @@
+import Darwin
 import EventKit
 import Foundation
 
@@ -126,10 +127,90 @@ private actor CalendarEventReader {
 struct AppleFolderFile: Sendable {
     let rootURL: URL
     let fileURL: URL
+
+    // A provider may have a perfectly good filename and file size but no local
+    // bytes. SF_DATALESS also covers Files providers that aren't iCloud Drive.
+    static func hasLocalData(_ url: URL) -> Bool {
+        var info = stat()
+        return url.withUnsafeFileSystemRepresentation { path in
+            guard let path, lstat(path, &info) == 0 else { return false }
+            return info.st_flags & UInt32(SF_DATALESS) == 0
+        }
+    }
+
+    func contains(_ url: URL) -> Bool {
+        let root = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        if fileURL.standardizedFileURL == rootURL.standardizedFileURL { return path == root }
+        return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    private static let accessQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "Keyline.FileAccess"
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    // Call only from an explicit open or preview. A coordinated read waits for
+    // Files to fetch the selected document without blocking the UI or a scan.
+    func preparedForAccess() async throws -> AppleFolderFile {
+        try Task.checkCancellation()
+        let scoped = rootURL.startAccessingSecurityScopedResource()
+        defer { if scoped { rootURL.stopAccessingSecurityScopedResource() } }
+        guard contains(fileURL) else { throw FolderAccessError.outsideGrant }
+        let values = try fileURL.resourceValues(forKeys: FolderCatalog.resourceKeys)
+        guard FolderCatalog.isSearchable(fileURL, metadata: values) else {
+            throw FolderAccessError.unavailable("This item is no longer available. Refresh Files and try again.")
+        }
+        if values.isDirectory == true && values.isPackage != true { return self }
+        let coordinator = NSFileCoordinator()
+        let intent = NSFileAccessIntent.readingIntent(with: fileURL, options: .withoutChanges)
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(45))
+            coordinator.cancel()
+        }
+        defer { deadline.cancel() }
+        do {
+            let ready: URL = try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                return try await withCheckedThrowingContinuation { continuation in
+                    coordinator.coordinate(with: [intent], queue: Self.accessQueue) { error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        let url = intent.url
+                        guard self.contains(url) else {
+                            continuation.resume(throwing: FolderAccessError.outsideGrant)
+                            return
+                        }
+                        guard FileManager.default.isReadableFile(atPath: url.path) else {
+                            continuation.resume(throwing: FolderAccessError.unavailable(
+                                "Can’t read “\(url.lastPathComponent)”. Download it in Files and try again."
+                            ))
+                            return
+                        }
+                        continuation.resume(returning: url)
+                    }
+                }
+            } onCancel: {
+                coordinator.cancel()
+            }
+            try Task.checkCancellation()
+            return AppleFolderFile(rootURL: rootURL, fileURL: ready)
+        } catch {
+            try Task.checkCancellation()
+            if (error as NSError).code == NSUserCancelledError {
+                throw FolderAccessError.unavailable("Waiting for “\(fileURL.lastPathComponent)” timed out. Check your connection and retry.")
+            }
+            throw error
+        }
+    }
 }
 
 actor AppleFolderSource {
-    private struct FolderBookmark: Codable {
+    private struct FolderBookmark: Codable, Sendable {
         let id: UUID
         var path: String
         var name: String
@@ -138,19 +219,24 @@ actor AppleFolderSource {
         var allowsWrites: Bool?
     }
 
-    private struct FolderEntry {
-        let path: String
-        let pathComponents: [String]
-        let isFolder: Bool
+    private typealias FolderEntry = FolderCatalog.Entry
+    private static let storageKey = "keyline.appleFolders.bookmarks.v1"
+    private static let resourceKeys = FolderCatalog.resourceKeys
+    private var bookmarks: [FolderBookmark]?
+    private var activeScan: Task<FolderCatalog.Scan, Error>?
+    private var scanRevision: UInt64 = 0
+    private(set) var scanWarning: String?
+    private(set) var unavailableGrantIDs = Set<UUID>()
+
+    private func invalidateScan() {
+        scanRevision &+= 1
+        activeScan?.cancel()
+        activeScan = nil
     }
 
-    private static let storageKey = "keyline.appleFolders.bookmarks.v1"
-    private static let scanLimit = 25_000
-    private static let resourceKeys: Set<URLResourceKey> = [
-        .isDirectoryKey, .isPackageKey, .isRegularFileKey, .isSymbolicLinkKey
-    ]
-
-    private(set) var scanWarning: String?
+    func grantIDs() -> Set<UUID> {
+        Set(savedFolders().map(\.id))
+    }
 
     func add(_ url: URL, writable: Bool = false) throws {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -161,7 +247,11 @@ actor AppleFolderSource {
         }
         let path = url.standardizedFileURL.path
         var folders = savedFolders()
-        let existing = folders.firstIndex { $0.path == path }
+        let existing = folders.firstIndex { $0.path == path } ?? folders.firstIndex {
+            // A provider may have remounted a saved grant at a new URL.
+            guard let resolved = try? resolveBookmark($0.bookmark) else { return false }
+            return resolved.url.standardizedFileURL.path == path
+        }
         let allowsWrites = writable || existing.flatMap { folders[$0].allowsWrites } == true
         let folder = FolderBookmark(
             id: existing.map { folders[$0].id } ?? UUID(),
@@ -176,6 +266,7 @@ actor AppleFolderSource {
             folders.append(folder)
         }
         try save(folders)
+        invalidateScan()
     }
 
     func folderNames() -> [String] {
@@ -197,22 +288,38 @@ actor AppleFolderSource {
         let writableIDs = Set(savedFolders().filter { $0.allowsWrites == true }.map(\.id))
         return candidates.filter { item in
             guard item.source == .files, item.icon == "folder",
-                  let (id, _) = splitItemID(item.id) else { return false }
+                  let (id, _) = FolderCatalog.location(item.id) else { return false }
             return writableIDs.contains(id)
         }
     }
 
-    func removeAll() {
-        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+    func remove(_ grant: UUID) throws {
+        try save(savedFolders().filter { $0.id != grant })
+        invalidateScan()
+        unavailableGrantIDs.remove(grant)
         scanWarning = nil
     }
 
-    func scan(writableFoldersOnly: Bool = false) throws -> [SearchItem] {
+    func removeAll() {
+        invalidateScan()
+        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        bookmarks = []
+        unavailableGrantIDs.removeAll()
+        scanWarning = nil
+    }
+
+    func scan(writableFoldersOnly: Bool = false) async throws -> [SearchItem] {
+        invalidateScan()
+        let revision = scanRevision
+        defer { if revision == scanRevision { activeScan = nil } }
         var folders = savedFolders()
         var items: [SearchItem] = []
         var seenPaths: Set<String> = []
         var failedFolders: [String] = []
         var boundedFolders: [String] = []
+        var partialFolders: [String] = []
+        var staleFolders: [String] = []
+        var unavailable = Set<UUID>()
         var refreshedBookmark = false
 
         for index in folders.indices {
@@ -225,11 +332,16 @@ actor AppleFolderSource {
                 guard try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
                     throw FolderAccessError.expectedDirectory
                 }
-                if stale {
-                    folders[index].bookmark = try makeBookmark(for: root, writable: folders[index].allowsWrites == true)
-                    refreshedBookmark = true
-                }
                 let currentPath = root.standardizedFileURL.path
+                if stale || folders[index].path != currentPath {
+                    do {
+                        folders[index].bookmark = try makeBookmark(for: root, writable: folders[index].allowsWrites == true)
+                        refreshedBookmark = true
+                    } catch {
+                        // An old bookmark can still be usable for this session.
+                        staleFolders.append(folders[index].name)
+                    }
+                }
                 if folders[index].path != currentPath {
                     folders[index].path = currentPath
                     folders[index].name = root.lastPathComponent
@@ -241,35 +353,61 @@ actor AppleFolderSource {
                     continue
                 }
 
-                let (files, truncated) = try readFolder(root, directoriesOnly: writableFoldersOnly)
-                if truncated { boundedFolders.append(folders[index].name) }
+                // Keep the actor free for browsing, opens and revocation while
+                // the provider enumerates a large tree in the background.
+                let work = Task.detached(priority: .utility) {
+                    try Self.readFolder(root, directoriesOnly: writableFoldersOnly)
+                }
+                activeScan = work
+                let scan = try await withTaskCancellationHandler {
+                    try await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard revision == scanRevision else { throw CancellationError() }
+                if scan.truncated { boundedFolders.append(folders[index].name) }
+                if scan.partial { partialFolders.append(folders[index].name) }
                 items.append(rootItem(for: folders[index]))
-
-                for file in files {
+                for file in scan.entries {
+                    try Task.checkCancellation()
                     guard seenPaths.insert(file.path).inserted else { continue }
                     items.append(item(for: file, in: folders[index]))
                 }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                guard revision == scanRevision else { throw CancellationError() }
                 failedFolders.append(folders[index].name)
+                // Never restore a cached listing after explicit access denial.
+                if !Self.accessDenied(error) { unavailable.insert(folders[index].id) }
             }
         }
 
-        if refreshedBookmark { try save(folders) }
         try Task.checkCancellation()
+        if refreshedBookmark { try save(folders) }
+        unavailableGrantIDs = unavailable
         var warnings: [String] = []
         if !failedFolders.isEmpty {
-            warnings.append("Couldn’t scan \(failedFolders.joined(separator: ", ")). Add the folder again if access changed.")
+            warnings.append("Couldn’t scan \(failedFolders.joined(separator: ", ")). Check your connection or add the folder again.")
+        }
+        if !staleFolders.isEmpty {
+            warnings.append("Add \(staleFolders.joined(separator: ", ")) again to renew access.")
+        }
+        if !partialFolders.isEmpty {
+            warnings.append("Some items in \(partialFolders.joined(separator: ", ")) couldn’t be read.")
         }
         if !boundedFolders.isEmpty {
             warnings.append("Scan limit reached in \(boundedFolders.joined(separator: ", ")). Add a smaller folder for complete results.")
         }
         scanWarning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
-        if !folders.isEmpty, failedFolders.count == folders.count {
-            throw FolderAccessError.unavailable(scanWarning ?? "Couldn’t read the selected folders.")
-        }
         return items
+    }
+
+    private static func accessDenied(_ error: Error) -> Bool {
+        let failure = error as NSError
+        if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.Code.fileReadNoPermission.rawValue { return true }
+        if failure.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(failure.code) { return true }
+        return false
     }
 
     func resolve(_ id: String) throws -> AppleFolderFile {
@@ -286,7 +424,7 @@ actor AppleFolderSource {
         if relativePath.isEmpty { return rootItem(for: folder) }
 
         let components = relativePath.split(separator: "/").map(String.init)
-        guard let entry = entry(at: resolved.fileURL, components: components) else {
+        guard let entry = try FolderCatalog.entry(at: resolved.fileURL, components: components) else {
             throw FolderAccessError.unavailable("This item is no longer available.")
         }
         return item(for: entry, in: folder)
@@ -362,7 +500,7 @@ actor AppleFolderSource {
                     at: coordinated, includingPropertiesForKeys: Array(Self.resourceKeys), options: .skipsHiddenFiles
                 ).compactMap { file in
                     try Task.checkCancellation()
-                    guard let entry = entry(at: file, components: parents + [file.lastPathComponent]) else { return nil }
+                    guard let entry = try? FolderCatalog.entry(at: file, components: parents + [file.lastPathComponent]) else { return nil }
                     return (file, entry)
                 }
             }
@@ -435,26 +573,19 @@ actor AppleFolderSource {
         }
     }
 
-    private func splitItemID(_ id: String) -> (UUID, String)? {
-        let parts = id.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0] == "file", let folderID = UUID(uuidString: String(parts[1])) else { return nil }
-        return (folderID, String(parts[2]))
-    }
-
     private func findLocation(_ id: String) throws -> (relativePath: String, folder: FolderBookmark) {
-        guard let (folderID, relativePath) = splitItemID(id),
+        guard let (folderID, relativePath) = FolderCatalog.location(id),
               let folder = savedFolders().first(where: { $0.id == folderID }) else {
             throw FolderAccessError.unavailable("This item is no longer in a selected folder.")
-        }
-        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
-        guard relativePath.isEmpty || components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-            throw FolderAccessError.unavailable("The item has an invalid path.")
         }
         return (relativePath, folder)
     }
 
     private func resolve(_ relativePath: String, in folder: FolderBookmark) throws -> AppleFolderFile {
-        let (root, _) = try resolveBookmark(folder.bookmark)
+        try Task.checkCancellation()
+        guard let (root, _) = try? resolveBookmark(folder.bookmark) else {
+            throw FolderAccessError.unavailable("Add “\(folder.name)” again in Settings to restore access.")
+        }
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
 
@@ -462,12 +593,12 @@ actor AppleFolderSource {
         let rootPath = canonicalPath(root)
         let filePath = canonicalPath(file)
         guard filePath.hasPrefix(pathPrefix(rootPath)) || (filePath == rootPath && relativePath.isEmpty) else {
-            throw FolderAccessError.unavailable("This item moved outside its selected folder.")
+            throw FolderAccessError.outsideGrant
         }
         let metadata = try file.resourceValues(forKeys: Self.resourceKeys)
-        guard metadata.isSymbolicLink != true,
-              metadata.isRegularFile == true || metadata.isPackage == true || metadata.isDirectory == true
-        else { throw FolderAccessError.unavailable("This item is no longer available.") }
+        guard FolderCatalog.isSearchable(file, metadata: metadata) else {
+            throw FolderAccessError.unavailable("This item is no longer available. Refresh Files and try again.")
+        }
 
         // The caller holds the root’s security scope while opening or previewing the file.
         return AppleFolderFile(rootURL: root, fileURL: file)
@@ -490,24 +621,21 @@ actor AppleFolderSource {
     }
 
     private func item(for file: FolderEntry, in folder: FolderBookmark) -> SearchItem {
-        SearchItem(
-            id: "file:\(folder.id.uuidString):\(file.pathComponents.joined(separator: "/"))",
-            title: file.pathComponents.last ?? file.path,
-            detail: ([folder.name] + file.pathComponents.dropLast()).joined(separator: " / "),
-            url: nil, source: .files, icon: file.isFolder ? "folder" : "doc"
-        )
+        file.item(grant: folder.id, rootName: folder.name)
     }
 
-    private func readFolder(_ root: URL, directoriesOnly: Bool) throws -> ([FolderEntry], Bool) {
+    private static func readFolder(_ root: URL, directoriesOnly: Bool) throws -> FolderCatalog.Scan {
+        try Task.checkCancellation()
         var coordinationError: NSError?
-        var result: Result<([FolderEntry], Bool), Error>?
+        var result: Result<FolderCatalog.Scan, Error>?
         NSFileCoordinator().coordinate(
             readingItemAt: root,
             options: [.immediatelyAvailableMetadataOnly, .withoutChanges],
             error: &coordinationError
         ) { coordinatedRoot in
-            result = Result { try enumerateFiles(in: coordinatedRoot, directoriesOnly: directoriesOnly) }
+            result = Result { try FolderCatalog.enumerate(in: coordinatedRoot, directoriesOnly: directoriesOnly) }
         }
+        try Task.checkCancellation()
         if let coordinationError { throw coordinationError }
         guard let result else {
             throw FolderAccessError.unavailable("This folder is no longer available.")
@@ -515,48 +643,18 @@ actor AppleFolderSource {
         return try result.get()
     }
 
-    private func enumerateFiles(in root: URL, directoriesOnly: Bool) throws -> ([FolderEntry], Bool) {
-        guard let entries = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: Array(Self.resourceKeys),
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { throw FolderAccessError.unavailable("Couldn’t enumerate the selected folder.") }
-
-        let rootDepth = root.pathComponents.count
-        var files: [FolderEntry] = []
-        for (index, entry) in entries.enumerated() {
-            if index.isMultiple(of: 128) { try Task.checkCancellation() }
-            if index >= Self.scanLimit { return (files, true) }
-            guard let file = entry as? URL else { continue }
-            let scoped = file.startAccessingSecurityScopedResource()
-            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-            guard let fileEntry = self.entry(at: file, components: Array(file.pathComponents.dropFirst(rootDepth))),
-                  !directoriesOnly || fileEntry.isFolder else { continue }
-            files.append(fileEntry)
-        }
-        return (files, false)
-    }
-
-    private func entry(at url: URL, components: [String]) -> FolderEntry? {
-        guard let metadata = try? url.resourceValues(forKeys: Self.resourceKeys),
-              metadata.isSymbolicLink != true,
-              metadata.isRegularFile == true || metadata.isPackage == true || metadata.isDirectory == true
-        else { return nil }
-        return FolderEntry(
-            path: url.standardizedFileURL.path,
-            pathComponents: components,
-            isFolder: metadata.isDirectory == true && metadata.isPackage != true
-        )
-    }
-
     private func savedFolders() -> [FolderBookmark] {
+        if let bookmarks { return bookmarks }
         guard let data = UserDefaults.standard.data(forKey: Self.storageKey) else { return [] }
-        return (try? JSONDecoder().decode([FolderBookmark].self, from: data)) ?? []
+        let loaded = (try? JSONDecoder().decode([FolderBookmark].self, from: data)) ?? []
+        bookmarks = loaded
+        return loaded
     }
 
     private func save(_ folders: [FolderBookmark]) throws {
         let data = try JSONEncoder().encode(folders)
         UserDefaults.standard.set(data, forKey: Self.storageKey)
+        bookmarks = folders
     }
 
     private func makeBookmark(for url: URL, writable: Bool) throws -> Data {
@@ -582,12 +680,15 @@ actor AppleFolderSource {
 
 private enum FolderAccessError: LocalizedError {
     case expectedDirectory
+    case outsideGrant
     case unavailable(String)
 
     var errorDescription: String? {
         switch self {
         case .expectedDirectory:
             "Choose a folder to search."
+        case .outsideGrant:
+            "This item moved outside its selected folder."
         case .unavailable(let message):
             message
         }

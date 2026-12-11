@@ -75,10 +75,25 @@ private struct LauncherLifecycle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task { await model.start() }
+            .task {
+                await model.start()
+                #if DEBUG && targetEnvironment(simulator) && os(iOS)
+                if CommandLine.arguments.contains("--keyline-smoke-test") {
+                    await SimulatorSmoke.run(model)
+                }
+                #endif
+            }
             .onOpenURL { url in
-                if !GoogleAuth.handle(url), url.scheme?.lowercased() == "keyline", url.host == "search" {
+                if let request = LauncherRequest(url: url) {
+                    model.launchSearch(request.query)
                     show()
+                    #if DEBUG && targetEnvironment(simulator) && os(iOS)
+                    if CommandLine.arguments.contains("--keyline-smoke-test") {
+                        SimulatorSmoke.verifyRoute(model)
+                    }
+                    #endif
+                } else if url.scheme?.lowercased() != "keyline" {
+                    _ = GoogleAuth.handle(url)
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -108,7 +123,9 @@ private struct LauncherLifecycle: ViewModifier {
             }
         #endif
         #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: .showKeyline)) { _ in show() }
+            .onReceive(NotificationCenter.default.publisher(for: .showKeyline)) { _ in
+                model.launchSearch()
+            }
         #endif
     }
 }

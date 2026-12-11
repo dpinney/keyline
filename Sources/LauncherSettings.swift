@@ -35,6 +35,7 @@ struct LauncherSettings: View {
             .padding(.vertical, 17)
 
             Form {
+                files
                 drive
                 mail
                 safari
@@ -59,28 +60,6 @@ struct LauncherSettings: View {
                     } else {
                         Button("Allow Reminders access", systemImage: "checklist") {
                             Task { await model.enableReminders() }
-                        }
-                    }
-                    Button("Add a browse folder", systemImage: "folder.badge.plus") {
-                        importType = .folder
-                        showingImporter = true
-                    }
-                    Button("Add a copy destination", systemImage: "folder.badge.gearshape") {
-                        importType = .copyFolder
-                        showingImporter = true
-                    }
-                    Text("Choose a folder again as a copy destination to enable writing there.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    ForEach(Array(model.folderNames.enumerated()), id: \.offset) { _, name in
-                        Label(name, systemImage: "folder").font(.footnote)
-                    }
-                    if let warning = model.folderWarning {
-                        Text(warning).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if !model.folderNames.isEmpty {
-                        Button("Remove indexed folders", role: .destructive) {
-                            Task { await model.removeFolders() }
                         }
                     }
                 }
@@ -135,7 +114,7 @@ struct LauncherSettings: View {
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: importType.contentTypes,
-            allowsMultipleSelection: false
+            allowsMultipleSelection: importType == .documents
         ) { result in
             receiveImport(result)
         }
@@ -150,6 +129,64 @@ struct LauncherSettings: View {
             Button("OK") { errorMessage = nil; model.actionError = nil }
         } message: {
             Text(errorMessage ?? model.actionError ?? "")
+        }
+    }
+
+    private var files: some View {
+        Section("Files") {
+            #if os(iOS)
+            Text("Choose a folder in iCloud Drive or On My iPhone. If a provider only offers individual files, pin the ones you use.")
+                .font(.footnote).foregroundStyle(.secondary)
+            #else
+            Text("Spotlight searches indexed files. Grant access to a folder or pin a file to use Quick Look on protected documents.")
+                .font(.footnote).foregroundStyle(.secondary)
+            #endif
+            Button("Add Folder", systemImage: "folder.badge.plus") {
+                importType = .folder
+                showingImporter = true
+            }
+            Button("Pin Files", systemImage: "pin") {
+                importType = .documents
+                showingImporter = true
+            }
+            Button("Add a copy destination", systemImage: "folder.badge.gearshape") {
+                importType = .copyFolder
+                showingImporter = true
+            }
+            if model.hasFileGrants {
+                ForEach(model.folderRoots + model.pinnedFiles) { item in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Label(item.title, systemImage: item.icon)
+                            Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            Task { await model.forget(item) }
+                        } label: {
+                            Image(systemName: "minus.circle").frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Forget \(item.title)")
+                        .help("Remove access in Keyline. The original stays in place.")
+                    }
+                }
+                Text("Removing access leaves the original files in place. Add the same folder as a copy destination to allow writing.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !model.folderRoots.isEmpty {
+                #if os(iOS)
+                Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
+                    .font(.footnote).foregroundStyle(.secondary)
+                #endif
+                Button(model.folderBusy ? "Refreshing Files…" : "Refresh Files", systemImage: "arrow.clockwise") {
+                    Task { await model.reloadFolders() }
+                }
+                .disabled(model.folderBusy)
+            }
+            if let warning = model.folderWarning {
+                Text(warning).font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -339,7 +376,7 @@ struct LauncherSettings: View {
                 }
                 .disabled(model.driveBusy)
             } else {
-                Text("Set the OAuth client and signing configuration in Configuration/Local.xcconfig, then rebuild.")
+                Text("Google sign-in needs a configured build. You can still pin files available through the system picker.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -360,8 +397,11 @@ struct LauncherSettings: View {
 
     private func receiveImport(_ result: Result<[URL], Error>) {
         do {
-            guard let url = try result.get().first else { return }
-            if importType == .learning {
+            let urls = try result.get()
+            guard let url = urls.first else { return }
+            if importType == .documents {
+                Task { await model.addFiles(urls) }
+            } else if importType == .learning {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -378,11 +418,12 @@ struct LauncherSettings: View {
     }
 
     private enum ImportType {
-        case folder, copyFolder, learning, safari
+        case folder, copyFolder, documents, learning, safari
 
         var contentTypes: [UTType] {
             switch self {
             case .folder, .copyFolder: [.folder]
+            case .documents: [.data, .package]
             case .learning: [.json]
             case .safari: [.json, .zip]
             }

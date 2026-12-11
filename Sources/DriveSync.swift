@@ -13,11 +13,37 @@ struct DriveSnapshot: Codable, Sendable {
     fileprivate let files: [String: DriveFile]
     fileprivate let rootFolderID: String?
 
+    // The same in-memory index can outlive many change cursors. Don't rebuild
+    // its search entries or folder tree just because a refresh succeeded.
+    fileprivate var indexRevision = UUID()
+    private enum CodingKeys: String, CodingKey {
+        case accountID, email, updatedAt, coverageIsPartial, lastFullIndex, cursor, files, rootFolderID
+    }
+
     var count: Int { files.count }
+    var isProvisional: Bool { cursor.isEmpty }
+
+    func hasSameIndex(as previous: DriveSnapshot?) -> Bool {
+        guard let previous else { return false }
+        return previous.accountID == accountID && previous.indexRevision == indexRevision
+    }
 
     var items: [SearchItem] {
-        files.values.map { file in
-            file.searchItem(accountID: accountID, files: files)
+        // A large project often has hundreds of siblings. Walk each folder's
+        // ancestors once instead of rebuilding its breadcrumb for every file.
+        var paths: [String: String] = [:]
+        return files.values.map { file in
+            guard let parent = file.parents?.first else {
+                return file.searchItem(accountID: accountID, files: files)
+            }
+            let path: String
+            if let cached = paths[parent] {
+                path = cached
+            } else {
+                path = file.folderPath(in: files)
+                paths[parent] = path
+            }
+            return file.searchItem(accountID: accountID, files: files, folderPath: path)
         }
     }
 
@@ -191,7 +217,10 @@ actor DriveSync {
                                 coverageIsPartial: broad.partial || broad.truncated || files.count > resultLimit)
     }
 
-    func sync(previous: DriveSnapshot?, accessToken: String) async throws -> DriveSnapshot {
+    func sync(
+        previous: DriveSnapshot?, accessToken: String,
+        firstPage: (@Sendable (DriveSnapshot) async -> Void)? = nil
+    ) async throws -> DriveSnapshot {
         let about: DriveAbout = try await get("about", ["fields": "user(permissionId,emailAddress)"], accessToken)
         guard !about.user.permissionId.isEmpty else { throw DriveSyncError.invalidResponse }
         let current = previous.flatMap { $0.accountID == about.user.permissionId ? $0 : nil }
@@ -208,7 +237,8 @@ actor DriveSync {
             }
         }
 
-        if let current, Date().timeIntervalSince(current.lastFullIndex) < fullIndexInterval {
+        if let current, !current.isProvisional,
+           Date().timeIntervalSince(current.lastFullIndex) < fullIndexInterval {
             do {
                 let delta = try await applyChanges(after: current.cursor, to: current.files, accessToken)
                 if !delta.driveMembershipMayHaveChanged {
@@ -216,7 +246,9 @@ actor DriveSync {
                         accountID: about.user.permissionId, email: about.user.emailAddress,
                         updatedAt: Date(), coverageIsPartial: current.coverageIsPartial,
                         lastFullIndex: current.lastFullIndex, cursor: delta.cursor,
-                        files: delta.files, rootFolderID: rootFolderID
+                        files: delta.files, rootFolderID: rootFolderID,
+                        indexRevision: delta.indexChanged || current.rootFolderID != rootFolderID
+                            ? UUID() : current.indexRevision
                     )
                 }
             } catch let error as DriveSyncError where error.isRejectedCursor {
@@ -229,7 +261,22 @@ actor DriveSync {
         let start: DriveStartToken = try await get("changes/startPageToken", [
             "supportsAllDrives": "true", "fields": "startPageToken",
         ], accessToken)
-        let index = try await fullIndex(previous: current, accessToken)
+        guard !start.startPageToken.isEmpty else { throw DriveSyncError.invalidResponse }
+        // Only publish provisional items on first connection. Never overwrite a
+        // usable offline catalog with the first page of a background rescan.
+        let preview: (@Sendable ([String: DriveFile]) async -> Void)?
+        if let firstPage, current == nil || current?.isProvisional == true {
+            preview = { files in
+                await firstPage(DriveSnapshot(
+                    accountID: about.user.permissionId, email: about.user.emailAddress,
+                    updatedAt: Date(), coverageIsPartial: true, lastFullIndex: .distantPast,
+                    cursor: "", files: files, rootFolderID: rootFolderID
+                ))
+            }
+        } else {
+            preview = nil
+        }
+        let index = try await fullIndex(previous: current, accessToken, firstPage: preview)
         let delta = try await applyChanges(after: start.startPageToken, to: index.files, accessToken)
         try Task.checkCancellation()
 
@@ -241,8 +288,11 @@ actor DriveSync {
         )
     }
 
-    private func fullIndex(previous: DriveSnapshot?, _ token: String) async throws -> (files: [String: DriveFile], partial: Bool) {
-        var index = try await listFiles(corpus: "allDrives", token: token)
+    private func fullIndex(
+        previous: DriveSnapshot?, _ token: String,
+        firstPage: (@Sendable ([String: DriveFile]) async -> Void)?
+    ) async throws -> (files: [String: DriveFile], partial: Bool) {
+        var index = try await listFiles(corpus: "allDrives", token: token, firstPage: firstPage)
         guard index.partial else { return (index.files, false) }
 
         // An allDrives query can omit entire drives. Independently enumerate the
@@ -268,7 +318,8 @@ actor DriveSync {
 
     private func listFiles(
         corpus: String, driveID: String? = nil, query: String = "trashed = false",
-        maxResults: Int? = nil, token: String
+        maxResults: Int? = nil, token: String,
+        firstPage: (@Sendable ([String: DriveFile]) async -> Void)? = nil
     ) async throws -> (files: [String: DriveFile], partial: Bool, truncated: Bool) {
         var parameters = [
             "corpora": corpus,
@@ -280,32 +331,54 @@ actor DriveSync {
             "fields": "nextPageToken,incompleteSearch,files(\(DriveFile.fields))",
         ]
         parameters["driveId"] = driveID
+        // Give a new install useful results while the rest of Drive downloads.
+        if firstPage != nil { parameters["orderBy"] = "modifiedTime desc" }
         var files: [String: DriveFile] = [:]
         var partial = false
         var seen = Set<String>()
+        var restarted = false
+        var sentPreview = false
 
-        repeat {
-            let page: DriveFilePage = try await get("files", parameters, token)
+        while true {
+            let page: DriveFilePage
+            do {
+                page = try await get("files", parameters, token)
+            } catch let error as DriveSyncError where error.isRejectedCursor
+                && parameters["pageToken"] != nil && !restarted {
+                // A provider can invalidate a continuation token mid-list.
+                // Restart this corpus once and discard every stale page.
+                restarted = true
+                files.removeAll()
+                seen.removeAll()
+                partial = false
+                parameters["pageToken"] = nil
+                continue
+            }
             partial = partial || page.incompleteSearch == true
             for file in page.files ?? [] where file.trashed != true {
                 files[file.id] = file
             }
-            if let next = page.nextPageToken, !seen.insert(next).inserted {
+            if let next = page.nextPageToken, next.isEmpty || !seen.insert(next).inserted {
                 throw DriveSyncError.invalidResponse
+            }
+            if let firstPage, !sentPreview, !files.isEmpty, page.nextPageToken != nil || partial {
+                sentPreview = true
+                try Task.checkCancellation()
+                await firstPage(files)
             }
             if let maxResults, files.count >= maxResults || seen.count >= 3 {
                 return (files, partial, page.nextPageToken != nil || files.count > maxResults)
             }
-            parameters["pageToken"] = page.nextPageToken
-        } while parameters["pageToken"] != nil
-
-        return (files, partial, false)
+            guard let next = page.nextPageToken else { return (files, partial, false) }
+            parameters["pageToken"] = next
+        }
     }
 
     private func applyChanges(after cursor: String, to original: [String: DriveFile], _ token: String) async throws -> DriveDelta {
         guard !cursor.isEmpty else { throw DriveSyncError.invalidResponse }
         var files = original
         var membershipChanged = false
+        var indexChanged = false
         var pageToken = cursor
         var seen: Set<String> = [pageToken]
 
@@ -326,22 +399,29 @@ actor DriveSync {
                     membershipChanged = true
                     if change.removed == true {
                         files = files.filter { $0.value.driveId != drive }
+                        indexChanged = true
                     }
                 } else if let file = change.file, file.trashed != true {
                     // includeCorpusRemovals supplies a file when it moved between
                     // corpora and the account still has access.
-                    files[file.id] = file
-                } else if let id = change.fileId ?? change.file?.id {
+                    if files[file.id] != file {
+                        files[file.id] = file
+                        indexChanged = true
+                    }
+                } else if let id = change.fileId ?? change.file?.id, files[id] != nil {
                     files.removeValue(forKey: id)
+                    indexChanged = true
                 }
             }
 
             if let next = page.nextPageToken {
-                guard seen.insert(next).inserted else { throw DriveSyncError.invalidResponse }
+                guard !next.isEmpty, seen.insert(next).inserted else { throw DriveSyncError.invalidResponse }
                 pageToken = next
             } else {
                 guard let next = page.newStartPageToken, !next.isEmpty else { throw DriveSyncError.invalidResponse }
-                return DriveDelta(files: files, cursor: next, driveMembershipMayHaveChanged: membershipChanged)
+                try Task.checkCancellation()
+                return DriveDelta(files: files, cursor: next, driveMembershipMayHaveChanged: membershipChanged,
+                                  indexChanged: indexChanged)
             }
         }
     }
@@ -469,6 +549,7 @@ private struct DriveDelta {
     let files: [String: DriveFile]
     let cursor: String
     let driveMembershipMayHaveChanged: Bool
+    let indexChanged: Bool
 }
 
 private struct DriveAPIError: Decodable {
@@ -485,10 +566,10 @@ private struct DriveAPIError: Decodable {
     let error: Details
 }
 
-fileprivate struct DriveFile: Codable, Sendable {
+fileprivate struct DriveFile: Codable, Sendable, Equatable {
     static let fields = "id,name,mimeType,webViewLink,resourceKey,driveId,parents,trashed,shortcutDetails(targetId,targetMimeType,targetResourceKey)"
 
-    struct Shortcut: Codable, Sendable {
+    struct Shortcut: Codable, Sendable, Equatable {
         let targetId: String
         let targetMimeType: String?
         let targetResourceKey: String?
@@ -506,17 +587,22 @@ fileprivate struct DriveFile: Codable, Sendable {
 
     var isFolder: Bool { mimeType == "application/vnd.google-apps.folder" }
 
-    func searchItem(accountID: String, files: [String: DriveFile]) -> SearchItem {
-        let target = shortcutDetails.flatMap { files[$0.targetId] }
-        let appearance = Self.appearance(for: shortcutDetails?.targetMimeType ?? target?.mimeType ?? mimeType)
+    func folderPath(in files: [String: DriveFile]) -> String {
         var folders: [String] = []
         var parent = parents?.first
         while folders.count < 5, let folderID = parent, let folder = files[folderID], folderID != id {
             folders.append(folder.name)
             parent = folder.parents?.first
         }
+        return folders.reversed().joined(separator: " / ")
+    }
+
+    func searchItem(accountID: String, files: [String: DriveFile], folderPath: String? = nil) -> SearchItem {
+        let target = shortcutDetails.flatMap { files[$0.targetId] }
+        let appearance = Self.appearance(for: shortcutDetails?.targetMimeType ?? target?.mimeType ?? mimeType)
         let kind = shortcutDetails == nil ? appearance.label : "Shortcut to \(appearance.label)"
-        let detail = ([kind] + folders.reversed()).joined(separator: " / ")
+        let path = folderPath ?? self.folderPath(in: files)
+        let detail = path.isEmpty ? kind : kind + " / " + path
         return SearchItem(id: "drive:\(accountID):\(id)", title: name, detail: detail, url: openURL, source: .drive, icon: appearance.icon)
     }
 

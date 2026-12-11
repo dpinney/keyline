@@ -46,7 +46,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     private mutating func rememberSpotlightURL(_ item: SearchItem) {
         guard item.source == .files, item.id.hasPrefix("spotlight:"), let url = item.url, url.isFileURL else { return }
-        spotlightURLs = (spotlightURLs ?? [:]).merging([item.id: url]) { _, latest in latest }
+        if spotlightURLs == nil { spotlightURLs = [:] }
+        spotlightURLs?[item.id] = url
     }
 
     func openCount(for item: SearchItem) -> Int {
@@ -84,7 +85,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     func forCloudSync() -> Self {
         // Learned queries may contain private identifiers even under All.
         func staysOnDevice(_ id: String) -> Bool {
-            ["contact:", "mail:", "safari:", "spotlight:"].contains(where: id.hasPrefix)
+            ["contact:", "mail:", "safari:", "spotlight:", "file:", "pin:"].contains(where: id.hasPrefix)
         }
         var copy = self
         copy.spotlightURLs = nil
@@ -161,16 +162,66 @@ struct SearchIndex: Sendable {
 
     private let entries: [Entry]
     private let offsetsByID: [String: Int]
+    // An entry can only be a strong match if a word starts with the first query scalar.
+    // Keep sorted offsets for the common one- and two-key case on large indexes.
+    private let wordStarts: [UInt32: [Int]]
 
     var count: Int { entries.count }
 
-    init(items: [SearchItem]) {
+    /// Reused sources precede the new rows. As in a fresh index, the first copy of each ID wins.
+    init(items: [SearchItem], reusing sources: [SearchIndex] = []) {
+        if items.isEmpty, sources.count == 1 {
+            self = sources[0]
+            return
+        }
+        var sorted = sources.first?.entries ?? []
+        for (position, source) in sources.enumerated().dropFirst() {
+            let incoming = source.entries.filter { entry in
+                !sources[..<position].contains { $0.offsetsByID[entry.item.id] != nil }
+            }
+            sorted = Self.merge(sorted, incoming)
+        }
         var seen = Set<String>()
-        let sorted = items.compactMap { item in
-            seen.insert(item.id).inserted ? Entry(item) : nil
+        let added = items.compactMap { item -> Entry? in
+            guard seen.insert(item.id).inserted,
+                  !sources.contains(where: { $0.offsetsByID[item.id] != nil }) else { return nil }
+            return Entry(item)
         }.sorted { $0.precedes($1) }
+        sorted = Self.merge(sorted, added)
         entries = sorted
-        offsetsByID = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element.item.id, $0.offset) })
+        var offsets: [String: Int] = [:]
+        offsets.reserveCapacity(sorted.count)
+        var starts: [UInt32: [Int]] = [:]
+        for (offset, entry) in sorted.enumerated() {
+            offsets[entry.item.id] = offset
+            if sorted.count >= 512 {
+                for scalar in entry.initials where starts[scalar]?.last != offset {
+                    starts[scalar, default: []].append(offset)
+                }
+            }
+        }
+        offsetsByID = offsets
+        wordStarts = starts
+    }
+
+    private static func merge(_ left: [Entry], _ right: [Entry]) -> [Entry] {
+        if left.isEmpty { return right }
+        if right.isEmpty { return left }
+        var rows: [Entry] = []
+        rows.reserveCapacity(left.count + right.count)
+        var i = 0, j = 0
+        while i < left.count, j < right.count {
+            if left[i].precedes(right[j]) {
+                rows.append(left[i])
+                i += 1
+            } else {
+                rows.append(right[j])
+                j += 1
+            }
+        }
+        rows.append(contentsOf: left[i...])
+        rows.append(contentsOf: right[j...])
+        return rows
     }
 
     func search(
@@ -185,7 +236,9 @@ struct SearchIndex: Sendable {
         guard limit > 0 else { return [] }
         let words = SearchText.words(query).map(SearchText.scalars)
         let compact = words.flatMap { $0 }
-        if compact.isEmpty { return popular(usage: usage, source: source, limit: limit) }
+        // A literal punctuation or emoji query should find that symbol, never an unrelated favorite.
+        let literal = compact.isEmpty ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if compact.isEmpty && literal.isEmpty { return popular(usage: usage, source: source, limit: limit) }
 
         let contentIDs = fullText ? Set(contentMatches.map(\.id)) : []
         let indexedTitleIDs = Set(indexedTitleMatches.map(\.id))
@@ -194,21 +247,22 @@ struct SearchIndex: Sendable {
         let additional = provided.compactMap { item in
             offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
         }.sorted { $0.precedes($1) }
-        let candidates = additional.isEmpty ? entries : entries + additional
         let queryMask = SearchText.asciiMask(of: compact)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
         var results: [RankedEntry] = []
-        results.reserveCapacity(min(limit, candidates.count))
+        results.reserveCapacity(min(limit, entries.count + additional.count))
 
-        for (index, entry) in candidates.enumerated() {
-            if let source, entry.item.source != source { continue }
+        func consider(_ entry: Entry, at index: Int) {
+            if let source, entry.item.source != source { return }
             let match: (tier: MatchTier, quality: Int)?
             if entry.item.id == scopedID {
                 match = (.preference, 0)
             } else if entry.item.id == globalID {
                 match = (.globalPreference, 0)
-            } else if entry.asciiMask & queryMask == queryMask,
+            } else if !literal.isEmpty, entry.item.title.contains(literal) {
+                match = (entry.item.title == literal ? .exact : .strong, 0)
+            } else if !compact.isEmpty, entry.asciiMask & queryMask == queryMask,
                       let titleMatch = Self.match(entry, words: words, compact: compact) {
                 match = titleMatch
             } else if indexedTitleIDs.contains(entry.item.id) {
@@ -220,21 +274,51 @@ struct SearchIndex: Sendable {
             } else {
                 match = nil
             }
-            guard let match else { continue }
+            guard let match else { return }
             let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item), quality: match.quality)
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
                 results.append(candidate)
-                continue
+                return
             }
-            if let last = results.last, results.count == limit, !candidate.precedes(last) { continue }
+            if let last = results.last, results.count == limit, !candidate.precedes(last) { return }
             let insertion = results.firstIndex { candidate.precedes($0) } ?? results.endIndex
             if results.count == limit { results.removeLast() }
             results.insert(candidate, at: insertion)
         }
+        // Probe word starts first. If strong hits fill the window, only a learned
+        // target outside this bucket can still beat the cutoff (e.g. after a rename).
+        // Narrow searches fall back to the complete ranking, including fuzzy matches.
+        if limit <= 128, compact.count <= 2, let first = compact.first,
+           let offsets = wordStarts[first], offsets.count >= limit {
+            for offset in offsets { consider(entries[offset], at: offset) }
+            if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
+                for id in Set([scopedID, globalID].compactMap({ $0 })) {
+                    if let offset = offsetsByID[id], !entries[offset].initials.contains(first) {
+                        consider(entries[offset], at: offset)
+                    }
+                }
+            } else {
+                // The bucket is sorted and unique. Visit only the gaps so a rare
+                // combination (e.g. "mz") never scores any entry twice.
+                var next = 0
+                for offset in offsets {
+                    for index in next..<offset { consider(entries[index], at: index) }
+                    next = offset + 1
+                }
+                for index in next..<entries.count { consider(entries[index], at: index) }
+            }
+        } else {
+            for index in entries.indices { consider(entries[index], at: index) }
+        }
+        // Spotlight and remote body matches form a small second index. Keep the
+        // main one in place instead of copying every row on each partial response.
+        for index in additional.indices { consider(additional[index], at: entries.count + index) }
         if limit > 128 { results.sort { $0.precedes($1) } }
-        return results.prefix(limit).map { candidates[$0.index].item }
+        return results.prefix(limit).map { result in
+            result.index < entries.count ? entries[result.index].item : additional[result.index - entries.count].item
+        }
     }
 
     private func popular(usage: SearchUsage, source: SearchSource?, limit: Int) -> [SearchItem] {
@@ -276,7 +360,12 @@ struct SearchIndex: Sendable {
         let extra = min(entry.compact.count - compact.count, 100)
         if entry.compact == compact { return (.exact, 0) }
         if entry.compact.starts(with: compact) { return (.strong, 500 - extra) }
-        if compact.count >= 2, entry.initials.starts(with: compact) {
+        if compact.count == 1, let first = compact.first {
+            if entry.initials.contains(first) { return (.strong, 300 - extra) }
+            guard let offset = entry.compact.firstIndex(of: first) else { return nil }
+            return (.fuzzy, 400 - min(offset, 100) - extra)
+        }
+        if entry.initials.starts(with: compact) {
             return (.strong, (entry.initials == compact ? 400 : 350) - extra)
         }
 

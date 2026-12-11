@@ -9,20 +9,42 @@ final class SpotlightFileSearch {
         let partial: Bool
     }
 
+    private struct FileHit: Sendable {
+        let url: URL
+        let title: String
+        let isFolder: Bool
+    }
+
+    private struct Batch: Sendable {
+        let hits: [FileHit]
+        let partial: Bool
+    }
+
     func search(_ query: String, fullText: Bool) async throws -> Result {
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty else { return Result(items: [], partial: false) }
         guard terms.count <= 24, query.utf8.count <= 1_024 else { throw SearchError.queryTooLong }
 
-        let filename = Self.predicate(matching: terms, attribute: NSMetadataItemFSNameKey)
-        let predicate: NSPredicate
-        if fullText {
-            let content = Self.predicate(matching: terms, attribute: "kMDItemTextContent")
-            predicate = NSCompoundPredicate(orPredicateWithSubpredicates: [filename, content])
-        } else {
-            predicate = filename
+        // Give titles their own quota. A common word in document bodies must never
+        // consume all the available filename candidates, even in Full Text mode.
+        async let titles = gather(terms, body: false)
+        var contents = Batch(hits: [], partial: false)
+        if fullText && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+            do {
+                contents = try await gather(terms, body: true)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                contents = Batch(hits: [], partial: true)
+            }
         }
+        let names = try await titles
+        return try await Self.rank(query, names: names, contents: contents)
+    }
 
+    private func gather(_ terms: [String], body: Bool) async throws -> Batch {
+        let predicate = body ? Self.predicate(matching: terms, attribute: "kMDItemTextContent")
+                             : Self.filenamePredicate(terms)
         let request = Request(predicate: predicate)
         let results = try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -34,9 +56,37 @@ final class SpotlightFileSearch {
         return results
     }
 
+    // Only NSMetadataQuery and its metadata objects belong on the main actor.
+    // Normalize URLs, hash paths and rank the full candidate set off the UI thread.
+    private nonisolated static func rank(_ query: String, names: Batch, contents: Batch) async throws -> Result {
+        var seen = Set<String>()
+        func items(_ batch: Batch) throws -> [SearchItem] {
+            try batch.hits.compactMap { hit -> SearchItem? in
+                try Task.checkCancellation()
+                let row = Self.item(for: hit.url, isFolder: hit.isFolder, title: hit.title)
+                return seen.insert(row.id).inserted ? row : nil
+            }
+        }
+        let titles = try items(names)
+        let bodies = try items(contents)
+        let ranked = SearchIndex(items: []).search(
+            query, limit: 160, fullText: !bodies.isEmpty,
+            contentMatches: bodies, indexedTitleMatches: titles
+        )
+        try Task.checkCancellation()
+        return Result(items: ranked, partial: names.partial || contents.partial || seen.count > ranked.count)
+    }
+
     nonisolated static func id(for url: URL) -> String {
         let digest = SHA256.hash(data: Data(url.standardizedFileURL.path.utf8))
-        return "spotlight:" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        let digits = Array("0123456789abcdef".utf8)
+        var hex: [UInt8] = []
+        hex.reserveCapacity(32)
+        for byte in digest.prefix(16) {
+            hex.append(digits[Int(byte >> 4)])
+            hex.append(digits[Int(byte & 0x0f)])
+        }
+        return "spotlight:" + String(decoding: hex, as: UTF8.self)
     }
 
     nonisolated static func item(for url: URL, isFolder: Bool, title: String? = nil) -> SearchItem {
@@ -49,6 +99,19 @@ final class SpotlightFileSearch {
             source: .files,
             icon: isFolder ? "folder" : "doc"
         )
+    }
+
+    static func filenamePredicate(_ terms: [String]) -> NSPredicate {
+        let literal = predicate(matching: terms, attribute: NSMetadataItemFSNameKey)
+        guard terms.count == 1, let key = terms.first, (2...4).contains(key.count),
+              key.allSatisfy({ $0.isLetter }) else { return literal }
+        // "mr" should also find "Monthly Report" and "Monthly-Report". Keep
+        // the wildcard anchored to a word boundary so it doesn't match "mirror".
+        let initials = [" ", "-", "_"].map { separator -> NSPredicate in
+            let pattern = key.map { String($0) }.joined(separator: "*" + separator) + "*"
+            return NSPredicate(format: "%K LIKE[cd] %@", NSMetadataItemFSNameKey, pattern)
+        }
+        return NSCompoundPredicate(orPredicateWithSubpredicates: [literal] + initials)
     }
 
     private static func predicate(matching terms: [String], attribute: String) -> NSPredicate {
@@ -71,13 +134,12 @@ final class SpotlightFileSearch {
 
     @MainActor
     private final class Request {
-        private static let maximumResults = 160
         private static let maximumCandidates = 640
 
         private let query = NSMetadataQuery()
         private var observers: [NSObjectProtocol] = []
         private var timeout: Task<Void, Never>?
-        private var continuation: CheckedContinuation<Result, Error>?
+        private var continuation: CheckedContinuation<Batch, Error>?
 
         init(predicate: NSPredicate) {
             query.predicate = predicate
@@ -85,7 +147,7 @@ final class SpotlightFileSearch {
             query.notificationBatchingInterval = 0.075
         }
 
-        func start(_ continuation: CheckedContinuation<Result, Error>) {
+        func start(_ continuation: CheckedContinuation<Batch, Error>) {
             self.continuation = continuation
             let notifications = NotificationCenter.default
             observers.append(notifications.addObserver(
@@ -123,27 +185,23 @@ final class SpotlightFileSearch {
             if let error {
                 continuation.resume(throwing: error)
             } else {
-                let matches = items()
-                continuation.resume(returning: Result(
-                    items: matches,
-                    partial: partial || (matches.count == Self.maximumResults && query.resultCount > matches.count)
+                continuation.resume(returning: Batch(
+                    hits: items(), partial: partial || query.resultCount > Self.maximumCandidates
                 ))
             }
         }
 
-        private func items() -> [SearchItem] {
-            var results: [SearchItem] = []
-            var seen = Set<String>()
+        private func items() -> [FileHit] {
+            var results: [FileHit] = []
             for index in 0..<min(query.resultCount, Self.maximumCandidates) {
                 guard let metadata = query.result(at: index) as? NSMetadataItem,
-                      let item = Self.item(from: metadata), seen.insert(item.id).inserted else { continue }
+                      let item = Self.item(from: metadata) else { continue }
                 results.append(item)
-                if results.count == Self.maximumResults { break }
             }
             return results
         }
 
-        private static func item(from metadata: NSMetadataItem) -> SearchItem? {
+        private static func item(from metadata: NSMetadataItem) -> FileHit? {
             let url: URL
             if let resolved = metadata.value(forAttribute: NSMetadataItemURLKey) as? URL {
                 url = resolved
@@ -157,7 +215,7 @@ final class SpotlightFileSearch {
             guard !title.isEmpty else { return nil }
             let types = metadata.value(forAttribute: NSMetadataItemContentTypeTreeKey) as? [String] ?? []
             let isFolder = types.contains("public.folder") && !types.contains("com.apple.package")
-            return SpotlightFileSearch.item(for: url, isFolder: isFolder, title: title)
+            return FileHit(url: url, title: title, isFolder: isFolder)
         }
     }
 }

@@ -125,7 +125,10 @@ actor LocalTextSearch {
         let metadata = try file.fileURL.resourceValues(forKeys: Self.resourceKeys)
         guard metadata.isRegularFile == true, metadata.isSymbolicLink != true,
               let size = metadata.fileSize, size >= 0 else { return (nil, false) }
-        guard metadata.ubiquitousItemDownloadingStatus != .notDownloaded else { return (nil, true) }
+        // Providers other than iCloud can expose a normal name and file size
+        // for a dataless item. Never fetch it for a per-keystroke search.
+        guard metadata.ubiquitousItemDownloadingStatus != .notDownloaded,
+              AppleFolderFile.hasLocalData(file.fileURL) else { return (nil, true) }
         guard size <= format.maximumBytes else { return (nil, true) }
         let stamp = Stamp(url: file.fileURL, modificationDate: metadata.contentModificationDate, bytes: size)
         sequence &+= 1
@@ -145,8 +148,7 @@ actor LocalTextSearch {
     }
 
     private func coordinatedRead(_ file: AppleFolderFile, maximum: Int) throws -> Data? {
-        let root = file.rootURL.resolvingSymlinksInPath().standardizedFileURL.path
-        let rootPrefix = root.hasSuffix("/") ? root : root + "/"
+        guard file.contains(file.fileURL) else { return nil }
         var coordinationError: NSError?
         var outcome: Swift.Result<Data?, Error>?
         NSFileCoordinator().coordinate(
@@ -154,7 +156,7 @@ actor LocalTextSearch {
         ) { readable in
             outcome = Swift.Result {
                 try Task.checkCancellation()
-                guard readable.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(rootPrefix) else { return nil }
+                guard file.contains(readable), AppleFolderFile.hasLocalData(readable) else { return nil }
                 let metadata = try readable.resourceValues(forKeys: Self.resourceKeys)
                 guard metadata.isRegularFile == true, metadata.isSymbolicLink != true,
                       metadata.ubiquitousItemDownloadingStatus != .notDownloaded,

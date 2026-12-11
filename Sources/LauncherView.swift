@@ -21,6 +21,19 @@ struct LauncherView: View {
     @State private var scopedRoot: URL?
     @State private var temporaryPreviewFolder: URL?
     @State private var opening = false
+    @State private var pickingFolder = false
+    @State private var pickingFiles = false
+    @State private var preparing: Task<Void, Never>?
+    @State private var pendingReturn: Task<Void, Never>?
+    @State private var waitingForTarget = false
+
+    private var spacing: CGFloat {
+        #if os(iOS)
+        8
+        #else
+        14
+        #endif
+    }
 
     private var background: Color {
         colorScheme == .dark ? Color(red: 0.09, green: 0.13, blue: 0.15) : Color(red: 0.97, green: 0.97, blue: 0.94)
@@ -33,10 +46,16 @@ struct LauncherView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: spacing) {
             header
             search
             if model.isGlobalSearch { sourcePicker } else { navigationBar }
+            #if os(iOS)
+            if model.isGlobalSearch && !model.hasFileGrants && !model.hasQuery &&
+                (model.source == .files || (model.source == nil && model.account == nil)) {
+                fileOnboarding
+            }
+            #endif
             if model.results.isEmpty {
                 emptyResults
             } else {
@@ -44,11 +63,28 @@ struct LauncherView: View {
             }
             footer
         }
-        .padding(20)
+        .padding(.horizontal, 16)
+        .padding(.vertical, spacing)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(background.ignoresSafeArea())
         .tint(accent)
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+            handleSelection(result.map { [$0] }, folder: true)
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data, .package],
+                      allowsMultipleSelection: true) { result in
+            handleSelection(result, folder: false)
+        }
+        .onChange(of: model.launchRequest) { _, _ in
+            cancelPending()
+            showSettings = false
+            previewURL = nil
+        }
+        .onChange(of: model.query) { _, _ in cancelPending() }
+        .onChange(of: model.source) { _, _ in cancelPending() }
+        .onChange(of: model.searchesFullText) { _, _ in cancelPending() }
+        .onDisappear { cancelPending() }
         .sheet(isPresented: $showSettings, onDismiss: model.refocus) {
             #if os(macOS)
             LauncherSettings(model: model, launcher: macLauncher)
@@ -104,12 +140,34 @@ struct LauncherView: View {
                 .font(.system(.headline, design: .monospaced))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            if model.navigationLoading || model.driveBusy {
+            if model.navigationLoading || model.driveBusy || model.folderBusy || opening {
                 ProgressView()
                     .controlSize(.small)
-                    .accessibilityLabel(model.navigationLoading ? "Loading selection" : "Updating Google Drive")
+                    .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
             }
             if model.sendTitle == nil {
+                Menu {
+                    Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
+                    Button("Pin Files", systemImage: "pin") { pickingFiles = true }
+                    if model.googleConfigured && model.account == nil {
+                        Button("Connect Google Drive", systemImage: "person.crop.circle") {
+                            Task { await model.connectDrive() }
+                        }.disabled(model.driveBusy)
+                    }
+                    if model.hasFileGrants || model.account != nil {
+                        Button("Refresh Files and Drive", systemImage: "arrow.clockwise") {
+                            Task { await model.refreshFileSources() }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 17)).frame(width: 36, height: 36)
+                }
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                #endif
+                .fixedSize()
+                .accessibilityLabel("Add or refresh files")
+                .help("Add or refresh files")
                 Button {
                     model.toggleBrowse()
                 } label: {
@@ -146,14 +204,14 @@ struct LauncherView: View {
                 text: $model.query,
                 placeholder: model.searchPlaceholder,
                 focusRequest: model.focusRequest,
-                submit: { open(model.keyboardSelection) },
+                submit: submit,
                 move: model.move,
                 escape: escape,
                 tab: { model.beginSend() },
                 enterFolder: { model.enterFolder() },
                 leaveFolder: model.goBack,
                 cancelSend: model.cancelSend,
-                preview: { preview(model.selected) }
+                preview: { preview(model.keyboardSelection) }
             )
             .frame(height: 34)
             if model.hasQuery {
@@ -190,6 +248,41 @@ struct LauncherView: View {
         .padding(.vertical, 9)
         .background(surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.45)))
+    }
+
+    private var fileOnboarding: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Search iCloud Drive and Files")
+                .font(.subheadline.weight(.semibold))
+            Text("Choose a folder and its subfolders, or pin individual documents.")
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
+                    .buttonStyle(.borderedProminent)
+                Button("Pin Files", systemImage: "pin") { pickingFiles = true }
+                    .buttonStyle(.bordered)
+            }
+            .font(.subheadline.weight(.medium))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func handleSelection(_ result: Result<[URL], Error>, folder: Bool) {
+        do {
+            let urls = try result.get()
+            guard let first = urls.first else { return }
+            Task {
+                if folder { await model.addFolder(first) }
+                else { await model.addFiles(urls) }
+                model.refocus()
+            }
+        } catch {
+            if (error as NSError).code != NSUserCancelledError {
+                model.actionError = error.localizedDescription
+            }
+        }
     }
 
     private var navigationBar: some View {
@@ -268,6 +361,9 @@ struct LauncherView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            #if os(iOS)
+            .refreshable { await model.refreshFileSources() }
+            #endif
             .onChange(of: model.selectedID) { _, id in
                 if let id { scroll.scrollTo(id) }
             }
@@ -317,13 +413,24 @@ struct LauncherView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            #if os(iOS)
+            if model.sendTitle == nil && !item.isFolder && item.source == .files {
+                Button { _ = preview(item) } label: {
+                    Image(systemName: "eye").font(.system(size: 16))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selected ? accent : Color.secondary)
+                .accessibilityLabel("Quick Look for \(item.title)")
+            }
+            #endif
             if model.canSend(item) {
                 Button {
                     _ = model.beginSend(item)
                 } label: {
                     Image(systemName: "arrow.turn.up.right")
                         .font(.system(size: 14, weight: .medium))
-                        .frame(width: 39, height: 40)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(selected ? accent : Color.secondary)
@@ -364,6 +471,17 @@ struct LauncherView: View {
                     Button("Open settings") { showSettings = true }
                         .buttonStyle(.borderedProminent)
                 }
+            } else if model.source == .files && !model.hasQuery {
+                #if os(macOS)
+                Text("Search this Mac").font(.headline)
+                Text("Type a filename to search Spotlight.").foregroundStyle(.secondary)
+                #else
+                if model.folderBusy {
+                    ProgressView("Reading filenames…")
+                } else if model.hasFileGrants {
+                    Text(model.folderWarning ?? "These folders are empty.").foregroundStyle(.secondary)
+                }
+                #endif
             } else if model.source == .mail && model.mailCount == 0 {
                 Text(model.mailBusy ? "Reading iCloud Mail…" : "Search iCloud Mail").font(.headline)
                 if !model.mailBusy {
@@ -432,7 +550,13 @@ struct LauncherView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if let status = model.actionStatus {
+            if preparing != nil {
+                Text("Preparing document…").foregroundStyle(.secondary)
+                Button("Cancel") { cancelPending() }
+            } else if waitingForTarget {
+                Text("Finding learned result…").foregroundStyle(.secondary)
+                Button("Cancel") { cancelPending() }
+            } else if let status = model.actionStatus {
                 Text(status).foregroundStyle(accent).lineLimit(1)
             } else if model.isChoosingCopyFolder {
                 Text("Choose Copy here to confirm").foregroundStyle(.secondary)
@@ -446,7 +570,15 @@ struct LauncherView: View {
                 Text(message).foregroundStyle(.secondary)
             } else if let message = fileIndexStatus {
                 Text(message).foregroundStyle(.secondary)
-            } else if model.showExamples && model.account == nil && model.isGlobalSearch {
+            } else if model.folderWarning != nil && (model.source == nil || model.source == .files) {
+                Button(model.showingCachedFiles ? "Using cached titles · Check Files" : "Check folder access") {
+                    showSettings = true
+                }
+                .buttonStyle(.plain).foregroundStyle(accent)
+            } else if model.folderBusy && model.hasFileGrants {
+                Text(model.showingCachedFiles ? "Searching saved titles · Refreshing…" : "Refreshing Files…")
+                    .foregroundStyle(.secondary)
+            } else if model.googleConfigured && model.account == nil && model.isGlobalSearch {
                 Button("Connect Drive") { showSettings = true }
                     .buttonStyle(.plain)
                     .foregroundStyle(accent)
@@ -455,7 +587,7 @@ struct LauncherView: View {
                     .buttonStyle(.plain)
                     .help(message)
                     .foregroundStyle(.secondary)
-            } else if model.account != nil {
+            } else if model.account != nil && model.source != .files {
                 Text("\(model.driveCount.formatted()) Drive items")
                     .foregroundStyle(.secondary)
             }
@@ -498,6 +630,7 @@ struct LauncherView: View {
     }
 
     private func escape() {
+        if preparing != nil || waitingForTarget { cancelPending(); return }
         if model.cancelSend() { return }
         if model.navigationLoading {
             _ = model.goBack()
@@ -508,8 +641,38 @@ struct LauncherView: View {
         }
     }
 
+    private func cancelPending() {
+        pendingReturn?.cancel()
+        pendingReturn = nil
+        waitingForTarget = false
+        preparing?.cancel()
+        preparing = nil
+    }
+
+    private func submit() {
+        if let item = model.keyboardSelection { open(item); return }
+        guard let target = model.learnedTarget, model.isGlobalSearch, !waitingForTarget else { return }
+        // Queue only the exact learned result. Never launch an unrelated row
+        // merely because it was the first source to finish searching.
+        waitingForTarget = true
+        pendingReturn = Task {
+            for _ in 0..<80 {
+                do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+                guard !Task.isCancelled else { return }
+                guard model.isGlobalSearch, model.learnedTarget == target else { break }
+                if let item = model.keyboardSelection {
+                    if item.id == target { open(item) }
+                    break
+                }
+            }
+            waitingForTarget = false
+            pendingReturn = nil
+        }
+    }
+
     private func open(_ item: SearchItem?) {
         guard let item, !opening, !model.navigationLoading else { return }
+        cancelPending()
         if model.activateNavigationItem(item) { return }
 
         let currentQuery = model.query
@@ -517,8 +680,8 @@ struct LauncherView: View {
         let source = model.source
         let fullText = model.searchesFullText
         opening = true
-        Task {
-            defer { opening = false }
+        let task = Task {
+            defer { opening = false; preparing = nil }
             do {
                 try await openInDefaultApp(item)
                 model.recordOpen(item, query: learningQuery, source: source, fullText: fullText)
@@ -532,20 +695,25 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
+        if item.source == .files { preparing = task }
     }
 
     private func openInDefaultApp(_ item: SearchItem) async throws {
         switch item.source {
         case .files:
             let file = try await model.file(item)
-            let payload = HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+            try Task.checkCancellation()
             #if os(macOS)
             if item.id.hasPrefix("spotlight:") {
-                try await PlatformHandoff.openSpotlightFile(payload)
+                preparing = nil
+                try await PlatformHandoff.openSpotlightFile(HandoffPayload(url: file.fileURL, rootURL: file.rootURL))
                 return
             }
             #endif
-            try await PlatformHandoff.openInDefaultApp(payload)
+            let document = try await file.preparedForAccess()
+            try Task.checkCancellation()
+            preparing = nil
+            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: document.fileURL, rootURL: document.rootURL))
         case .apps:
             guard await ApplicationSource.open(item) else {
                 throw OpenResultError.applicationUnavailable(item.title)
@@ -574,12 +742,14 @@ struct LauncherView: View {
     @discardableResult
     private func preview(_ item: SearchItem?) -> Bool {
         guard let item, !opening, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
+        cancelPending()
         opening = true
-        Task {
-            defer { opening = false }
+        let task = Task {
+            defer { opening = false; preparing = nil }
             do {
                 if item.source == .files {
-                    let file = try await model.file(item)
+                    let file = try await model.file(item).preparedForAccess()
+                    try Task.checkCancellation()
                     let access = file.rootURL.startAccessingSecurityScopedResource()
                     guard FileManager.default.isReadableFile(atPath: file.fileURL.path) else {
                         if access { file.rootURL.stopAccessingSecurityScopedResource() }
@@ -595,10 +765,19 @@ struct LauncherView: View {
                 } else {
                     previewURL = try makeMetadataPreview(item)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                #if os(macOS)
+                if item.id.hasPrefix("spotlight:"), (error as NSError).code == NSFileReadNoPermissionError {
+                    model.actionError = OpenResultError.spotlightPermission.localizedDescription
+                    return
+                }
+                #endif
                 model.actionError = error.localizedDescription
             }
         }
+        if item.source == .files { preparing = task }
         return true
     }
 
