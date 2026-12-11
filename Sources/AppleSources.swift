@@ -207,7 +207,7 @@ actor AppleFolderSource {
         scanWarning = nil
     }
 
-    func scan() throws -> [SearchItem] {
+    func scan(writableFoldersOnly: Bool = false) throws -> [SearchItem] {
         var folders = savedFolders()
         var items: [SearchItem] = []
         var seenPaths: Set<String> = []
@@ -236,7 +236,12 @@ actor AppleFolderSource {
                     refreshedBookmark = true
                 }
 
-                let (files, truncated) = try readFolder(root)
+                if writableFoldersOnly && folders[index].allowsWrites != true {
+                    items.append(rootItem(for: folders[index]))
+                    continue
+                }
+
+                let (files, truncated) = try readFolder(root, directoriesOnly: writableFoldersOnly)
                 if truncated { boundedFolders.append(folders[index].name) }
                 items.append(rootItem(for: folders[index]))
 
@@ -272,19 +277,83 @@ actor AppleFolderSource {
         return try resolve(relativePath, in: folder)
     }
 
+    #if os(macOS)
+    func itemAtFileID(_ id: String) throws -> SearchItem {
+        let (relativePath, folder) = try findLocation(id)
+        let resolved = try resolve(relativePath, in: folder)
+        let scoped = resolved.rootURL.startAccessingSecurityScopedResource()
+        defer { if scoped { resolved.rootURL.stopAccessingSecurityScopedResource() } }
+        if relativePath.isEmpty { return rootItem(for: folder) }
+
+        let components = relativePath.split(separator: "/").map(String.init)
+        guard let entry = entry(at: resolved.fileURL, components: components) else {
+            throw FolderAccessError.unavailable("This item is no longer available.")
+        }
+        return item(for: entry, in: folder)
+    }
+
+    func matchSpotlightItems(_ items: [SearchItem]) -> [SearchItem] {
+        guard !items.isEmpty else { return items }
+        var matched = items
+        var mappedIndices: Set<Int> = []
+        for folder in savedFolders() {
+            if Task.isCancelled { break }
+            guard let (root, _) = try? resolveBookmark(folder.bookmark) else { continue }
+            let scoped = root.startAccessingSecurityScopedResource()
+            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+            let rootPath = root.standardizedFileURL.path
+            let rootPrefix = pathPrefix(rootPath)
+            let canonicalRoot = canonicalPath(root)
+            let canonicalPrefix = pathPrefix(canonicalRoot)
+
+            for (index, item) in items.enumerated() where !mappedIndices.contains(index) {
+                guard item.source == .files, let url = item.url, url.isFileURL else { continue }
+                let path = url.standardizedFileURL.path
+                let isRoot = path == rootPath
+                guard isRoot || path.hasPrefix(rootPrefix) else { continue }
+                let canonical = canonicalPath(url)
+                guard isRoot ? canonical == canonicalRoot : canonical.hasPrefix(canonicalPrefix) else { continue }
+                let relative = isRoot ? "" : String(path.dropFirst(rootPrefix.count))
+                matched[index] = SearchItem(
+                    id: "file:\(folder.id.uuidString):\(relative)", title: item.title, detail: item.detail,
+                    url: url, source: item.source, icon: item.icon, keywords: item.keywords
+                )
+                mappedIndices.insert(index)
+            }
+        }
+        return matched
+    }
+
+    func children(at url: URL) throws -> [SearchItem] {
+        guard url.isFileURL else { throw FolderAccessError.expectedDirectory }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let rows = try readChildren(of: url, parents: []).map { child in
+            SpotlightFileSearch.item(for: child.url, isFolder: child.entry.isFolder)
+        }
+        return matchSpotlightItems(rows)
+    }
+    #endif
+
     func children(of folderID: String) throws -> [SearchItem] {
         let (relativePath, folder) = try findLocation(folderID)
         let directory = try resolve(relativePath, in: folder)
         let scoped = directory.rootURL.startAccessingSecurityScopedResource()
         defer { if scoped { directory.rootURL.stopAccessingSecurityScopedResource() } }
-        guard try directory.fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+        let parents = relativePath.split(separator: "/").map(String.init)
+        return try readChildren(of: directory.fileURL, parents: parents).map { child in
+            item(for: child.entry, in: folder)
+        }
+    }
+
+    private func readChildren(of url: URL, parents: [String]) throws -> [(url: URL, entry: FolderEntry)] {
+        guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
             throw FolderAccessError.expectedDirectory
         }
-        let parents = relativePath.split(separator: "/").map(String.init)
         var coordinationError: NSError?
-        var result: Result<[SearchItem], Error>?
+        var result: Result<[(url: URL, entry: FolderEntry)], Error>?
         NSFileCoordinator().coordinate(
-            readingItemAt: directory.fileURL,
+            readingItemAt: url,
             options: [.immediatelyAvailableMetadataOnly, .withoutChanges],
             error: &coordinationError
         ) { coordinated in
@@ -294,7 +363,7 @@ actor AppleFolderSource {
                 ).compactMap { file in
                     try Task.checkCancellation()
                     guard let entry = entry(at: file, components: parents + [file.lastPathComponent]) else { return nil }
-                    return item(for: entry, in: folder)
+                    return (file, entry)
                 }
             }
         }
@@ -305,8 +374,7 @@ actor AppleFolderSource {
         return try result.get()
     }
 
-    func copy(_ sourceID: String, to destinationID: String) throws -> URL {
-        let source = try resolve(sourceID)
+    func copy(_ source: AppleFolderFile, to destinationID: String) throws -> URL {
         let (relativePath, folder) = try findLocation(destinationID)
         guard folder.allowsWrites == true else {
             throw FolderAccessError.unavailable("Add this folder again as a copy destination to allow writing.")
@@ -314,6 +382,11 @@ actor AppleFolderSource {
         let destination = try resolve(relativePath, in: folder)
         let sourceScoped = source.rootURL.startAccessingSecurityScopedResource()
         defer { if sourceScoped { source.rootURL.stopAccessingSecurityScopedResource() } }
+        #if os(macOS)
+        guard FileManager.default.isReadableFile(atPath: source.fileURL.path) else {
+            throw FolderAccessError.unavailable("Add the source folder in Keyline Settings to allow copying this item.")
+        }
+        #endif
         let destinationScoped = destination.rootURL.startAccessingSecurityScopedResource()
         defer { if destinationScoped { destination.rootURL.stopAccessingSecurityScopedResource() } }
         try validateCopy(from: source.fileURL, into: destination.fileURL)
@@ -425,7 +498,7 @@ actor AppleFolderSource {
         )
     }
 
-    private func readFolder(_ root: URL) throws -> ([FolderEntry], Bool) {
+    private func readFolder(_ root: URL, directoriesOnly: Bool) throws -> ([FolderEntry], Bool) {
         var coordinationError: NSError?
         var result: Result<([FolderEntry], Bool), Error>?
         NSFileCoordinator().coordinate(
@@ -433,7 +506,7 @@ actor AppleFolderSource {
             options: [.immediatelyAvailableMetadataOnly, .withoutChanges],
             error: &coordinationError
         ) { coordinatedRoot in
-            result = Result { try enumerateFiles(in: coordinatedRoot) }
+            result = Result { try enumerateFiles(in: coordinatedRoot, directoriesOnly: directoriesOnly) }
         }
         if let coordinationError { throw coordinationError }
         guard let result else {
@@ -442,7 +515,7 @@ actor AppleFolderSource {
         return try result.get()
     }
 
-    private func enumerateFiles(in root: URL) throws -> ([FolderEntry], Bool) {
+    private func enumerateFiles(in root: URL, directoriesOnly: Bool) throws -> ([FolderEntry], Bool) {
         guard let entries = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: Array(Self.resourceKeys),
@@ -457,9 +530,9 @@ actor AppleFolderSource {
             guard let file = entry as? URL else { continue }
             let scoped = file.startAccessingSecurityScopedResource()
             defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-            if let fileEntry = self.entry(at: file, components: Array(file.pathComponents.dropFirst(rootDepth))) {
-                files.append(fileEntry)
-            }
+            guard let fileEntry = self.entry(at: file, components: Array(file.pathComponents.dropFirst(rootDepth))),
+                  !directoriesOnly || fileEntry.isFolder else { continue }
+            files.append(fileEntry)
         }
         return (files, false)
     }

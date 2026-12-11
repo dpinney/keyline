@@ -24,7 +24,7 @@ let package = Package(
             ],
             sources: [
                 "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift",
-                "IMAPProtocol.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift",
+                "IMAPProtocol.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",
             ]
         ),
         .testTarget(name: "KeylineCoreTests", dependencies: [

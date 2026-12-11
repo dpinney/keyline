@@ -415,6 +415,8 @@ struct LauncherView: View {
                 .disabled(model.driveBusy)
             } else if model.fullTextSearching {
                 Text("Searching contents…").font(.headline)
+            } else if searchingFileIndex {
+                Text("Searching Spotlight…").font(.headline)
             } else {
                 Text(model.driveBusy && model.driveCount == 0 ? "Building your Drive index…"
                      : model.hasQuery ? "No matching items" : "No indexed items")
@@ -438,7 +440,11 @@ struct LauncherView: View {
                 Text("Apps, folders, and share actions").foregroundStyle(.secondary)
             } else if model.fullTextSearching {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
+            } else if searchingFileIndex {
+                ProgressView().controlSize(.small).accessibilityLabel("Searching Spotlight")
             } else if let message = model.fullTextStatus {
+                Text(message).foregroundStyle(.secondary)
+            } else if let message = fileIndexStatus {
                 Text(message).foregroundStyle(.secondary)
             } else if model.showExamples && model.account == nil && model.isGlobalSearch {
                 Button("Connect Drive") { showSettings = true }
@@ -465,6 +471,22 @@ struct LauncherView: View {
             #endif
         }
         .font(.caption)
+    }
+
+    private var searchingFileIndex: Bool {
+        #if os(macOS)
+        model.spotlightSearching
+        #else
+        false
+        #endif
+    }
+
+    private var fileIndexStatus: String? {
+        #if os(macOS)
+        model.spotlightStatus
+        #else
+        nil
+        #endif
     }
 
     private func finishPreview() {
@@ -516,7 +538,14 @@ struct LauncherView: View {
         switch item.source {
         case .files:
             let file = try await model.file(item)
-            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: file.fileURL, rootURL: file.rootURL))
+            let payload = HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+            #if os(macOS)
+            if item.id.hasPrefix("spotlight:") {
+                try await PlatformHandoff.openSpotlightFile(payload)
+                return
+            }
+            #endif
+            try await PlatformHandoff.openInDefaultApp(payload)
         case .apps:
             guard await ApplicationSource.open(item) else {
                 throw OpenResultError.applicationUnavailable(item.title)
@@ -554,6 +583,9 @@ struct LauncherView: View {
                     let access = file.rootURL.startAccessingSecurityScopedResource()
                     guard FileManager.default.isReadableFile(atPath: file.fileURL.path) else {
                         if access { file.rootURL.stopAccessingSecurityScopedResource() }
+                        #if os(macOS)
+                        if item.id.hasPrefix("spotlight:") { throw OpenResultError.spotlightPermission }
+                        #endif
                         throw CocoaError(.fileReadNoPermission)
                     }
                     if access { scopedRoot = file.rootURL }
@@ -606,11 +638,17 @@ struct LauncherView: View {
     private enum OpenResultError: LocalizedError {
         case noTarget(String)
         case applicationUnavailable(String)
+        #if os(macOS)
+        case spotlightPermission
+        #endif
 
         var errorDescription: String? {
             switch self {
             case .noTarget(let title): "No app destination is available for \(title)."
             case .applicationUnavailable(let title): "Couldn’t launch \(title). Check that the app or shortcut is installed."
+            #if os(macOS)
+            case .spotlightPermission: "Add this item’s folder in Keyline Settings to allow Quick Look."
+            #endif
             }
         }
     }

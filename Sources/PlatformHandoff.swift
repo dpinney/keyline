@@ -66,6 +66,15 @@ enum PlatformHandoff {
         #endif
     }
 
+    #if os(macOS)
+    static func openSpotlightFile(_ payload: HandoffPayload) async throws {
+        guard payload.url.isFileURL else { throw HandoffError.unavailableItem }
+        let access = HandoffAccess(root: payload.rootURL)
+        defer { withExtendedLifetime(access) {} }
+        _ = try await NSWorkspace.shared.open(payload.url, configuration: .init())
+    }
+    #endif
+
     static func openAppleApp(_ source: SearchSource) async throws {
         #if os(macOS)
         let bundleID: String

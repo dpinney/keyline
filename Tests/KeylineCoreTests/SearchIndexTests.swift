@@ -109,6 +109,24 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(index.search("", fullText: true, contentMatches: contentMatches), [indexed, titleMatch])
     }
 
+    func testSpotlightFilenameMatchesAreAvailableInTitleModeAndLearnedPathsStayLocal() throws {
+        let url = URL(fileURLWithPath: "/Users/example/Documents/2025 Report.pdf")
+        let match = SearchItem(id: "spotlight:test", title: "2025 Report.pdf", detail: "Documents", url: url,
+                               source: .files, icon: "doc")
+        let index = SearchIndex(items: [])
+        XCTAssertEqual(index.search("report 2025", indexedTitleMatches: [match]), [match])
+        XCTAssertTrue(index.search("report 2025", source: .drive, indexedTitleMatches: [match]).isEmpty)
+        XCTAssertTrue(index.search("report 2025", contentMatches: [match]).isEmpty)
+
+        var usage = SearchUsage()
+        usage.setPreferred(match, for: "annual", source: .files)
+        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertEqual(restored.spotlightURL(for: match.id), url)
+        XCTAssertEqual(index.search("annual", usage: restored, source: .files, indexedTitleMatches: [match]), [match])
+        XCTAssertNil(restored.forCloudSync().spotlightURL(for: match.id))
+        XCTAssertNil(restored.forCloudSync().preferredID(for: "annual", source: .files))
+    }
+
     func testFullTextLearningIsSeparateAndRemainsOnDevice() throws {
         let titleMatch = item("Draft Plan")
         let contentMatch = item("Annual Report")

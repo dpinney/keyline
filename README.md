@@ -25,7 +25,8 @@ Keyline starts in title-only mode. Search filenames, email subjects, contact nam
 Turn on **Full Text** beside the search field or press **⇧⌘F** on Mac. Keyline adds matches from indexed fields and searches the following contents after you type at least two characters.
 
 - **Google Drive** searches text Google has indexed in your connected Drive.
-- **Files** searches available text, CSV, code, Word (.docx), and PDFs with a text layer in folders you’ve added. Large files and cloud placeholders may be skipped.
+- **Files on Mac** uses Spotlight on locally indexed volumes. Title mode matches filenames. Full Text also matches content that Spotlight has indexed. Choose **Files** to show local matches. Add a folder in Keyline Settings if macOS requires access for Quick Look, browsing, or copying.
+- **Files on iPhone** searches folders you’ve added, including available text, CSV, code, Word (.docx), and PDFs with a text layer in Full Text mode. Large files and cloud placeholders may be skipped.
 - **Mail** searches headers and message bodies in the connected iCloud Inbox. You can find older messages even if the headers haven’t been indexed locally.
 - **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. **Safari History** includes URLs.
 

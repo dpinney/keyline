@@ -22,10 +22,12 @@ struct SearchUsage: Codable, Equatable, Sendable {
     private var clock: UInt64 = 0
     private var countsByItem: [String: [String: Int]] = [:]
     private var preferences: [String: Preference] = [:]
+    private var spotlightURLs: [String: URL]?
 
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
     mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
+        rememberSpotlightURL(item)
         let previous = countsByItem[item.id]?[deviceID] ?? 0
         if previous < Int.max { countsByItem[item.id, default: [:]][deviceID] = previous + 1 }
 
@@ -36,7 +38,15 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil, fullText: Bool = false) {
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText) else { return }
+        rememberSpotlightURL(item)
         preferences[key] = makePreference(item, explicit: true)
+    }
+
+    func spotlightURL(for id: String) -> URL? { spotlightURLs?[id] }
+
+    private mutating func rememberSpotlightURL(_ item: SearchItem) {
+        guard item.source == .files, item.id.hasPrefix("spotlight:"), let url = item.url, url.isFileURL else { return }
+        spotlightURLs = (spotlightURLs ?? [:]).merging([item.id: url]) { _, latest in latest }
     }
 
     func openCount(for item: SearchItem) -> Int {
@@ -62,18 +72,22 @@ struct SearchUsage: Codable, Equatable, Sendable {
         preferences.merge(other.preferences) { local, remote in
             remote.wins(over: local) ? remote : local
         }
+        if let otherURLs = other.spotlightURLs {
+            spotlightURLs = (spotlightURLs ?? [:]).merging(otherURLs) { current, _ in current }
+        }
     }
 
     func hasSameRecords(as other: Self) -> Bool {
-        countsByItem == other.countsByItem && preferences == other.preferences
+        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs
     }
 
     func forCloudSync() -> Self {
         // Learned queries may contain private identifiers even under All.
         func staysOnDevice(_ id: String) -> Bool {
-            ["contact:", "mail:", "safari:"].contains(where: id.hasPrefix)
+            ["contact:", "mail:", "safari:", "spotlight:"].contains(where: id.hasPrefix)
         }
         var copy = self
+        copy.spotlightURLs = nil
         copy.countsByItem = countsByItem.filter { !staysOnDevice($0.key) }
         copy.preferences = preferences.filter { key, preference in
             !key.hasPrefix(Self.fullTextKeyPrefix) && !staysOnDevice(preference.itemID)
@@ -128,7 +142,7 @@ struct SearchIndex: Sendable {
     }
 
     private enum MatchTier: Int {
-        case content, keyword, fuzzy, strong, exact, globalPreference, preference
+        case content, keyword, indexedTitle, fuzzy, strong, exact, globalPreference, preference
     }
 
     private struct RankedEntry {
@@ -165,7 +179,8 @@ struct SearchIndex: Sendable {
         source: SearchSource? = nil,
         limit: Int = 32,
         fullText: Bool = false,
-        contentMatches: [SearchItem] = []
+        contentMatches: [SearchItem] = [],
+        indexedTitleMatches: [SearchItem] = []
     ) -> [SearchItem] {
         guard limit > 0 else { return [] }
         let words = SearchText.words(query).map(SearchText.scalars)
@@ -173,10 +188,12 @@ struct SearchIndex: Sendable {
         if compact.isEmpty { return popular(usage: usage, source: source, limit: limit) }
 
         let contentIDs = fullText ? Set(contentMatches.map(\.id)) : []
+        let indexedTitleIDs = Set(indexedTitleMatches.map(\.id))
         var seen = Set<String>()
-        let additional = fullText ? contentMatches.compactMap { item in
+        let provided = fullText ? indexedTitleMatches + contentMatches : indexedTitleMatches
+        let additional = provided.compactMap { item in
             offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
-        }.sorted { $0.precedes($1) } : []
+        }.sorted { $0.precedes($1) }
         let candidates = additional.isEmpty ? entries : entries + additional
         let queryMask = SearchText.asciiMask(of: compact)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
@@ -194,6 +211,8 @@ struct SearchIndex: Sendable {
             } else if entry.asciiMask & queryMask == queryMask,
                       let titleMatch = Self.match(entry, words: words, compact: compact) {
                 match = titleMatch
+            } else if indexedTitleIDs.contains(entry.item.id) {
+                match = (.indexedTitle, 0)
             } else if fullText, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
                 match = keywordMatch
             } else if fullText, contentIDs.contains(entry.item.id) {
