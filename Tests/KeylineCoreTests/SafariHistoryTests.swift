@@ -28,7 +28,9 @@ final class SafariHistoryTests: XCTestCase {
             XCTAssertEqual(items.map(\.source), [.safari, .safari])
             XCTAssertEqual(items.first?.url?.absoluteString, "https://example.org/research")
             XCTAssertTrue(items[0].detail.hasPrefix("example.org/research · "))
-            XCTAssertEqual(SearchIndex(items: items).search("example.org/research").first?.id, items[0].id)
+            let index = SearchIndex(items: items)
+            XCTAssertTrue(index.search("example.org/research").isEmpty)
+            XCTAssertEqual(index.search("example.org/research", fullText: true).first?.id, items[0].id)
             XCTAssertEqual(try source.load(), items)
         }
     }
