@@ -25,7 +25,7 @@ jobs:
       - name: Build Keyline
         run: |
           xcodebuild -version
-          xcodebuild -project Keyline.xcodeproj \
+          xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme Keyline -configuration Release \
             -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/Keyline" \
@@ -63,7 +63,7 @@ jobs:
         run: bash script/tests/install_iphone.sh
       - name: Build for iPhone (unsigned)
         run: |
-          xcodebuild -project Keyline.xcodeproj \
+          xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme Keyline -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
@@ -88,31 +88,14 @@ jobs:
           path: ${{ runner.temp }}/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip
           archive: false
           if-no-files-found: error
-      - name: Build for iOS Simulator
-        run: |
-          xcodebuild -project Keyline.xcodeproj \
-            -scheme Keyline -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
-            CODE_SIGN_IDENTITY=- build
-      - name: Exercise Files and keyline://search on an iPhone Simulator
+      - name: Build and test Files, cold launch and Quick Look on an iPhone Simulator
         id: smoke
-        timeout-minutes: 5
-        run: |
-          bash script/smoke_ios.sh \
-            "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app" \
-            "$RUNNER_TEMP/Keyline-iPhone-Simulator.png"
-      - name: Upload the iPhone Simulator screenshot
-        if: steps.smoke.outputs.captured == 'true'
+        timeout-minutes: 12
+        run: bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
+      - name: Upload iPhone Simulator screenshots
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/Keyline-iPhone-Simulator.png
-          archive: false
-          if-no-files-found: error
-      - name: Upload the iPhone Simulator search screenshot
-        if: steps.smoke.outputs.captured == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/Keyline-iPhone-Simulator-search.png
-          archive: false
-          if-no-files-found: error
+          name: Keyline-iPhone-Simulator
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore

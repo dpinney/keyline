@@ -4,6 +4,77 @@
 	classes = {};
 	objectVersion = 60;
 	objects = {
+		AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
+			path = UITests/KeylineUITests.swift; sourceTree = "<group>";
+		};
+		AFE00BC0E694F4BCF5040302 /* KeylineUITests.swift in Sources */ = {
+			isa = PBXBuildFile; fileRef = AFE00BC0E694F4BCF5040301;
+		};
+		AFE00BC0E694F4BCF5040303 /* KeylineUITests.xctest */ = {
+			isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0;
+			path = KeylineUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		AFE00BC0E694F4BCF5040304 /* Sources */ = {
+			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647;
+			files = (AFE00BC0E694F4BCF5040302,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFE00BC0E694F4BCF5040305 /* Keyline proxy */ = {
+			isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB;
+			proxyType = 1; remoteGlobalIDString = 05A7BE811559F86FFBDFD323; remoteInfo = Keyline;
+		};
+		AFE00BC0E694F4BCF5040306 /* Keyline dependency */ = {
+			isa = PBXTargetDependency; target = 05A7BE811559F86FFBDFD323;
+			targetProxy = AFE00BC0E694F4BCF5040305;
+		};
+		AFE00BC0E694F4BCF5040307 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.pinney.keyline.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Keyline;
+			};
+			name = Debug;
+		};
+		AFE00BC0E694F4BCF5040308 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.pinney.keyline.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Keyline;
+			};
+			name = Release;
+		};
+		AFE00BC0E694F4BCF5040309 /* UI test configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (AFE00BC0E694F4BCF5040307, AFE00BC0E694F4BCF5040308,);
+			defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		AFE00BC0E694F4BCF5040311 /* KeylineUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AFE00BC0E694F4BCF5040309;
+			buildPhases = (AFE00BC0E694F4BCF5040304,);
+			buildRules = ();
+			dependencies = (AFE00BC0E694F4BCF5040306,);
+			name = KeylineUITests;
+			productName = KeylineUITests;
+			productReference = AFE00BC0E694F4BCF5040303;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		A569A21D29F7F24E4415EA4F /* ZIPFoundation in Frameworks */ = {
 			isa = PBXBuildFile; productRef = A56C3E6870F83D380D5AE240 /* ZIPFoundation */;
 		};
@@ -252,11 +323,13 @@
 		47B331779BE968B4A381EB77 /* Products */ = {
 			isa = PBXGroup; children = (
 			    8B11219311B9AE4A79753C8F /* Keyline.app */,
+			    AFE00BC0E694F4BCF5040303 /* KeylineUITests.xctest */,
 			); name = Products; sourceTree = "<group>";
 		};
 		4F28EB15EC036DDEF7F85D7D /* Main Group */ = {
 			isa = PBXGroup; children = (
 			    7A2FBC2C936CD794338F3F7D /* Sources */,
+			    AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */,
 			    112EEFA065273C133590EA39 /* Configuration */,
 			    47B331779BE968B4A381EB77 /* Products */,
 			); sourceTree = "<group>";
@@ -326,7 +399,7 @@
 			attributes = {
 			    LastSwiftUpdateCheck = 1600;
 			    LastUpgradeCheck = 1600;
-			    TargetAttributes = { 05A7BE811559F86FFBDFD323 = { CreatedOnToolsVersion = 16.0; }; };
+			    TargetAttributes = { 05A7BE811559F86FFBDFD323 = { CreatedOnToolsVersion = 16.0; }; AFE00BC0E694F4BCF5040311 = { CreatedOnToolsVersion = 16.0; TestTargetID = 05A7BE811559F86FFBDFD323; }; };
 			};
 			buildConfigurationList = 928A269B7BA2583C564902E0 /* Project Configurations */;
 			compatibilityVersion = "Xcode 15.0";
@@ -343,6 +416,7 @@
 			projectRoot = "";
 			targets = (
 			    05A7BE811559F86FFBDFD323 /* Keyline */,
+			    AFE00BC0E694F4BCF5040311 /* KeylineUITests */,
 			);
 		};
 		E49DB66F81C796020276B226 /* Project Debug */ = {

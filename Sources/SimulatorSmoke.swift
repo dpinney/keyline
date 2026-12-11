@@ -11,12 +11,6 @@ enum SimulatorSmoke {
         var errorDescription: String? { message }
     }
 
-    private static func report(_ text: String, filename: String) {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(filename)
-        try? Data(text.utf8).write(to: url, options: .atomic)
-    }
-
     static func run(_ model: LauncherModel) async {
         do {
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -65,16 +59,10 @@ enum SimulatorSmoke {
             }
             model.launchSearch()
             model.source = .files
-            report("PASS", filename: "keyline-smoke.txt")
+            model.smokeStatus = "PASS"
         } catch {
-            report(error.localizedDescription, filename: "keyline-smoke.txt")
+            model.smokeStatus = error.localizedDescription
         }
-    }
-
-    static func verifyRoute(_ model: LauncherModel) {
-        let pass = model.source == nil && !model.searchesFullText && model.query == "aster"
-            && model.keyboardSelection?.title == "Aster Report.txt"
-        report(pass ? "PASS" : "Incorrect query or Return target", filename: "keyline-route.txt")
     }
 
     private static func waitUntil(_ ready: () -> Bool) async throws {

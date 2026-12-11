@@ -1,0 +1,51 @@
+import XCTest
+
+final class KeylineUITests: XCTestCase {
+    @MainActor
+    func testFileLaunchAndColdSearchLink() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--keyline-smoke-test"]
+        app.launch()
+        let ready = app.descendants(matching: .any)["keyline-smoke-PASS"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
+        let eye = app.buttons["Quick Look for Aster Report.txt"]
+        XCTAssertTrue(eye.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Keyline-iPhone-Simulator")
+        // Force a real cold start. The new process only has the saved bookmark
+        // and cached titles. No fixture arguments are passed a second time.
+        app.terminate()
+        app.launchArguments = []
+        app.open(try XCTUnwrap(URL(string: "keyline://search?q=aster")))
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
+        let query = NSPredicate(format: "value == %@", "aster")
+        let entered = XCTNSPredicateExpectation(predicate: query, object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed, app.debugDescription)
+        XCTAssertTrue(eye.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(app.buttons["Quick Look for Roadmap.txt"].exists)
+        capture("Keyline-iPhone-Simulator-search")
+        // Check the touch UI rather than only calling the search model.
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.buttons["Quick Look for Meeting notes.txt"].waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("ar")
+        XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        eye.tap()
+        let presented = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: eye)
+        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 12), .completed, app.debugDescription)
+        capture("Keyline-iPhone-QuickLook")
+        #else
+        throw XCTSkip("Use a disposable simulator for the file fixtures.")
+        #endif
+    }
+
+    @MainActor
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+}

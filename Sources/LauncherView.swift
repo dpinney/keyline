@@ -139,6 +139,9 @@ struct LauncherView: View {
             Text("Keyline")
                 .font(.system(.headline, design: .monospaced))
                 .accessibilityAddTraits(.isHeader)
+                #if DEBUG && targetEnvironment(simulator) && os(iOS)
+                .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
+                #endif
             Spacer()
             if model.navigationLoading || model.driveBusy || model.folderBusy || opening {
                 ProgressView()

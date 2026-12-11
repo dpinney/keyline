@@ -1,10 +1,9 @@
 #!/bin/bash
-# Usage: bash script/smoke_ios.sh path/to/Keyline.app screenshot.png
+# Run from the repository root on a Mac with Xcode and an iOS runtime.
 set -euo pipefail
-app="${1:?Pass the built Simulator .app}"
-screenshot="${2:?Pass a screenshot path}"
-bundle="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
-minimum="$(plutil -extract MinimumOSVersion raw "$app/Info.plist")"
+derived="${1:?Pass the iOS derived data path}"
+output="${2:?Pass an output directory for screenshots}"
+minimum="17.0"
 
 # Create an isolated device, even on a developer's Mac. Never reuse a personal
 # simulator or include its accounts, files or notifications in the screenshot.
@@ -23,8 +22,9 @@ for runtime in sorted(ios, key=lambda r: version(r["version"]), reverse=True):
     models = [t["identifier"] for t in runtime.get("supportedDeviceTypes", [])
               if ".iPhone-" in t["identifier"]]
     # Older simctl versions omit device types from runtime metadata.
-    model = next((m for m in models if m.endswith("-Pro-Max")),
-                 models[0] if models else "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro")
+    model = next((m for m in models if m.endswith("iPhone-18-Pro-Max")),
+                 next((m for m in models if m.endswith("-Pro-Max")),
+                      models[0] if models else "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro"))
     print(runtime["identifier"], model)
     break
 PY
@@ -32,6 +32,8 @@ PY
 
 if [[ -z "$choice" ]]; then
     message="Skipped iPhone launch test. No iOS Simulator runtime for iOS $minimum or later is available."
+    xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug \
+        -destination "generic/platform=iOS Simulator" -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build
     echo "::warning::$message"
     echo "$message" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     exit 0
@@ -45,44 +47,22 @@ cleanup() {
     xcrun simctl delete "$udid" || true
 }
 trap cleanup EXIT
-xcrun simctl bootstatus "$udid" -b
-xcrun simctl install "$udid" "$app"
-launch="$(xcrun simctl launch "$udid" "$bundle" --keyline-smoke-test)"
-echo "$launch"
-pid="${launch##* }"
-[[ "$pid" =~ ^[1-9][0-9]*$ ]]
-report="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents/keyline-smoke.txt"
-for ((i=0; i<90; i++)); do
-    kill -0 "$pid"
-    [[ -s "$report" ]] && break
-    sleep 1
-done
-if [[ ! -s "$report" ]]; then
-    echo "::error::No Keyline smoke result after 90 seconds."
-    exit 1
+xcrun simctl boot "$udid"
+result="$derived/Phone-$$.xcresult"
+# XCTest opens the app by URL and checks the actual text field, even on
+# systems where simctl openurl triggers a system confirmation sheet.
+status=0
+xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration Debug \
+    -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
+    -parallel-testing-enabled NO -resultBundlePath "$result" \
+    CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test \
+    2>&1 | tee "$derived/Phone-$$.log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-)' || status=$?
+if [[ -d "$result" ]]; then
+    xcrun xcresulttool export attachments --path "$result" --output-path "$output" || true
 fi
-result="$(cat "$report")"
-if [[ "$result" != PASS ]]; then
-    echo "::error::Keyline file smoke test failed. $result"
-    exit 1
+if [[ $status -ne 0 ]]; then
+    tail -n 65 "$derived/Phone-$$.log"
+    exit "$status"
 fi
-echo "Keyline file smoke test passed."
-sleep 1
-xcrun simctl io "$udid" screenshot "$screenshot"
-test -s "$screenshot"
-kill -0 "$pid"
-xcrun simctl openurl "$udid" 'keyline://search?q=aster'
-route="$(dirname "$report")/keyline-route.txt"
-for ((i=0; i<15; i++)); do
-    [[ -s "$route" ]] && break
-    sleep 1
-done
-[[ -s "$route" && "$(cat "$route")" == PASS ]] || { echo "::error::Search deep link did not select Aster Report.txt"; exit 1; }
-sleep 1
-search="${screenshot%.png}-search.png"
-xcrun simctl io "$udid" screenshot "$search"
-test -s "$search"
-# A successful URL request alone would not catch a startup or routing crash.
-kill -0 "$pid"
-echo "captured=true" >> "${GITHUB_OUTPUT:-/dev/null}"
-echo "Keyline passed its file smoke test and stayed running after keyline://search?q=aster on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+grep -q 'testFileLaunchAndColdSearchLink.*passed' "$derived/Phone-$$.log"
+echo "Verified bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

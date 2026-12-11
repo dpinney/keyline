@@ -4,6 +4,9 @@ import SwiftUI
 
 @MainActor
 final class LauncherModel: ObservableObject {
+    #if DEBUG && targetEnvironment(simulator) && os(iOS)
+    @Published var smokeStatus = "pending"
+    #endif
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -933,7 +936,7 @@ final class LauncherModel: ObservableObject {
                 actionStatus = send.payload.url.isFileURL ? "Path copied" : "Link copied"
             case .share:
                 let revision = beginNavigationLoad()
-                Task {
+                Task { [self] in
                     do {
                         var payload = send.payload
                         if send.origin.source == .files, !send.origin.isFolder {

@@ -87,11 +87,6 @@ private struct LauncherLifecycle: ViewModifier {
                 if let request = LauncherRequest(url: url) {
                     model.launchSearch(request.query)
                     show()
-                    #if DEBUG && targetEnvironment(simulator) && os(iOS)
-                    if CommandLine.arguments.contains("--keyline-smoke-test") {
-                        SimulatorSmoke.verifyRoute(model)
-                    }
-                    #endif
                 } else if url.scheme?.lowercased() != "keyline" {
                     _ = GoogleAuth.handle(url)
                 }
