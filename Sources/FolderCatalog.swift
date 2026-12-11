@@ -96,7 +96,6 @@ enum FolderCatalog {
             }
         ) else { throw CocoaError(.fileReadUnknown) }
 
-        let depth = root.pathComponents.count
         var scan = Scan()
         var visited = 0
         for case let file as URL in entries {
@@ -107,7 +106,10 @@ enum FolderCatalog {
             }
             visited += 1
             do {
-                let components = Array(file.pathComponents.dropFirst(depth))
+                // The enumerator can canonicalize an ancestor (e.g. /var
+                // becomes /private/var). Its level is relative to the selected
+                // folder and remains correct across aliases and provider mounts.
+                let components = Array(file.pathComponents.suffix(entries.level))
                 // DirectoryEnumerator never follows symbolic links. Calling
                 // skipDescendants on a non-directory can skip the next real
                 // directory's children, depending on enumeration order.
