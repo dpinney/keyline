@@ -64,8 +64,9 @@ if [[ $status -ne 0 ]]; then
     tail -n 65 "$derived/Phone-$$.log"
     exit "$status"
 fi
+grep -q 'testAccountSetupAndRelaunch.*passed' "$derived/Phone-$$.log"
 grep -q 'testFileLaunchAndColdSearchLink.*passed' "$derived/Phone-$$.log"
-echo "Verified bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "Verified account setup, saved client ID, bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 # Give the human-readable attachments stable names, independent of XCTest UUIDs.
 python3 - "$output" <<'PY'
 import json, pathlib, shutil, sys
@@ -75,6 +76,6 @@ if manifest.exists():
     for test in json.loads(manifest.read_text()):
         for item in test.get('attachments', []):
             name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
-            if name in ['Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook']:
+            if name in ['Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook', 'Keyline-iPhone-Drive', 'Keyline-iPhone-Mail']:
                 shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
 PY

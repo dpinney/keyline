@@ -1,14 +1,54 @@
 import Foundation
+#if canImport(Security)
+import Security
+#endif
+
+/// Only the Keychain payload contains the app password. Keep credentials out
+/// of snapshots, diagnostics, search results and exported learning.
+struct MailCredentials: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    let username: String
+    let password: String
+
+    var description: String { "MailCredentials(<redacted>)" }
+    var debugDescription: String { description }
+
+    init(username: String, password: String) throws {
+        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = name.split(separator: "@", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), parts.allSatisfy({ !$0.isEmpty }),
+              name.utf8.count <= 254, name.utf8.allSatisfy({ (33...126).contains($0) }),
+              !name.contains(where: { "<>,;".contains($0) }) else {
+            throw MailSourceError.invalidUsername
+        }
+
+        // Apple displays four groups. Restore the separators after a paste
+        // from a password manager that strips them or substitutes a smart dash.
+        let raw = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = raw.split { $0.isWhitespace || "-‐‑‒–—−".contains($0) }
+        let compact = groups.joined(separator: "")
+        guard !raw.contains(where: { $0.isNewline }),
+              (groups.count == 4 && groups.allSatisfy({ $0.utf8.count == 4 })) || (groups.count == 1 && raw == compact),
+              compact.utf8.count == 16, compact.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+        else { throw MailSourceError.invalidAppPassword }
+
+        self.username = name
+        self.password = stride(from: 0, to: 16, by: 4).map { String(compact.dropFirst($0).prefix(4)) }
+            .joined(separator: "-")
+    }
+}
 
 struct MailSnapshot: Codable, Sendable {
     let username: String
     let items: [SearchItem]
     let updatedAt: Date
     let credentialsPersisted: Bool
+    var credentialWarning: String? = nil
 }
 
 enum MailSourceError: LocalizedError, Equatable {
     case credentialsRequired
+    case invalidUsername
+    case invalidAppPassword
     case loginRejected
     case unexpectedResponse
     case commandRejected
@@ -22,16 +62,36 @@ enum MailSourceError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .credentialsRequired: "Enter your iCloud Mail username and an app-specific password."
-        case .loginRejected: "iCloud Mail rejected the username or app-specific password."
+        case .invalidUsername: "Enter your primary iCloud Mail address or the part before @, without a display name."
+        case .invalidAppPassword: "Paste the 16-character app-specific password from Apple Account. Dashes and spaces between groups are optional."
+        case .loginRejected: "iCloud rejected the sign-in. Check your primary iCloud Mail address and generate a new app-specific password if you changed your Apple Account password."
         case .unexpectedResponse: "iCloud Mail returned an unexpected IMAP response."
         case .commandRejected: "iCloud Mail could not complete the Inbox request."
         case .connectionClosed: "iCloud Mail closed the connection before the Inbox request completed."
         case .responseTooLarge: "iCloud Mail returned more data than this request can handle."
-        case .timeout: "The iCloud Mail connection timed out."
+        case .timeout: "Couldn’t reach iCloud Mail in time. Check your connection and try again."
         case .busy: "An iCloud Mail refresh is already running."
         case .invalidSearch: "Enter a single-line Mail search of 512 bytes or less."
-        case .keychain(let code): "Keychain could not access the iCloud Mail credential (\(code))."
+        case .keychain(let code): Self.keychainMessage(code)
         }
+    }
+
+    private static func keychainMessage(_ code: Int32) -> String {
+        #if canImport(Security)
+        switch code {
+        case errSecInteractionNotAllowed, errSecNotAvailable:
+            return "Keychain is unavailable. Unlock your device and try again."
+        case errSecUserCanceled, errSecAuthFailed:
+            return "Keychain access was declined. Allow Keyline to access its saved Mail password and retry."
+        case errSecMissingEntitlement:
+            return "This build cannot access Keychain. Use a signed Keyline build to save your Mail password."
+        case errSecDecode:
+            return "The saved Mail password is unreadable. Reconnect Mail to replace it."
+        default:
+            break
+        }
+        #endif
+        return "Keychain could not access the Mail password (\(code)). Reconnect Mail to try again."
     }
 }
 

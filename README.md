@@ -1,22 +1,22 @@
 # Keyline
 
-Keyline 0.6.0 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+Keyline 0.6.1 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
 
 ## Install on iPhone
 
-Use a Mac with Xcode 16 or newer and a signed-in Apple account. Connect and unlock your iPhone, trust the Mac, pair in Xcode and enable Developer Mode. From the repository, run the following command with your Apple team ID.
+Use a Mac with Xcode 16 or newer and a signed-in Apple account. Connect and unlock your iPhone, trust the Mac, pair in Xcode and enable Developer Mode. From the repository, run the following command.
 
 ```bash
-bash script/install_iphone.sh --team ABCDE12345
+bash script/install_iphone.sh
 ```
 
-Omit `--team` if `DEVELOPMENT_TEAM` is already set in Xcode or Configuration/Local.xcconfig. The installer selects a single available iPhone, provisions and signs the app, verifies the profile and launches Keyline. With multiple phones, pass `--device IPHONE_UDID` using the list it prints. Use your own bundle ID in Local.xcconfig if your team cannot register the default. This is a development install. A free Personal Team build needs periodic renewal. The unsigned CI archive is for inspection and cannot be installed through Files or TestFlight.
+The installer uses your configured Xcode team or detects a single Apple Development team on the Mac. If you have several, add `--team ABCDE12345` with your team ID. The installer selects a single available iPhone, provisions and signs the app, verifies the profile and launches Keyline. With multiple phones, pass `--device IPHONE_UDID` using the list it prints. Use your own bundle ID in Local.xcconfig if your team cannot register the default. This is a development install. A free Personal Team build needs periodic renewal. The unsigned CI archive is for inspection and cannot be installed through Files or TestFlight.
 
 1. Tap **Add Folder**. Pick a folder in iCloud Drive or On My iPhone. If a provider only offers individual documents, use **Pin Files**. Both choices keep the originals in place. No Google configuration is needed for Files.
 2. Type a few initials. Tap the eye for Quick Look. Tap a file to bring up iOS Open In, a folder to browse, or the arrow to send. Pull down on results to refresh. Long-press a result to assign a specific abbreviation.
 3. Assign **Open Keyline Search** to the Action button in Shortcuts. It returns to an empty title search from any folder. A shortcut can also open `keyline://search?q=annual%20plan` to prefill the query without launching an item or starting a remote content search.
 4. Relaunch to check that pinned titles and previously scanned folders are still searchable. Keyline rechecks access before opening a document. Only selected items are accessible. A stale or revoked grant may require reselecting the item. Forget an individual grant in Settings to remove it from Keyline.
-5. For account-wide Google Drive search, [configure Google Sign-In](#connect-google-drive) before building. CI uses placeholders. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
+5. For account-wide Google Drive search, open **Settings → Drive** and [connect Google Drive](#connect-google-drive). You can do this after installation. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
 
 ## Run
 
@@ -57,7 +57,7 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 
 ## Search iCloud Mail and Safari history
 
-- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP for title-only search. In Keyline Settings, enter your iCloud Mail username or email address and an [app-specific password](https://support.apple.com/en-us/102654). Passwords are stored in Keychain when available. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
+- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP for title-only search. Open **Settings → Mail**. Use your primary iCloud Mail username or address and an [app-specific password](https://support.apple.com/en-us/102654) from [Apple Account](https://account.apple.com/) → Sign-In and Security → App-Specific Passwords. Paste all four groups at once. The password field supports AutoFill. Keyline checks your login before replacing any existing account and saves a successful login in Keychain. If storage fails, unlock the device and tap **Refresh Inbox** to retry. Choose **Update sign-in** to replace a revoked password. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
 - **Safari History on Mac** reads the most recent 20,000 unique pages directly from Safari, including named profiles. Enable **Search live Safari history** in Keyline Settings, then add Keyline.app in **System Settings → Privacy & Security → Full Disk Access** if prompted. If macOS offers folder-specific access, select `~/Library/Safari` and `~/Library/Containers/com.apple.Safari/Data/Library/Safari/Profiles` as needed. Keyline refreshes when its window opens and every 15 seconds while active. The live index stays in memory and includes iPhone and iPad visits that [Safari syncs to the Mac](https://support.apple.com/guide/icloud/what-you-can-do-with-icloud-and-safari-mm9b8da4f328/icloud).
 - **Safari History on iPhone** uses a [Safari browsing data export](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari). Choose History when exporting, then select the ZIP or History JSON in Keyline Settings. Reimport to refresh. This option also works on Mac with live search off. Use **Clear imported history** to delete the saved snapshot.
 - Safari Quick Look shows the page title, URL, and visit date. Return opens the URL in your default browser. Mail and Safari history learning stays local when iCloud learning sync is enabled.
@@ -65,10 +65,21 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 
 ## Connect Google Drive
 
-1. Create or select a project in [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API**, and configure the Google Auth Platform consent screen. For a personal Gmail account with **External / Testing**, add your Google account as a test user. A Workspace account may require administrator approval.
-2. Add the scope `https://www.googleapis.com/auth/drive.metadata.readonly` in **Data Access**. Create an OAuth client of type **iOS** with bundle ID `org.pinney.keyline`. The same client works on macOS. If you change the bundle ID in Xcode use the same value in Google Cloud.
-3. Copy `Configuration/Local.xcconfig.example` to `Configuration/Local.xcconfig`. Enter your Apple team, client ID and reversed client ID, as shown in the example. The reverse of `123-abc.apps.googleusercontent.com` is `com.googleusercontent.apps.123-abc`. This OAuth client has no client secret in the app. For Google Sign-In on Mac, use Apple Development signing and uncomment `KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS.entitlements`. Add that setting to an existing `Local.xcconfig` if it already configures Google Sign-In. If you use the iCloud entitlement file, keep that setting instead.
-4. Rebuild, open Keyline settings, and connect Google Drive on both devices. The app builds a local index of filenames, folders and open links. It incrementally refreshes after foregrounding and also checks shared drives periodically. Use **Refresh index** to refresh on demand. If Google reports incomplete shared-drive coverage, Settings shows it. Google expires external testing refresh tokens after seven days for this scope. Reconnect after expiration.
+**Already have an iOS OAuth client?** Open **Settings → Drive**. Import the iOS configuration plist, or paste the public client ID and tap **Save client ID**. Choose **Sign in with Google**. Use **Share ID with another device** to send just the public identifier to your other device. Each device signs in separately. No Xcode edits or rebuild needed.
+
+### First setup
+
+1. [Enable the Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) in a Google Cloud project. Configure Google Auth Platform for that project. If the audience is External and the app is in Testing, add your Google account as a test user.
+2. In Data Access, add `https://www.googleapis.com/auth/drive.metadata.readonly`. [Create an OAuth client](https://console.cloud.google.com/auth/clients) of type **iOS** using the bundle ID shown in Keyline. The default is `org.pinney.keyline`. The same ID works for both platforms when their bundle IDs match.
+3. Open **Settings → Drive** and follow the steps above. If sign-in expires, use **Reconnect Google Drive**. Google can expire refresh tokens after seven days for external projects in testing.
+
+The app checks the browser callback and exchanges the code using PKCE. It gets your account identity from Drive, stores the refresh token in Keychain, and keeps the access token in memory. Only the public client ID is imported from a configuration file. Keep passwords, client secrets, refresh tokens and service account files out of Settings and GitHub. A pasted ID does not include its registered client type. Google verifies that registration during sign-in.
+
+### Optional preconfigured builds
+
+To skip client setup in future GitHub builds, set [the repository Actions variable](https://github.com/dpinney/keyline/settings/variables/actions) `KEYLINE_GOOGLE_CLIENT_ID` to the **public iOS client ID**. Actions validates the value, derives its reversed scheme and verifies the built app. GitHub variables are visible to collaborators. Locally built copies can still import the ID in Settings or use Configuration/Local.xcconfig. An ID saved on the device takes precedence. Disconnect Drive to change the client or remove the saved override.
+
+The first page of titles is searchable while the index builds. A completed index is cached by account. Keyline checks for changes on foregrounding and rechecks shared drives periodically. **Refresh index** starts a check immediately.
 
 [Google Sign-In setup](https://developers.google.com/identity/sign-in/ios/start-integrating) · [Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
@@ -83,4 +94,4 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. With an installed runtime, the simulator smoke test exercises nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live OAuth, provider downloads, Open In destinations and Action button behavior require a signed device test.
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. With an installed runtime, the simulator smoke tests exercise account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.

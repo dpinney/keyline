@@ -2,6 +2,53 @@ import XCTest
 
 final class KeylineUITests: XCTestCase {
     @MainActor
+    func testAccountSetupAndRelaunch() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        @MainActor func openSettings() {
+            app.launch()
+            let settings = app.buttons["Sources and settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 25))
+            settings.tap()
+            XCTAssertTrue(app.staticTexts["Keyline settings"].waitForExistence(timeout: 10))
+        }
+        openSettings()
+        // Exercise the same editor on a preconfigured build. Never start
+        // Google authorization or submit real credentials from CI.
+        let change = app.buttons["Change client ID"]
+        if change.exists { change.tap() }
+        let field = app.textFields["Google iOS client ID"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        capture("Keyline-iPhone-Drive")
+        field.tap()
+        field.typeText("12345-abc")
+        let save = app.buttons["Save client ID"]
+        save.tap()
+        XCTAssertTrue(app.staticTexts["client-error"].waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText(".apps.googleusercontent.com")
+        save.tap()
+        let signIn = app.buttons["Sign in with Google"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        app.terminate()
+        openSettings()
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        let remove = app.buttons["Remove saved client ID"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        app.segmentedControls.buttons["Mail"].tap()
+        XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
+        capture("Keyline-iPhone-Mail")
+        app.terminate()
+        #else
+        throw XCTSkip("Use a disposable simulator for account setup.")
+        #endif
+    }
+
+    @MainActor
     func testFileLaunchAndColdSearchLink() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

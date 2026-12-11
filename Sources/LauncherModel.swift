@@ -145,7 +145,28 @@ final class LauncherModel: ObservableObject {
     private var cloudObserver: NSObjectProtocol?
     @Published private(set) var syncLearning = false
 
-    var googleConfigured: Bool { auth.isConfigured }
+    @Published private(set) var googleClientID: String?
+    @Published private(set) var signingIn = false
+    var googleConfigured: Bool { googleClientID != nil }
+    var usingImportedClient: Bool { auth.imported != nil }
+    var googleWarning: String? { auth.warning }
+
+    init() {
+        googleClientID = auth.client?.id
+    }
+
+    func configureDrive(_ data: Data?) throws {
+        guard !driveBusy, account == nil else { throw ConfigurationError.connected }
+        let value = try data.map { try GoogleClient.parse($0, bundleID: Bundle.main.bundleIdentifier ?? "") }
+        try auth.configure(value)
+        googleClientID = auth.client?.id
+        driveMessage = nil
+    }
+
+    private enum ConfigurationError: LocalizedError {
+        case connected
+        var errorDescription: String? { "Finish connecting or disconnect Drive before changing the client ID." }
+    }
 
     var selected: SearchItem? { results.first { $0.id == selectedID } }
     var keyboardSelection: SearchItem? {
@@ -354,13 +375,17 @@ final class LauncherModel: ObservableObject {
     func connectDrive() async {
         guard !driveBusy else { return }
         driveBusy = true
+        let previousMessage = driveMessage
         driveMessage = nil
-        defer { driveBusy = false }
+        signingIn = true
+        defer { driveBusy = false; signingIn = false }
         do {
             let signedIn = try await auth.signIn()
+            signingIn = false
             await applyAccount(signedIn)
             await syncDrive()
         } catch is CancellationError {
+            driveMessage = previousMessage
             return
         } catch {
             driveMessage = error.localizedDescription
@@ -369,7 +394,8 @@ final class LauncherModel: ObservableObject {
 
     func disconnectDrive() async {
         guard !driveBusy else { return }
-        auth.signOut()
+        do { try auth.signOut() }
+        catch { driveMessage = error.localizedDescription; return }
         account = nil
         driveCache = nil
         refreshFullText(for: .drive)
@@ -390,18 +416,21 @@ final class LauncherModel: ObservableObject {
         await syncDrive()
     }
 
-    func connectMail(username: String, appPassword: String) async {
-        guard !mailBusy else { return }
+    func connectMail(username: String, appPassword: String) async -> Bool {
+        guard !mailBusy else { return false }
+        mailMessage = nil
         mailBusy = true
         defer { mailBusy = false }
         do {
             applyMail(try await mail.connect(username: username, appPassword: appPassword))
             refreshFullText(for: .mail)
             await rebuild()
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch {
             mailMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -411,9 +440,9 @@ final class LauncherModel: ObservableObject {
         defer { mailBusy = false }
         do {
             let previousUsername = mailUsername
-            mailUsername = await mail.connectedUsername()
+            mailUsername = try await mail.connectedUsername()
             if mailUsername != previousUsername { refreshFullText(for: .mail) }
-            if let snapshot = try await mail.refresh() {
+            if let snapshot = try await mail.refresh(retrySaving: force) {
                 applyMail(snapshot)
                 await rebuild()
             }
@@ -448,7 +477,7 @@ final class LauncherModel: ObservableObject {
         mailItems = snapshot.items
         mailCount = snapshot.items.count
         mailRefreshedAt = snapshot.updatedAt
-        mailMessage = snapshot.credentialsPersisted ? nil : "Connected for this session. Re-enter the app-specific password after quitting."
+        mailMessage = snapshot.credentialWarning
     }
 
     func importSafariHistory(_ url: URL) async {
@@ -1159,16 +1188,6 @@ final class LauncherModel: ObservableObject {
         guard auth.hasSavedSignIn, !driveBusy else { return }
         driveBusy = true
         defer { driveBusy = false }
-        // The last index belongs to the Google sign-in retained in this app's
-        // Keychain. Load it before contacting Google so a cold launch works offline.
-        let storage = storage
-        let cached = await Task.detached(priority: .userInitiated) {
-            try? storage.read(DriveCache.self, name: "drive-index.json")
-        }.value
-        if let cached {
-            driveCache = cached
-            await applyAccount(GoogleAuth.Account(id: cached.owner, email: cached.snapshot.email))
-        }
         do {
             if let signedIn = try await auth.restore() {
                 await applyAccount(signedIn)
@@ -1178,7 +1197,7 @@ final class LauncherModel: ObservableObject {
                 driveCache = nil
                 refreshFullText(for: .drive)
                 driveBrowser = nil
-            if !isGlobalSearch { reset() }
+                if !isGlobalSearch { reset() }
                 updateDriveSummary()
                 try? storage.remove("drive-index.json")
                 await rebuild()
@@ -1205,7 +1224,7 @@ final class LauncherModel: ObservableObject {
             let stored = await Task.detached(priority: .userInitiated) {
                 try? storage.read(DriveCache.self, name: "drive-index.json")
             }.value
-            if stored?.owner == signedIn.id { driveCache = stored }
+            if let stored, stored.owner == signedIn.id, signedIn.owns(stored.snapshot) { driveCache = stored }
             else if stored != nil { try? storage.remove("drive-index.json") }
         }
         account = signedIn
@@ -1217,7 +1236,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func showFirstPage(_ snapshot: DriveSnapshot, owner: String) async {
-        guard account?.id == owner, driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
+        guard let account, account.id == owner, account.owns(snapshot), driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
         driveCache = DriveCache(owner: owner, snapshot: snapshot)
         updateDriveSummary()
         refreshFullText(for: .drive)
@@ -1234,6 +1253,10 @@ final class LauncherModel: ObservableObject {
                 await self?.showFirstPage(page, owner: account.id)
             }
             guard self.account?.id == account.id else { return }
+            guard account.owns(snapshot) else {
+                driveMessage = "The Drive account changed. Reconnect to refresh these files."
+                return
+            }
             refreshedAt = Date()
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
             let changed = !snapshot.hasSameIndex(as: driveCache?.snapshot)
@@ -1242,6 +1265,10 @@ final class LauncherModel: ObservableObject {
             if changed {
                 refreshFullText(for: .drive)
                 await rebuild()
+            }
+            guard auth.warning == nil else {
+                try? storage.remove("drive-index.json")
+                return
             }
             let storage = storage
             do {

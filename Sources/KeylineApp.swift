@@ -87,8 +87,6 @@ private struct LauncherLifecycle: ViewModifier {
                 if let request = LauncherRequest(url: url) {
                     model.launchSearch(request.query)
                     show()
-                } else if url.scheme?.lowercased() != "keyline" {
-                    _ = GoogleAuth.handle(url)
                 }
             }
             .onChange(of: scenePhase) { _, phase in

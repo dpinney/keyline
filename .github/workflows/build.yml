@@ -22,6 +22,12 @@ jobs:
         run: |
           swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/KeylineBenchmark"
           "$RUNNER_TEMP/KeylineBenchmark" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test Google client configuration
+        run: bash script/tests/configure_google.sh
+      - name: Configure Google sign-in when a public iOS client is available
+        env:
+          KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
+        run: bash script/configure_google.sh
       - name: Build Keyline
         run: |
           xcodebuild -version
@@ -42,6 +48,7 @@ jobs:
           unpacked="$(mktemp -d "$RUNNER_TEMP/Keyline-package.XXXXXX")"
           /usr/bin/ditto -x -k "$archive" "$unpacked"
           test -x "$unpacked/Keyline.app/Contents/MacOS/Keyline"
+          bash script/configure_google.sh --verify "$unpacked/Keyline.app/Contents/Info.plist"
           codesign --verify --deep --strict "$unpacked/Keyline.app"
           shasum -a 256 "$archive"
       - name: Launch the packaged Mac app
@@ -74,6 +81,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Check the iPhone installer with simulated devices and signing
         run: bash script/tests/install_iphone.sh
+      - name: Configure Google sign-in when a public iOS client is available
+        env:
+          KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
+        run: bash script/configure_google.sh
       - name: Build for iPhone (unsigned)
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj \
@@ -90,6 +101,7 @@ jobs:
           /usr/bin/ditto -x -k "$archive" "$unpacked"
           bundle="$unpacked/Keyline.app"
           test -x "$bundle/Keyline"
+          bash script/configure_google.sh --verify "$bundle/Info.plist"
           lipo "$bundle/Keyline" -verify_arch arm64
           test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$bundle/Info.plist")" = iPhoneOS
           cmp "$app/Keyline" "$bundle/Keyline"
@@ -104,7 +116,9 @@ jobs:
       - name: Build and test Files, cold launch and Quick Look on an iPhone Simulator
         id: smoke
         timeout-minutes: 12
-        run: bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
+        run: |
+          bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
+          bash script/configure_google.sh --verify "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist"
       - name: Upload iPhone Simulator screenshots
         if: always()
         uses: actions/upload-artifact@v7

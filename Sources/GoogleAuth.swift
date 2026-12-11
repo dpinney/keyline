@@ -1,5 +1,7 @@
+import AuthenticationServices
 import Foundation
 @preconcurrency import GoogleSignIn
+import Security
 
 #if os(macOS)
 import AppKit
@@ -9,131 +11,281 @@ import UIKit
 
 @MainActor
 final class GoogleAuth {
-    struct Account: Equatable, Sendable {
+    struct Account: Codable, Equatable, Sendable {
         let id: String
         let email: String?
+
+        func owns(_ snapshot: DriveSnapshot) -> Bool {
+            // Old Google Sign-In SDK sessions used the Google user ID.
+            !id.hasPrefix("drive:") || id == "drive:" + snapshot.accountID
+        }
     }
 
-    private static let driveScope = "https://www.googleapis.com/auth/drive.metadata.readonly"
+    private static let overrideKey = "keyline.google.publicClientID"
+    private static let sessionKey = "keyline.google.session"
+    private let builtIn: GoogleClient?
+    private let defaults: UserDefaults
+    private(set) var imported: GoogleClient?
+    var client: GoogleClient? { imported ?? builtIn }
+    private var credential: DriveCredential?
+    private var bearer: (token: String, expires: Date)?
+    private var pendingRefresh: Task<GoogleOAuth.Tokens, Error>?
+    private(set) var warning: String?
+    private var useLegacy: Bool {
+        client != nil && client == builtIn && defaults.string(forKey: Self.sessionKey) == nil
+    }
 
-    // Check the callback scheme before invoking the SDK. It treats incomplete
-    // application configuration as a programmer error during interactive sign-in.
-    let isConfigured: Bool
+    init(bundle: Bundle = .main, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let bundleID = bundle.bundleIdentifier ?? ""
+        let configured = bundle.object(forInfoDictionaryKey: "GIDClientID") as? String ?? ""
+        builtIn = try? GoogleClient.parse(Data(configured.utf8), bundleID: bundleID)
+        if let value = defaults.string(forKey: Self.overrideKey) {
+            imported = try? GoogleClient.parse(Data(value.utf8), bundleID: bundleID)
+        }
+    }
 
-    init(bundle: Bundle = .main) {
-        let clientID = bundle.object(forInfoDictionaryKey: "GIDClientID") as? String ?? ""
-        let reversedClientID = clientID.split(separator: ".").reversed().joined(separator: ".")
-        let urlTypes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
-        let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        isConfigured = clientID.hasSuffix(".apps.googleusercontent.com") && schemes.contains(reversedClientID)
+    func configure(_ value: GoogleClient?) throws {
+        guard value != imported else { return }
+        // Never pair a new client with a previous client's refresh token.
+        if defaults.string(forKey: Self.sessionKey) != nil { try signOut() }
+        imported = value
+        defaults.set(value?.id, forKey: Self.overrideKey)
     }
 
     var hasSavedSignIn: Bool {
-        isConfigured && GIDSignIn.sharedInstance.hasPreviousSignIn()
+        guard client != nil else { return false }
+        if useLegacy { return GIDSignIn.sharedInstance.hasPreviousSignIn() }
+        return defaults.string(forKey: Self.sessionKey).flatMap(UUID.init(uuidString:)) != nil
     }
 
     var account: Account? {
-        guard isConfigured, let user = GIDSignIn.sharedInstance.currentUser else { return nil }
-        return try? authorizedAccount(from: user)
+        if let credential { return credential.account }
+        guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { return nil }
+        return try? legacyAccount(user)
     }
 
     func restore() async throws -> Account? {
         if let account { return account }
-        guard hasSavedSignIn else { return nil }
-        do {
-            let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-            try Task.checkCancellation()
-            return try authorizedAccount(from: user)
-        } catch let error as GIDSignInError where error.code == .hasNoAuthInKeychain {
-            return nil
+        guard let client, hasSavedSignIn else { return nil }
+        if useLegacy {
+            do {
+                let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
+                try Task.checkCancellation()
+                return try legacyAccount(user)
+            } catch let error as GIDSignInError where error.code == .hasNoAuthInKeychain {
+                return nil
+            }
         }
+        // Read the owner locally. A cold start can use the matching index
+        // before any request to Google, including in airplane mode.
+        let saved = try await Task.detached { try DriveCredential.read() }.value
+        guard let saved, saved.clientID == client.id,
+              saved.id.uuidString == defaults.string(forKey: Self.sessionKey) else {
+            throw AccessError.reconnect
+        }
+        credential = saved
+        return saved.account
     }
 
     func signIn() async throws -> Account {
-        guard isConfigured else { throw AuthError.configurationMissing }
-        let signIn = GIDSignIn.sharedInstance
-        let result: GIDSignInResult
-        do {
-            #if os(macOS)
-            guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { throw AuthError.noWindow }
-            result = try await signIn.signIn(withPresenting: window, hint: nil, additionalScopes: [Self.driveScope])
-            #elseif os(iOS)
-            guard let controller = Self.presentingViewController else { throw AuthError.noWindow }
-            result = try await signIn.signIn(withPresenting: controller, hint: nil, additionalScopes: [Self.driveScope])
-            #endif
-        } catch let error as GIDSignInError where error.code == .canceled {
-            throw CancellationError()
-        }
+        guard let client else { throw AccessError.configuration }
+        let flow = GoogleOAuth(client: client)
+        let browser = try SignInBrowser.active()
+        let callback = try await browser.open(flow.authorizationURL, scheme: client.scheme)
+        let tokens = try await flow.exchange(callback: callback)
+        let expiry = Date().addingTimeInterval(tokens.expiresIn)
+        let identity = try await flow.identity(accessToken: tokens.accessToken)
         try Task.checkCancellation()
-        return try authorizedAccount(from: result.user)
+        guard let refresh = tokens.refreshToken, !refresh.isEmpty else { throw AccessError.reconnect }
+        let owner = Account(id: "drive:" + identity.permissionID, email: identity.email)
+        let saved = DriveCredential(id: UUID(), account: owner, clientID: client.id, refresh: refresh)
+        // Only replace the old account once Google has confirmed Drive access.
+        if useLegacy && GIDSignIn.sharedInstance.hasPreviousSignIn() { GIDSignIn.sharedInstance.signOut() }
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
+        credential = saved
+        bearer = (tokens.accessToken, expiry)
+        persist(saved)
+        return owner
+    }
+
+    private func persist(_ saved: DriveCredential) {
+        // A failed replacement must never let an old account reappear on launch.
+        defaults.set("disconnected", forKey: Self.sessionKey)
+        do {
+            try saved.store()
+            defaults.set(saved.id.uuidString, forKey: Self.sessionKey)
+            warning = nil
+        } catch {
+            warning = "Connected for this session only. Unlock Keychain and reconnect to save your sign-in."
+        }
     }
 
     func accessToken(expectedAccountID: String? = nil) async throws -> String {
-        guard isConfigured else { throw AuthError.configurationMissing }
         try Task.checkCancellation()
-        // A cold start without network can leave the SDK without a current
-        // user while the on-disk catalog is usable. Retry silently on refresh,
-        // and never label a different user's files with the cached owner.
-        if GIDSignIn.sharedInstance.currentUser == nil {
-            _ = try await restore()
+        guard let client, let owner = account, expectedAccountID == nil || expectedAccountID == owner.id
+        else { throw AccessError.reconnect }
+        guard let saved = credential else {
+            guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { throw AccessError.reconnect }
+            let refreshed = try await user.refreshTokensIfNeeded()
+            try Task.checkCancellation()
+            guard account?.id == owner.id, refreshed.userID == owner.id else { throw AccessError.reconnect }
+            return refreshed.accessToken.tokenString
         }
+        if let bearer, bearer.expires.timeIntervalSinceNow > 60 { return bearer.token }
+
+        // A foreground sync and a Full Text request can overlap. Share the
+        // token exchange, and discard its result after an account change.
+        let refresh: Task<GoogleOAuth.Tokens, Error>
+        if let pendingRefresh {
+            refresh = pendingRefresh
+        } else {
+            refresh = Task { try await GoogleOAuth(client: client).refresh(saved.refresh) }
+            pendingRefresh = refresh
+        }
+        defer { if credential?.id == saved.id { pendingRefresh = nil } }
+        let tokens = try await refresh.value
+        guard credential?.id == saved.id else { throw AccessError.reconnect }
+        if let rotated = tokens.refreshToken, !rotated.isEmpty, saved.refresh != rotated {
+            var replacement = saved
+            replacement.refresh = rotated
+            credential = replacement
+            persist(replacement)
+        }
+        bearer = (tokens.accessToken, Date().addingTimeInterval(tokens.expiresIn))
         try Task.checkCancellation()
-        guard let user = GIDSignIn.sharedInstance.currentUser else { throw AuthError.signedOut }
-        let account = try authorizedAccount(from: user)
-        if let expectedAccountID, expectedAccountID != account.id { throw AuthError.signedOut }
-        let refreshed = try await user.refreshTokensIfNeeded()
-        try Task.checkCancellation()
-        guard self.account?.id == account.id, refreshed.userID == account.id else { throw AuthError.signedOut }
-        return refreshed.accessToken.tokenString
+        return tokens.accessToken
     }
 
-    func signOut() {
-        guard isConfigured else { return }
-        GIDSignIn.sharedInstance.signOut()
+    func signOut() throws {
+        if !useLegacy { try DriveCredential.delete() }
+        if useLegacy { GIDSignIn.sharedInstance.signOut() }
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
+        credential = nil
+        bearer = nil
+        warning = nil
+        defaults.set("disconnected", forKey: Self.sessionKey)
     }
 
-    static func handle(_ url: URL) -> Bool {
-        GIDSignIn.sharedInstance.handle(url)
-    }
-
-    private func authorizedAccount(from user: GIDGoogleUser) throws -> Account {
-        guard let id = user.userID, !id.isEmpty else { throw AuthError.accountUnavailable }
-        guard user.grantedScopes?.contains(Self.driveScope) == true else { throw AuthError.drivePermissionMissing }
+    // Existing SDK users can continue using their saved grant. New sessions
+    // receive their callback exclusively through ASWebAuthenticationSession.
+    private func legacyAccount(_ user: GIDGoogleUser) throws -> Account {
+        guard let id = user.userID, !id.isEmpty,
+              user.grantedScopes?.contains("https://www.googleapis.com/auth/drive.metadata.readonly") == true
+        else { throw AccessError.reconnect }
         return Account(id: id, email: user.profile?.email)
     }
+}
 
-    #if os(iOS)
-    private static var presentingViewController: UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let activeWindows = scenes.filter { $0.activationState == .foregroundActive }.flatMap(\.windows)
-        var controller = activeWindows.first(where: \.isKeyWindow)?.rootViewController
-        while let presented = controller?.presentedViewController, !presented.isBeingDismissed {
-            controller = presented
+private enum AccessError: LocalizedError {
+    case configuration, browser, reconnect, keychain
+    var errorDescription: String? {
+        switch self {
+        case .configuration: "Open Accounts to add the Google iOS client ID."
+        case .browser: "Open Keyline in the foreground and try Google sign-in again."
+        case .reconnect: "Sign in to Google again and allow access to Drive file information."
+        case .keychain: "Keychain is unavailable. Unlock the device and allow Keyline access, then try again."
         }
-        return controller
     }
-    #endif
+}
 
-    private enum AuthError: LocalizedError {
-        case configurationMissing
-        case noWindow
-        case signedOut
-        case accountUnavailable
-        case drivePermissionMissing
+@MainActor
+private final class SignInBrowser: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private let window: ASPresentationAnchor
+    private var session: ASWebAuthenticationSession?
+    private var pending: CheckedContinuation<URL, Error>?
 
-        var errorDescription: String? {
-            switch self {
-            case .configurationMissing:
-                "Set the Google OAuth client ID and callback scheme in the Keyline Xcode project."
-            case .noWindow:
-                "Open the Keyline window to connect Google Drive."
-            case .signedOut:
-                "Connect Google Drive to refresh the index."
-            case .accountUnavailable:
-                "Google did not return an account ID. Try connecting again."
-            case .drivePermissionMissing:
-                "Connect again and allow Keyline to view Google Drive file information."
+    init(window: ASPresentationAnchor) {
+        self.window = window
+        super.init()
+    }
+
+    static func active() throws -> SignInBrowser {
+        #if os(macOS)
+        let active = NSApp.keyWindow ?? NSApp.mainWindow
+        #else
+        let active = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }.flatMap(\.windows).first(where: \.isKeyWindow)
+        #endif
+        guard let active else { throw AccessError.browser }
+        return SignInBrowser(window: active)
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
+
+    func open(_ url: URL, scheme: String) async throws -> URL {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                pending = continuation
+                let browser = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
+                    let canceled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                    Task { @MainActor in
+                        if let callback { self?.finish(.success(callback)) }
+                        else if canceled { self?.finish(.failure(CancellationError())) }
+                        else { self?.finish(.failure(AccessError.browser)) }
+                    }
+                }
+                session = browser
+                browser.presentationContextProvider = self
+                if !browser.start() { finish(.failure(AccessError.browser)) }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.session?.cancel()
+                self.finish(.failure(CancellationError()))
             }
         }
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        session = nil
+        let continuation = pending
+        pending = nil
+        continuation?.resume(with: result)
+    }
+}
+
+private struct DriveCredential: Codable, Sendable {
+    let id: UUID
+    let account: GoogleAuth.Account
+    let clientID: String
+    var refresh: String
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "org.pinney.keyline") + ".drive",
+         kSecAttrAccount as String: "Google Drive"]
+    }
+
+    static func read() throws -> Self? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let bytes = item as? Data,
+              let value = try? JSONDecoder().decode(Self.self, from: bytes) else { throw AccessError.keychain }
+        return value
+    }
+
+    func store() throws {
+        var changed: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(self)]
+        #if os(iOS)
+        changed[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
+        var status = SecItemUpdate(Self.query as CFDictionary, changed as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(Self.query.merging(changed) { _, new in new } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw AccessError.keychain }
+    }
+
+    static func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw AccessError.keychain }
     }
 }

@@ -172,6 +172,18 @@
 		C667C37B30D9F4FE06B39BC0 /* SimulatorSmoke.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 07BF03E96FA2F67DE82C3C9B /* SimulatorSmoke.swift */;
 		};
+		A0332963A0B8E3C9C0EE0940 /* GoogleClient.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleClient.swift; sourceTree = "<group>";
+		};
+		936CCF095F41D09970C94AB1 /* GoogleClient.swift in build */ = {
+			isa = PBXBuildFile; fileRef = A0332963A0B8E3C9C0EE0940 /* GoogleClient.swift */;
+		};
+		4F16F321BB043311020A67A8 /* GoogleOAuth.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleOAuth.swift; sourceTree = "<group>";
+		};
+		C8076C4A7ACB06A2C403DD13 /* GoogleOAuth.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 4F16F321BB043311020A67A8 /* GoogleOAuth.swift */;
+		};
 		22875D0E09E5819EA707790D /* CoreModels.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreModels.swift; sourceTree = "<group>";
 		};
@@ -286,6 +298,8 @@
 			    7EAED9ED2D532A815EAC061B /* LauncherFiles.swift */,
 			    496CD9F252E249472E5375F1 /* PinnedFiles.swift */,
 			    07BF03E96FA2F67DE82C3C9B /* SimulatorSmoke.swift */,
+			    A0332963A0B8E3C9C0EE0940 /* GoogleClient.swift */,
+			    4F16F321BB043311020A67A8 /* GoogleOAuth.swift */,
 			    22875D0E09E5819EA707790D /* CoreModels.swift */,
 			    A20CBF005D2848E25BEAA64C /* DriveSync.swift */,
 			    B94A5025E5085E41CBC651ED /* GoogleAuth.swift */,
@@ -341,6 +355,8 @@
 			    2520DE6341CDED0A680AFE02 /* LauncherFiles.swift in build */,
 			    14DD517905D793071D01E862 /* PinnedFiles.swift in build */,
 			    C667C37B30D9F4FE06B39BC0 /* SimulatorSmoke.swift in build */,
+			    936CCF095F41D09970C94AB1 /* GoogleClient.swift in build */,
+			    C8076C4A7ACB06A2C403DD13 /* GoogleOAuth.swift in build */,
 			    D7D1F20C5F05588BFB39B923 /* CoreModels.swift in build */,
 			    3C96B35736A2D49E6465EC85 /* DriveSync.swift in build */,
 			    6833BCA0D9A195BCACC03E8A /* GoogleAuth.swift in build */,
@@ -457,7 +473,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "9";
+			    "CURRENT_PROJECT_VERSION" = "10";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -469,7 +485,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.0";
+			    "MARKETING_VERSION" = "0.6.1";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -487,7 +503,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "9";
+			    "CURRENT_PROJECT_VERSION" = "10";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -499,7 +515,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.0";
+			    "MARKETING_VERSION" = "0.6.1";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

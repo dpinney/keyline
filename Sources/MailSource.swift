@@ -8,51 +8,90 @@ actor MailSource {
     static let searchLimit = 60
 
     private var sessionCredentials: MailCredentials?
+    private var credentialWarning: String?
+    private var needsNewPassword = false
+    private var accountRevision = 0
     private var busy = false
 
     func connect(username: String, appPassword: String) async throws -> MailSnapshot {
         guard !busy else { throw MailSourceError.busy }
-        let credentials = MailCredentials(
-            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: appPassword.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
+        let credentials = try MailCredentials(username: username, password: appPassword)
         busy = true
         defer { busy = false }
+        // A failed replacement must leave both the previous account and its
+        // saved credentials intact. Validate directly with iCloud first.
         let items = try await Self.loadInbox(credentials)
         try Task.checkCancellation()
-        let saved = MailKeychain.store(credentials)
-        sessionCredentials = saved ? nil : credentials
-        return snapshot(credentials, items: items, saved: saved)
+        accountRevision &+= 1
+        needsNewPassword = false
+        saveVerified(credentials)
+        return snapshot(credentials, items: items)
     }
 
-    func refresh() async throws -> MailSnapshot? {
+    func refresh(retrySaving: Bool = false) async throws -> MailSnapshot? {
         guard !busy else { throw MailSourceError.busy }
+        guard retrySaving || !needsNewPassword else { throw MailSourceError.loginRejected }
         guard let credentials = try sessionCredentials ?? MailKeychain.read() else { return nil }
         busy = true
         defer { busy = false }
-        let items = try await Self.loadInbox(credentials)
-        try Task.checkCancellation()
-        return snapshot(credentials, items: items, saved: sessionCredentials == nil)
+        do {
+            let items = try await Self.loadInbox(credentials)
+            try Task.checkCancellation()
+            needsNewPassword = false
+            if retrySaving, sessionCredentials != nil { saveVerified(credentials) }
+            return snapshot(credentials, items: items)
+        } catch MailSourceError.loginRejected {
+            needsNewPassword = true
+            throw MailSourceError.loginRejected
+        }
     }
 
     func searchText(_ query: String) async throws -> [SearchItem] {
         try Task.checkCancellation()
+        // Don't re-submit a revoked app password as the user types.
+        guard !needsNewPassword else { throw MailSourceError.loginRejected }
         guard let credentials = try sessionCredentials ?? MailKeychain.read() else { return [] }
-        return try await Self.loadInbox(credentials, search: IMAPWire.textSearch(query))
+        let revision = accountRevision
+        do {
+            let result = try await Self.loadInbox(credentials, search: IMAPWire.textSearch(query))
+            guard revision == accountRevision else { throw CancellationError() }
+            return result
+        } catch MailSourceError.loginRejected {
+            guard revision == accountRevision else { throw CancellationError() }
+            needsNewPassword = true
+            throw MailSourceError.loginRejected
+        }
     }
 
     func disconnect() throws {
         guard !busy else { throw MailSourceError.busy }
         try MailKeychain.delete()
+        accountRevision &+= 1
         sessionCredentials = nil
+        credentialWarning = nil
+        needsNewPassword = false
     }
 
-    func connectedUsername() -> String? {
-        sessionCredentials?.username ?? (try? MailKeychain.read())?.username
+    func connectedUsername() throws -> String? {
+        try sessionCredentials?.username ?? MailKeychain.read()?.username
     }
 
-    private func snapshot(_ credentials: MailCredentials, items: [SearchItem], saved: Bool) -> MailSnapshot {
-        MailSnapshot(username: credentials.username, items: items, updatedAt: Date(), credentialsPersisted: saved)
+    private func saveVerified(_ credentials: MailCredentials) {
+        do {
+            try MailKeychain.store(credentials)
+            sessionCredentials = nil
+            credentialWarning = nil
+        } catch {
+            // Never put an app password in preferences or a file. A manual
+            // refresh can retry Keychain after the user unlocks the device.
+            sessionCredentials = credentials
+            credentialWarning = "Connected for this session only. " + error.localizedDescription
+        }
+    }
+
+    private func snapshot(_ credentials: MailCredentials, items: [SearchItem]) -> MailSnapshot {
+        MailSnapshot(username: credentials.username, items: items, updatedAt: Date(),
+                     credentialsPersisted: sessionCredentials == nil, credentialWarning: credentialWarning)
     }
 
     private static func loadInbox(
@@ -83,12 +122,11 @@ actor MailSource {
     }
 }
 
-private struct MailCredentials: Codable, Sendable {
-    let username: String
-    let password: String
-}
-
 private enum MailKeychain {
+    // A failed write during an account switch may leave a previous account
+    // in Keychain. Do not silently reconnect that account after a relaunch.
+    private static let pendingReplacement = "keyline.mail.pendingCredentialReplacement"
+
     private static var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
@@ -98,33 +136,39 @@ private enum MailKeychain {
     }
 
     static func read() throws -> MailCredentials? {
+        guard !UserDefaults.standard.bool(forKey: pendingReplacement) else { return nil }
         var query = query
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw MailSourceError.keychain(status) }
-        return try JSONDecoder().decode(MailCredentials.self, from: data)
+        guard status == errSecSuccess else { throw MailSourceError.keychain(status) }
+        guard let data = result as? Data, let credentials = try? JSONDecoder().decode(MailCredentials.self, from: data)
+        else { throw MailSourceError.keychain(errSecDecode) }
+        return credentials
     }
 
-    static func store(_ credentials: MailCredentials) -> Bool {
-        guard let data = try? JSONEncoder().encode(credentials) else { return false }
-        let changed = [kSecValueData as String: data] as CFDictionary
-        let status = SecItemUpdate(query as CFDictionary, changed)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var added = query
-        added[kSecValueData as String] = data
+    static func store(_ credentials: MailCredentials) throws {
+        UserDefaults.standard.set(true, forKey: pendingReplacement)
+        let data = try JSONEncoder().encode(credentials)
+        var changed: [String: Any] = [kSecValueData as String: data]
         #if os(iOS)
-        added[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        changed[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         #endif
-        return SecItemAdd(added as CFDictionary, nil) == errSecSuccess
+        var status = SecItemUpdate(query as CFDictionary, changed as CFDictionary)
+        if status == errSecItemNotFound {
+            let added = query.merging(changed) { _, new in new }
+            status = SecItemAdd(added as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw MailSourceError.keychain(status) }
+        UserDefaults.standard.removeObject(forKey: pendingReplacement)
     }
 
     static func delete() throws {
         let status = SecItemDelete(query as CFDictionary)
         if status != errSecSuccess, status != errSecItemNotFound { throw MailSourceError.keychain(status) }
+        UserDefaults.standard.removeObject(forKey: pendingReplacement)
     }
 }
 

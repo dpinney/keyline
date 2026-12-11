@@ -7,6 +7,8 @@ struct LauncherSettings: View {
     var launcher: MacLauncherDelegate?
     #endif
 
+    var initialSection: SearchSource? = nil
+
     @Environment(\.dismiss) private var dismiss
     @State private var importType: ImportType = .folder
     @State private var showingImporter = false
@@ -19,6 +21,32 @@ struct LauncherSettings: View {
     @State private var savingApp = false
     @State private var mailUsername = ""
     @State private var mailPassword = ""
+
+    @State private var editingMail = false
+    @State private var clientInput = ""
+    @State private var changingClient = false
+    @State private var importingClient = false
+    @State private var clientError: String?
+    @State private var selectedTab: SettingsTab?
+    @FocusState private var focused: Entry?
+
+    private enum Entry { case client, username, password }
+    private enum SettingsTab: String, CaseIterable {
+        case drive = "Drive"
+        case mail = "Mail"
+        case files = "Files"
+        case more = "More"
+    }
+
+    private var tab: SettingsTab {
+        if let selectedTab { return selectedTab }
+        switch initialSection {
+        case nil, .drive: return .drive
+        case .mail: return .mail
+        case .files: return .files
+        default: return .more
+        }
+    }
 
     private var cloudAvailable: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "KeylineICloudLearningEnabled") as? String) == "YES"
@@ -34,83 +62,38 @@ struct LauncherSettings: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 17)
 
-            Form {
-                files
-                drive
-                mail
-                safari
-                Section("Apple sources") {
-                    Button("Allow Calendar access", systemImage: "calendar") {
-                        Task { await model.enableCalendar() }
-                    }
-                    if model.calendarCount > 0 {
-                        Text("\(model.calendarCount.formatted()) events indexed")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if model.contactsAllowed {
-                        Label("\(model.contactsCount.formatted()) contacts indexed", systemImage: "person.crop.circle")
-                    } else {
-                        Button("Allow Contacts access", systemImage: "person.crop.circle") {
-                            Task { await model.enableContacts() }
-                        }
-                    }
-                    if model.remindersAllowed {
-                        Label("\(model.remindersCount.formatted()) open reminders indexed", systemImage: "checklist")
-                    } else {
-                        Button("Allow Reminders access", systemImage: "checklist") {
-                            Task { await model.enableReminders() }
-                        }
-                    }
-                }
-                apps
-                Section("Learned abbreviations") {
-                    Toggle("Show example files", isOn: Binding(
-                        get: { model.showExamples },
-                        set: { enabled in Task { await model.setExamples(enabled) } }
-                    ))
-                    if cloudAvailable {
-                        Toggle("Sync learning with iCloud", isOn: Binding(
-                            get: { model.syncLearning },
-                            set: model.setSyncLearning
-                        ))
-                    }
-                    Button("Export learning", systemImage: "square.and.arrow.up") {
-                        do {
-                            learningDocument = LearningDocument(bytes: try model.exportLearning())
-                            exporting = true
-                        } catch {
-                            errorMessage = error.localizedDescription
-                        }
-                    }
-                    Button("Import learning", systemImage: "square.and.arrow.down") {
-                        importType = .learning
-                        showingImporter = true
-                    }
-                }
-                #if os(macOS)
-                if let launcher {
-                    Section("Mac shortcut") {
-                        Picker("Show Keyline", selection: Binding(
-                            get: { launcher.preferredShortcut },
-                            set: launcher.useShortcut
-                        )) {
-                            ForEach(MacLauncherShortcut.allCases) { shortcut in
-                                Text(shortcut.label).tag(shortcut)
-                            }
-                        }
-                        if let error = launcher.hotKeyError {
-                            Text(error).font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                #endif
+            Picker("Settings", selection: Binding(get: { tab }, set: { value in
+                focused = nil
+                selectedTab = value
+            })) {
+                ForEach(SettingsTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Form {
+                switch tab {
+                case .drive: drive
+                case .mail: mail
+                case .files: files
+                case .more: otherSettings
+                }
+            }
+            .id(tab)
             .formStyle(.grouped)
+            #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
         }
         #if os(macOS)
         .frame(width: 510, height: 590)
         #endif
+        .onDisappear {
+            mailPassword = ""
+            clientInput = ""
+        }
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: importType.contentTypes,
@@ -130,6 +113,77 @@ struct LauncherSettings: View {
         } message: {
             Text(errorMessage ?? model.actionError ?? "")
         }
+    }
+
+    @ViewBuilder
+    private var otherSettings: some View {
+        safari
+        Section("Apple sources") {
+            Button("Allow Calendar access", systemImage: "calendar") {
+                Task { await model.enableCalendar() }
+            }
+            if model.calendarCount > 0 {
+                Text("\(model.calendarCount.formatted()) events indexed")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if model.contactsAllowed {
+                Label("\(model.contactsCount.formatted()) contacts indexed", systemImage: "person.crop.circle")
+            } else {
+                Button("Allow Contacts access", systemImage: "person.crop.circle") {
+                    Task { await model.enableContacts() }
+                }
+            }
+            if model.remindersAllowed {
+                Label("\(model.remindersCount.formatted()) open reminders indexed", systemImage: "checklist")
+            } else {
+                Button("Allow Reminders access", systemImage: "checklist") {
+                    Task { await model.enableReminders() }
+                }
+            }
+        }
+        apps
+        Section("Learned abbreviations") {
+            Toggle("Show example files", isOn: Binding(
+                get: { model.showExamples },
+                set: { enabled in Task { await model.setExamples(enabled) } }
+            ))
+            if cloudAvailable {
+                Toggle("Sync learning with iCloud", isOn: Binding(
+                    get: { model.syncLearning },
+                    set: model.setSyncLearning
+                ))
+            }
+            Button("Export learning", systemImage: "square.and.arrow.up") {
+                do {
+                    learningDocument = LearningDocument(bytes: try model.exportLearning())
+                    exporting = true
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            Button("Import learning", systemImage: "square.and.arrow.down") {
+                importType = .learning
+                showingImporter = true
+            }
+        }
+        #if os(macOS)
+        if let launcher {
+            Section("Mac shortcut") {
+                Picker("Show Keyline", selection: Binding(
+                    get: { launcher.preferredShortcut },
+                    set: launcher.useShortcut
+                )) {
+                    ForEach(MacLauncherShortcut.allCases) { shortcut in
+                        Text(shortcut.label).tag(shortcut)
+                    }
+                }
+                if let error = launcher.hotKeyError {
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        #endif
     }
 
     private var files: some View {
@@ -190,15 +244,22 @@ struct LauncherSettings: View {
         }
     }
 
+    @ViewBuilder
     private var mail: some View {
         Section("iCloud Mail") {
-            if let username = model.mailUsername {
+            if let username = model.mailUsername, !editingMail {
                 Label(username, systemImage: "envelope")
                 Text("\(model.mailCount.formatted()) inbox messages indexed")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button("Refresh Inbox", systemImage: "arrow.clockwise") {
                     Task { await model.refreshMail(force: true) }
+                }
+                .disabled(model.mailBusy)
+                Button("Update sign-in", systemImage: "key") {
+                    mailUsername = username
+                    mailPassword = ""
+                    editingMail = true
+                    focused = .password
                 }
                 .disabled(model.mailBusy)
                 Button("Disconnect Mail", role: .destructive) {
@@ -206,28 +267,71 @@ struct LauncherSettings: View {
                 }
                 .disabled(model.mailBusy)
             } else {
-                TextField("iCloud Mail username", text: $mailUsername)
+                Text("Use your primary iCloud Mail address and an app-specific password. Keep your Apple Account password private.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                TextField("iCloud Mail address", text: $mailUsername)
+                    .textContentType(.username)
+                    .focused($focused, equals: .username)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.emailAddress)
                     #endif
                     .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .onSubmit { focused = .password }
+                    .disabled(model.mailBusy)
                 SecureField("App-specific password", text: $mailPassword)
-                Button("Connect iCloud Mail", systemImage: "envelope") {
-                    let account = mailUsername
-                    let password = mailPassword
-                    mailPassword = ""
-                    Task { await model.connectMail(username: account, appPassword: password) }
+                    .textContentType(.password)
+                    .focused($focused, equals: .password)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    #endif
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { submitMail() }
+                    .disabled(model.mailBusy)
+                Button(editingMail ? "Save sign-in" : "Connect iCloud Mail",
+                       systemImage: "envelope", action: submitMail)
+                    .disabled(!canSubmitMail)
+                if editingMail {
+                    Button("Cancel") {
+                        mailPassword = ""
+                        editingMail = false
+                        focused = nil
+                    }
+                    .disabled(model.mailBusy)
                 }
-                .disabled(model.mailBusy || mailUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || mailPassword.isEmpty)
-                Link("Create an app-specific password", destination: URL(string: "https://account.apple.com/")!)
-                    .font(.footnote)
             }
             if model.mailBusy {
                 ProgressView("Reading iCloud Mail headers").controlSize(.small)
             }
             if let message = model.mailMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if model.mailUsername == nil || editingMail {
+            Section("Need a password?") {
+                Link("Open Apple Account", destination: URL(string: "https://account.apple.com/")!)
+                Text("Under Sign-In and Security, choose App-Specific Passwords. Generate one for Keyline and paste it above. Spaces and dashes are fine.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var canSubmitMail: Bool {
+        !model.mailBusy && !mailUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !mailPassword.isEmpty
+    }
+
+    private func submitMail() {
+        guard canSubmitMail else { return }
+        focused = nil
+        let username = mailUsername
+        let password = mailPassword
+        Task {
+            if await model.connectMail(username: username, appPassword: password) {
+                mailPassword = ""
+                editingMail = false
             }
         }
     }
@@ -349,48 +453,136 @@ struct LauncherSettings: View {
         }
     }
 
+    @ViewBuilder
     private var drive: some View {
         Section("Google Drive") {
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
                 if let updated = model.driveUpdatedAt {
                     Text("\(model.driveCount.formatted()) items · Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("Refresh index", systemImage: "arrow.clockwise") {
                     Task { await model.refreshDrive(force: true) }
                 }
                 .disabled(model.driveBusy)
-                Button("Disconnect Drive", role: .destructive) { Task { await model.disconnectDrive() } }
-                    .disabled(model.driveBusy)
-                if model.driveMessage != nil {
+                if model.driveMessage != nil || model.googleWarning != nil {
                     Button("Reconnect Google Drive", systemImage: "person.crop.circle") {
                         Task { await model.connectDrive() }
                     }
                     .disabled(model.driveBusy)
                 }
-            } else if model.googleConfigured {
-                Button("Connect Google Drive", systemImage: "person.crop.circle") {
+                Button("Disconnect Drive", role: .destructive) { Task { await model.disconnectDrive() } }
+                    .disabled(model.driveBusy)
+            } else if model.googleConfigured && !changingClient {
+                Button("Sign in with Google", systemImage: "person.crop.circle") {
                     Task { await model.connectDrive() }
                 }
                 .disabled(model.driveBusy)
+                Text("Search filenames and folders offline after the first sync. Keyline asks for read-only file information.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("Google sign-in needs a configured build. You can still pin files available through the system picker.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                clientSetup
             }
             if model.driveBusy {
-                ProgressView(model.driveCount == 0 ? "Building local index" : "Checking for changes")
+                ProgressView(model.signingIn ? "Signing in…" : model.driveCount == 0 ? "Building local index" : "Checking for changes")
                     .controlSize(.small)
             }
             if model.driveCoveragePartial {
                 Text("Google returned partial Shared Drive coverage.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+            if let warning = model.googleWarning { Text(warning).font(.footnote) }
             if let message = model.driveMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        if let id = model.googleClientID, !changingClient {
+            Section("Public client ID") {
+                Text(id).font(.footnote.monospaced()).textSelection(.enabled)
+                ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
+                if model.account == nil {
+                    Button("Change client ID") { changingClient = true }
+                        .disabled(model.driveBusy)
+                    if model.usingImportedClient {
+                        Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
+                            .disabled(model.driveBusy)
+                    }
+                    if let clientError { Text(clientError).font(.footnote) }
+                }
+            }
+        } else {
+            Section("First setup") {
+                Text("Enable the Drive API. In Google Auth Platform, create an iOS client with this bundle ID for both iPhone and Mac.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(Bundle.main.bundleIdentifier ?? "").font(.body.monospaced()).textSelection(.enabled)
+                Link("Enable Drive API", destination: URL(string: "https://console.cloud.google.com/apis/library/drive.googleapis.com")!)
+                Link("Open Google OAuth clients", destination: URL(string: "https://console.cloud.google.com/auth/clients")!)
+                Text("If your Google project is in testing, add yourself as a test user. You can also pin files in the Files tab without a Google client.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var clientSetup: some View {
+        Text("Import the iOS client file from Google or paste its public client ID. Never enter a password or client secret here.")
+            .font(.footnote).foregroundStyle(.secondary)
+        Button("Import Google configuration", systemImage: "doc.badge.plus") {
+            focused = nil
+            importType = .google
+            showingImporter = true
+        }
+        .disabled(importingClient || model.driveBusy)
+        TextField("Google iOS client ID", text: $clientInput)
+            .focused($focused, equals: .client)
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.asciiCapable)
+            #endif
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onSubmit { saveClient(Data(clientInput.utf8)) }
+            .onChange(of: clientInput) { _, _ in clientError = nil }
+            .disabled(importingClient || model.driveBusy)
+        Button("Save client ID", systemImage: "checkmark") { saveClient(Data(clientInput.utf8)) }
+            .disabled(importingClient || model.driveBusy || clientInput.isEmpty)
+        if changingClient {
+            Button("Cancel") { changingClient = false; clientInput = ""; clientError = nil }
+                .disabled(importingClient)
+        }
+        if importingClient { ProgressView("Reading configuration…").controlSize(.small) }
+        if let clientError {
+            Text(clientError).font(.footnote).accessibilityIdentifier("client-error")
+        }
+    }
+
+    private func saveClient(_ bytes: Data?) {
+        focused = nil
+        do {
+            try model.configureDrive(bytes)
+            changingClient = false
+            clientInput = ""
+            clientError = nil
+        } catch {
+            clientError = error.localizedDescription
+        }
+    }
+
+    private func importClient(_ url: URL) {
+        importingClient = true
+        clientError = nil
+        Task {
+            defer { importingClient = false }
+            do {
+                let bytes = try await Task.detached(priority: .userInitiated) {
+                    try GoogleClient.readConfiguration(at: url)
+                }.value
+                saveClient(bytes)
+            } catch let error as GoogleClient.ImportError {
+                clientError = error.localizedDescription
+            } catch {
+                clientError = "Couldn’t read this file. Download it first or paste its public iOS client ID."
             }
         }
     }
@@ -399,7 +591,9 @@ struct LauncherSettings: View {
         do {
             let urls = try result.get()
             guard let url = urls.first else { return }
-            if importType == .documents {
+            if importType == .google {
+                importClient(url)
+            } else if importType == .documents {
                 Task { await model.addFiles(urls) }
             } else if importType == .learning {
                 let access = url.startAccessingSecurityScopedResource()
@@ -412,19 +606,22 @@ struct LauncherSettings: View {
                 let writable = importType == .copyFolder
                 Task { await model.addFolder(url, writable: writable) }
             }
+        } catch CocoaError.userCancelled {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     private enum ImportType {
-        case folder, copyFolder, documents, learning, safari
+        case folder, copyFolder, documents, learning, safari, google
 
         var contentTypes: [UTType] {
             switch self {
             case .folder, .copyFolder: [.folder]
             case .documents: [.data, .package]
             case .learning: [.json]
+            case .google: [.propertyList, .json, .plainText]
             case .safari: [.json, .zip]
             }
         }

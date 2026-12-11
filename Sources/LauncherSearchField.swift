@@ -25,6 +25,7 @@ struct LauncherSearchField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.cell?.usesSingleLineMode = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
         return field
     }
@@ -149,6 +150,9 @@ struct LauncherSearchField: UIViewRepresentable {
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
         field.spellCheckingType = .no
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
         field.returnKeyType = .go
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
@@ -236,6 +240,8 @@ struct LauncherSearchField: UIViewRepresentable {
         }
 
         override var keyCommands: [UIKeyCommand]? {
+            // Let the input method use arrows and Escape to choose a candidate.
+            guard markedTextRange == nil else { return super.keyCommands }
             let commands = [
                 UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(up)),
                 UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(down)),
