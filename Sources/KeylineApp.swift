@@ -34,6 +34,11 @@ struct KeylineApp: App {
                 Button("Browse Folders") { model.toggleBrowse() }
                     .keyboardShortcut("b", modifiers: .command)
                     .disabled(model.sendTitle != nil)
+                Button(model.searchesFullText ? "Search Titles Only" : "Search Full Text") {
+                    model.toggleFullText()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!model.isGlobalSearch)
                 Button("Use Selection for This Abbreviation") {
                     if let item = model.selected { model.prefer(item) }
                 }

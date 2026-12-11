@@ -125,7 +125,9 @@ private actor ReminderReader {
                 url: detail.url,
                 source: .reminders,
                 icon: "checklist",
-                keywords: terms
+                keywords: terms + [
+                    detail.notes.map { String($0.prefix(16_000)) }, detail.url?.absoluteString
+                ].compactMap { $0 }
             ))
         }
         return result

@@ -18,10 +18,23 @@ Keyline is a keyboard-first search launcher for macOS and iPhone. The same Swift
 - **Copy into a folder** by granting it through **Add a copy destination**. From Send To, choose the folder, browse deeper if needed, then choose **Copy here**. This copies local and Files-provider items, leaves originals in place, and rejects an existing item with the same name. For a Drive result, Send To shares or copies its link.
 - **Share** presents the system share UI on both devices. On Mac, you can also open the selected file or link in a specific compatible app.
 
+## Search titles or contents
+
+Keyline starts in title-only mode. Search filenames, email subjects, contact names, event titles, and Safari page titles. Learned abbreviations stay available.
+
+Turn on **Full Text** beside the search field or press **⇧⌘F** on Mac. Keyline adds matches from indexed fields and searches the following contents after you type at least two characters.
+
+- **Google Drive** searches text Google has indexed in your connected Drive.
+- **Files** searches available text, CSV, code, Word (.docx), and PDFs with a text layer in folders you’ve added. Large files and cloud placeholders may be skipped.
+- **Mail** searches headers and message bodies in the connected iCloud Inbox. You can find older messages even if the headers haven’t been indexed locally.
+- **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. **Safari History** includes URLs.
+
+Title matches still rank ahead of content matches, and learned shortcuts for Full Text stay on the device. Keyline sends content queries to Google Drive or iCloud Mail when the selected filter includes those sources. Local file contents stay on-device.
+
 ## Contacts, Reminders, and Apps
 
-- **Contacts** searches the names, organizations, emails, and phone numbers you permit Keyline to read. Space previews the contact’s details using Quick Look. Return opens Contacts where the system supports the handoff. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
-- **Reminders** searches incomplete reminders across your lists by title, list name, or formatted due date. Space previews the reminder’s metadata using Quick Look. Return opens Reminders where the system supports the handoff. Keyline uses EventKit for read-only access to your reminders.
+- **Contacts** searches names by default. Full Text adds organizations, emails, and phone numbers you permit Keyline to read. Space previews the contact’s details using Quick Look. Return opens Contacts where the system supports the handoff. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
+- **Reminders** searches incomplete reminders across your lists. Full Text includes notes, list names, and formatted due dates. Space previews the reminder’s metadata using Quick Look. Return opens Reminders where the system supports the handoff. Keyline uses EventKit for read-only access to your reminders.
 - **Apps on Mac** searches installed apps in standard Applications folders and running apps. Select a result and press Return to launch it.
 - **Apps on iPhone** includes starter launch links. To add another app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → Apps → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
 
@@ -29,10 +42,10 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 
 ## Search iCloud Mail and Safari history
 
-- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP. In Keyline Settings, enter your iCloud Mail username or email address and an [app-specific password](https://support.apple.com/en-us/102654). Mail search matches subject and sender. Passwords are stored in Keychain when available. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
+- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP for title-only search. In Keyline Settings, enter your iCloud Mail username or email address and an [app-specific password](https://support.apple.com/en-us/102654). Passwords are stored in Keychain when available. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
 - **Safari History on Mac** reads the most recent 20,000 unique pages directly from Safari, including named profiles. Enable **Search live Safari history** in Keyline Settings, then add Keyline.app in **System Settings → Privacy & Security → Full Disk Access** if prompted. If macOS offers folder-specific access, select `~/Library/Safari` and `~/Library/Containers/com.apple.Safari/Data/Library/Safari/Profiles` as needed. Keyline refreshes when its window opens and every 15 seconds while active. The live index stays in memory and includes iPhone and iPad visits that [Safari syncs to the Mac](https://support.apple.com/guide/icloud/what-you-can-do-with-icloud-and-safari-mm9b8da4f328/icloud).
 - **Safari History on iPhone** uses a [Safari browsing data export](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari). Choose History when exporting, then select the ZIP or History JSON in Keyline Settings. Reimport to refresh. This option also works on Mac with live search off. Use **Clear imported history** to delete the saved snapshot.
-- Safari searches and Quick Look use the page title, URL, and visit date. Return opens the URL in your default browser. Mail and Safari history learning stays local when iCloud learning sync is enabled.
+- Safari Quick Look shows the page title, URL, and visit date. Return opens the URL in your default browser. Mail and Safari history learning stays local when iCloud learning sync is enabled.
 - Local files use Quick Look for the file itself. For remote results, Quick Look shows the indexed metadata. On Mac, Return uses Finder or the associated app for local files. On iPhone, the system’s Open In options handle local documents.
 
 ## Connect Google Drive

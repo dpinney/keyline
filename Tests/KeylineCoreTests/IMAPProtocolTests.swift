@@ -67,4 +67,34 @@ final class IMAPProtocolTests: XCTestCase {
         XCTAssertNil(MailMessageLink.url(for: "<x@example.com%3E>"))
         XCTAssertNil(MailMessageLink.url(for: "<someone\r\n@example.com>"))
     }
+
+    func testMailSearchQuotesASCIIAndUsesAUTF8Literal() throws {
+        let ascii = try IMAPWire.textSearch(#" plan "B"\2026 "#)
+        XCTAssertEqual(ascii.command, #"UID SEARCH TEXT "plan \"B\"\\2026""#)
+        XCTAssertNil(ascii.literal)
+
+        let unicode = try IMAPWire.textSearch("Café")
+        XCTAssertEqual(unicode.command, "UID SEARCH CHARSET UTF-8 TEXT {5}")
+        XCTAssertEqual(unicode.literal, Data("Café".utf8))
+
+        for input in ["one\r\nK3 LOGOUT", "one\0two", String(repeating: "a", count: 513)] {
+            XCTAssertThrowsError(try IMAPWire.textSearch(input)) {
+                XCTAssertEqual($0 as? MailSourceError, .invalidSearch)
+            }
+        }
+    }
+
+    func testMailSearchParsesClassicAndExtendedUIDsWithBoundedResults() throws {
+        var parser = IMAPResponseParser()
+        let manyUIDs = (1...18_000).map(String.init).joined(separator: " ")
+        parser.append(Data(("* SEARCH " + manyUIDs + "\r\n" +
+            "* ESEARCH (TAG \"K3\") UID ALL 3,40:20,4294967290:4294967295 COUNT 28\r\n" +
+            "* SEARCH\r\n" +
+            "+ Ready for literal data\r\n").utf8))
+        XCTAssertEqual(try parser.nextResponse()?.searchUIDs(limit: 2), [18_000, 17_999])
+        XCTAssertEqual(try parser.nextResponse()?.searchUIDs(limit: 3), [UInt32.max, UInt32.max - 1, UInt32.max - 2])
+        XCTAssertEqual(try parser.nextResponse()?.searchUIDs(limit: 3), [])
+        XCTAssertEqual(try parser.nextResponse()?.words.first, "+")
+        XCTAssertNil(try parser.nextResponse())
+    }
 }

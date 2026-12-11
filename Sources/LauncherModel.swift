@@ -7,12 +7,18 @@ final class LauncherModel: ObservableObject {
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
-            rank()
+            updateSearch()
         }
     }
     @Published var source: SearchSource? {
-        didSet { rank() }
+        didSet {
+            guard source != oldValue else { return }
+            updateSearch()
+        }
     }
+    @Published private(set) var searchesFullText = false
+    @Published private(set) var fullTextSearching = false
+    @Published private(set) var fullTextStatus: String?
     @Published private(set) var results: [SearchItem] = []
     @Published private(set) var selectedID: String?
     @Published private(set) var driveCount = 0
@@ -57,6 +63,7 @@ final class LauncherModel: ObservableObject {
     private let folders = AppleFolderSource()
     private let mail = MailSource()
     private let safari = SafariHistorySource()
+    private let localText = LocalTextSearch()
     private var driveCache: DriveCache?
     private var driveBrowser: DriveBrowser?
     private var driveBrowserDate: Date?
@@ -76,6 +83,9 @@ final class LauncherModel: ObservableObject {
     private var appRefreshRevision = 0
     private var folderItems: [SearchItem] = []
     private var index = SearchIndex(items: [])
+    private var contentMatches: [SearchItem] = []
+    private var fullTextTask: Task<Void, Never>?
+    private var movedSelection = false
     private var usage = SearchUsage()
     private var buildRevision = 0
     private var ready = false
@@ -122,12 +132,12 @@ final class LauncherModel: ObservableObject {
         if isChoosingCopyFolder { return "Filter destination folders" }
         if sendTitle != nil { return "Find an app, folder, or action" }
         if browsing { return "Filter this folder" }
-        return "Search by name or initials"
+        return searchesFullText ? "Search titles and contents" : "Search titles or initials"
     }
 
     var isReturnTarget: Bool {
         guard isGlobalSearch, hasQuery, let selected else { return false }
-        return usage.preferredID(for: query, source: source) == selected.id
+        return usage.preferredID(for: query, source: source, fullText: searchesFullText) == selected.id
     }
 
     var availableSources: [SearchSource] {
@@ -177,7 +187,16 @@ final class LauncherModel: ObservableObject {
         actionStatus = nil
         query = ""
         source = nil
+        rank()
         if refocusSearch { refocus() }
+    }
+
+    func toggleFullText() {
+        guard isGlobalSearch else { return }
+        searchesFullText.toggle()
+        updateSearch()
+        if !searchesFullText { Task { await localText.clear() } }
+        refocus()
     }
 
     func setExamples(_ enabled: Bool) async {
@@ -188,21 +207,24 @@ final class LauncherModel: ObservableObject {
 
     func move(_ offset: Int) {
         guard !results.isEmpty else { return }
+        movedSelection = true
         let current = results.firstIndex { $0.id == selectedID } ?? 0
         selectedID = results[min(max(current + offset, 0), results.count - 1)].id
     }
 
     func prefer(_ item: SearchItem) {
         guard isGlobalSearch, hasQuery else { return }
-        usage.setPreferred(item, for: query, source: source)
+        usage.setPreferred(item, for: query, source: source, fullText: searchesFullText)
         persistLearning()
         rank()
     }
 
-    func recordOpen(_ item: SearchItem, query: String, source: SearchSource?) {
-        usage.recordOpen(item, query: query, source: source)
+    func recordOpen(_ item: SearchItem, query: String, source: SearchSource?, fullText: Bool) {
+        usage.recordOpen(item, query: query, source: source, fullText: fullText)
         persistLearning()
-        if self.query == query && self.source == source { rank(keepingSelection: true) }
+        if self.query == query && self.source == source && searchesFullText == fullText {
+            rank(keepingSelection: true)
+        }
     }
 
     func exportLearning() throws -> Data {
@@ -256,6 +278,7 @@ final class LauncherModel: ObservableObject {
         auth.signOut()
         account = nil
         driveCache = nil
+        refreshFullText(for: .drive)
         driveBrowser = nil
         driveBrowserDate = nil
         if !isGlobalSearch { reset() }
@@ -281,6 +304,7 @@ final class LauncherModel: ObservableObject {
         defer { mailBusy = false }
         do {
             applyMail(try await mail.connect(username: username, appPassword: appPassword))
+            refreshFullText(for: .mail)
             await rebuild()
         } catch is CancellationError {
             return
@@ -294,7 +318,9 @@ final class LauncherModel: ObservableObject {
         mailBusy = true
         defer { mailBusy = false }
         do {
+            let previousUsername = mailUsername
             mailUsername = await mail.connectedUsername()
+            if mailUsername != previousUsername { refreshFullText(for: .mail) }
             if let snapshot = try await mail.refresh() {
                 applyMail(snapshot)
                 await rebuild()
@@ -315,6 +341,7 @@ final class LauncherModel: ObservableObject {
             try await mail.disconnect()
             mailUsername = nil
             mailItems = []
+            refreshFullText(for: .mail)
             mailCount = 0
             mailMessage = nil
             mailRefreshedAt = nil
@@ -571,7 +598,9 @@ final class LauncherModel: ObservableObject {
     }
 
     func removeFolders() async {
+        if source == nil || source == .files { cancelFullText() }
         await folders.removeAll()
+        await localText.clear()
         if !isGlobalSearch { reset() }
         await reloadFolders()
     }
@@ -607,6 +636,7 @@ final class LauncherModel: ObservableObject {
         let revision = beginNavigationLoad()
         let learningQuery = isGlobalSearch ? query : ""
         let learningSource = source
+        let learningFullText = searchesFullText
         let knownFolders = folderItems.filter(\.isFolder)
         Task {
             do {
@@ -630,7 +660,7 @@ final class LauncherModel: ObservableObject {
                     SendChoice.share()
                 ] + PlatformHandoff.applications(for: payload).map(SendChoice.application)
                 let send = PendingSend(origin: item, payload: payload, query: learningQuery,
-                                       source: learningSource, choices: actions)
+                                       source: learningSource, fullText: learningFullText, choices: actions)
                 let shortcuts = actions.map(\.row) + roots
                 let available = actions.map(\.row) + destinations + roots
                 let sendIndex = await Task.detached(priority: .userInitiated) {
@@ -746,7 +776,7 @@ final class LauncherModel: ObservableObject {
                 Task {
                     do {
                         try await PlatformHandoff.open(send.payload, with: app)
-                        recordOpen(send.origin, query: send.query, source: send.source)
+                        recordOpen(send.origin, query: send.query, source: send.source, fullText: send.fullText)
                         if finishNavigationLoad(revision) { _ = cancelSend() }
                     } catch {
                         if finishNavigationLoad(revision) { actionError = error.localizedDescription }
@@ -815,6 +845,7 @@ final class LauncherModel: ObservableObject {
 
     private func push(_ next: LauncherPage) {
         history.append(LauncherPosition(page: page, query: query, selectedID: selectedID))
+        cancelFullText()
         page = next
         query = ""
         rank()
@@ -860,6 +891,7 @@ final class LauncherModel: ObservableObject {
     private func reloadFolders() async {
         folderRefreshedAt = Date()
         folderNames = await folders.folderNames()
+        let previousItems = folderItems
         do {
             folderItems = try await folders.scan()
             folderWarning = await folders.scanWarning
@@ -870,6 +902,7 @@ final class LauncherModel: ObservableObject {
             folderWarning = error.localizedDescription
         }
         if folderNames.isEmpty && source == .files { source = nil }
+        if previousItems != folderItems { refreshFullText(for: .files) }
         await rebuild()
     }
 
@@ -894,6 +927,7 @@ final class LauncherModel: ObservableObject {
             } else {
                 account = nil
                 driveCache = nil
+                refreshFullText(for: .drive)
                 driveBrowser = nil
                 driveBrowserDate = nil
                 if !isGlobalSearch { reset() }
@@ -911,6 +945,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func applyAccount(_ signedIn: GoogleAuth.Account) async {
+        let previousAccount = account
         if driveCache?.owner != signedIn.id {
             driveCache = nil
             driveBrowser = nil
@@ -923,6 +958,7 @@ final class LauncherModel: ObservableObject {
             if stored?.owner == signedIn.id { driveCache = stored }
         }
         account = signedIn
+        if previousAccount?.id != signedIn.id { refreshFullText(for: .drive) }
         showExamples = false
         if source == .sample { source = nil }
         updateDriveSummary()
@@ -937,7 +973,9 @@ final class LauncherModel: ObservableObject {
             let accessToken = try await auth.accessToken()
             let snapshot = try await drive.sync(previous: driveCache?.snapshot, accessToken: accessToken)
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
+            let hadSnapshot = driveCache != nil
             driveCache = cache
+            if !hadSnapshot { refreshFullText(for: .drive) }
             updateDriveSummary()
             await rebuild()
             let storage = storage
@@ -959,6 +997,93 @@ final class LauncherModel: ObservableObject {
         driveCount = driveCache?.snapshot.count ?? 0
         driveUpdatedAt = driveCache?.snapshot.updatedAt
         driveCoveragePartial = driveCache?.snapshot.coverageIsPartial ?? false
+    }
+
+    private func updateSearch() {
+        movedSelection = false
+        scheduleFullText(keepingSelection: false)
+    }
+
+    private func refreshFullText(for changedSource: SearchSource) {
+        guard searchesFullText, isGlobalSearch, source == nil || source == changedSource else { return }
+        scheduleFullText(keepingSelection: true)
+    }
+
+    private func cancelFullText() {
+        fullTextTask?.cancel()
+        fullTextTask = nil
+        contentMatches.removeAll()
+        fullTextSearching = false
+        fullTextStatus = nil
+    }
+
+    private func scheduleFullText(keepingSelection: Bool) {
+        cancelFullText()
+        rank(keepingSelection: keepingSelection)
+        guard isGlobalSearch, searchesFullText else { return }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = source
+        let cache = (scope == nil || scope == .drive) ? driveCache : nil
+        let searchMail = (scope == nil || scope == .mail) && mailUsername != nil
+        let files = (scope == nil || scope == .files) ? folderItems : []
+        guard cache != nil || searchMail || !files.isEmpty else { return }
+        guard text.count >= 2 else {
+            if !text.isEmpty { fullTextStatus = "Type at least two characters to search contents." }
+            return
+        }
+        fullTextSearching = true
+        fullTextTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            await self?.searchContents(text, driveCache: cache, searchMail: searchMail, files: files)
+        }
+    }
+
+    private func searchContents(_ text: String, driveCache: DriveCache?, searchMail: Bool, files: [SearchItem]) async {
+        await withTaskGroup(of: ContentSearchResult.self) { group in
+            if let driveCache {
+                group.addTask { [auth, drive] in
+                    await ContentSearchResult.search(.drive) {
+                        guard await auth.account?.id == driveCache.owner else { throw CancellationError() }
+                        let token = try await auth.accessToken()
+                        let match = try await drive.searchFullText(text, snapshot: driveCache.snapshot, accessToken: token)
+                        return (match.items, match.coverageIsPartial)
+                    }
+                }
+            }
+            if searchMail {
+                group.addTask { [mail] in
+                    await ContentSearchResult.search(.mail) { (try await mail.searchText(text), false) }
+                }
+            }
+            if !files.isEmpty {
+                group.addTask { [localText, folders] in
+                    await ContentSearchResult.search(.files) {
+                        let match = try await localText.search(query: text, items: files) { id in
+                            try await folders.resolve(id)
+                        }
+                        return (match.items, match.partial)
+                    }
+                }
+            }
+
+            var partial: [String] = []
+            var unavailable: [String] = []
+            for await match in group {
+                guard !Task.isCancelled else { return }
+                contentMatches.append(contentsOf: match.items)
+                if match.partial { partial.append(match.source.title) }
+                if match.failed { unavailable.append(match.source.title) }
+                rank(keepingSelection: movedSelection)
+            }
+            guard !Task.isCancelled else { return }
+            let messages = [
+                unavailable.isEmpty ? nil : "Text search unavailable in \(unavailable.sorted().joined(separator: ", ")).",
+                partial.isEmpty ? nil : "Partial text results in \(partial.sorted().joined(separator: ", "))."
+            ].compactMap { $0 }
+            fullTextStatus = messages.isEmpty ? nil : messages.joined(separator: " ")
+            fullTextSearching = false
+            fullTextTask = nil
+        }
     }
 
     private func rebuild() async {
@@ -990,7 +1115,8 @@ final class LauncherModel: ObservableObject {
     private func rank(retaining id: String?) {
         switch page {
         case .search:
-            results = index.search(query, usage: usage, source: source)
+            results = index.search(query, usage: usage, source: source,
+                                   fullText: searchesFullText, contentMatches: contentMatches)
         case .folders(_, let contents, let browserIndex, _, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
             results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
@@ -1039,6 +1165,27 @@ private enum LauncherPage {
     }
 }
 
+private struct ContentSearchResult: Sendable {
+    let source: SearchSource
+    var items: [SearchItem] = []
+    var partial = false
+    var failed = false
+
+    static func search(
+        _ source: SearchSource,
+        operation: () async throws -> ([SearchItem], Bool)
+    ) async -> Self {
+        do {
+            let (items, partial) = try await operation()
+            return Self(source: source, items: items, partial: partial)
+        } catch is CancellationError {
+            return Self(source: source)
+        } catch {
+            return Self(source: source, failed: true)
+        }
+    }
+}
+
 private struct LauncherPosition {
     let page: LauncherPage
     let query: String
@@ -1050,6 +1197,7 @@ private struct PendingSend {
     let payload: HandoffPayload
     let query: String
     let source: SearchSource?
+    let fullText: Bool
     let choices: [SendChoice]
 }
 

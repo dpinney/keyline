@@ -81,11 +81,55 @@ final class SearchIndexTests: XCTestCase {
         let file = item("Electric Co-op", id: "document")
         let index = SearchIndex(items: [file, contact, reminder])
 
-        XCTAssertEqual(index.search("example.com", source: .contacts), [contact])
-        XCTAssertEqual(index.search("(617) 555", source: .contacts), [contact])
-        XCTAssertEqual(index.search("work", source: .reminders), [reminder])
-        XCTAssertEqual(index.search("electriccoop"), [file, contact])
-        XCTAssertEqual(index.search("work", source: .contacts), [])
+        XCTAssertEqual(index.search("example.com", source: .contacts), [])
+        XCTAssertEqual(index.search("work", source: .reminders), [])
+        XCTAssertEqual(index.search("electriccoop"), [file])
+        XCTAssertEqual(index.search("example.com", source: .contacts, fullText: true), [contact])
+        XCTAssertEqual(index.search("(617) 555", source: .contacts, fullText: true), [contact])
+        XCTAssertEqual(index.search("work", source: .reminders, fullText: true), [reminder])
+        XCTAssertEqual(index.search("electriccoop", fullText: true), [file, contact])
+        XCTAssertEqual(index.search("work", source: .contacts, fullText: true), [])
+    }
+
+    func testFullTextMergesBodyMatchesAndPreservesTitleRankingAndScope() {
+        let titleMatch = item("Microgrid", id: "title")
+        let indexed = item("Annual Report", id: "indexed")
+        let additional = item("Design Proposal", id: "additional")
+        let outOfScope = item("Invoice", id: "mail:archived", source: .mail)
+        let index = SearchIndex(items: [indexed, titleMatch])
+        let contentMatches = [additional, indexed, additional, outOfScope]
+
+        XCTAssertEqual(index.search("microgrid", contentMatches: contentMatches), [titleMatch])
+        XCTAssertEqual(index.search("microgrid", source: .drive, fullText: true, contentMatches: contentMatches),
+                       [titleMatch, indexed, additional])
+        XCTAssertEqual(index.search("microgrid", source: .mail, fullText: true, contentMatches: contentMatches),
+                       [outOfScope])
+        XCTAssertTrue(index.search("microgrid", fullText: true, contentMatches: contentMatches)
+            .contains(additional))
+        XCTAssertEqual(index.search("", fullText: true, contentMatches: contentMatches), [indexed, titleMatch])
+    }
+
+    func testFullTextLearningIsSeparateAndRemainsOnDevice() throws {
+        let titleMatch = item("Draft Plan")
+        let contentMatch = item("Annual Report")
+        let index = SearchIndex(items: [titleMatch])
+        var usage = SearchUsage()
+        usage.recordOpen(titleMatch, query: "dp")
+        usage.recordOpen(contentMatch, query: "dp", fullText: true)
+        XCTAssertEqual(usage.preferredID(for: "dp", fullText: true), titleMatch.id)
+
+        usage.setPreferred(contentMatch, for: "dp", fullText: true)
+        usage.recordOpen(contentMatch, query: "inverter controls", fullText: true)
+        let saved = try JSONEncoder().encode(usage)
+        usage = try JSONDecoder().decode(SearchUsage.self, from: saved)
+        XCTAssertEqual(index.search("dp", usage: usage, fullText: true, contentMatches: [contentMatch]).first,
+                       contentMatch)
+        XCTAssertEqual(index.search("dp", usage: usage).first, titleMatch)
+        XCTAssertTrue(index.search("inverter controls", usage: usage, contentMatches: [contentMatch]).isEmpty)
+
+        let portable = usage.forCloudSync()
+        XCTAssertEqual(portable.preferredID(for: "dp", fullText: true), titleMatch.id)
+        XCTAssertNil(portable.preferredID(for: "inverter controls", fullText: true))
     }
 
     func testCloudLearningKeepsPrivateSourceQueriesOnTheDevice() {

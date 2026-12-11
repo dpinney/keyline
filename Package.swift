@@ -20,7 +20,7 @@ let package = Package(
             exclude: [
                 "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
                 "LauncherSearchField.swift", "LauncherSettings.swift", "LauncherView.swift", "MacHotKey.swift",
-                "PlatformHandoff.swift", "MailSource.swift",
+                "PlatformHandoff.swift", "MailSource.swift", "LocalTextSearch.swift",
             ],
             sources: [
                 "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift",

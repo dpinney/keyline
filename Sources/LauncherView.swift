@@ -168,6 +168,23 @@ struct LauncherView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
+            if model.isGlobalSearch {
+                Button(action: model.toggleFullText) {
+                    HStack(spacing: 4) {
+                        if model.searchesFullText { Image(systemName: "checkmark") }
+                        Text("Full Text")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .foregroundStyle(model.searchesFullText ? accent : .secondary)
+                    .background(model.searchesFullText ? accent.opacity(0.12) : .clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(model.searchesFullText ? "On" : "Off")
+                .help("Include document text and other searchable fields. Drive and Mail search their connected accounts.")
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -396,6 +413,8 @@ struct LauncherView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.driveBusy)
+            } else if model.fullTextSearching {
+                Text("Searching contents…").font(.headline)
             } else {
                 Text(model.driveBusy && model.driveCount == 0 ? "Building your Drive index…"
                      : model.hasQuery ? "No matching items" : "No indexed items")
@@ -417,6 +436,10 @@ struct LauncherView: View {
                 Text("Choose Copy here to confirm").foregroundStyle(.secondary)
             } else if model.sendTitle != nil {
                 Text("Apps, folders, and share actions").foregroundStyle(.secondary)
+            } else if model.fullTextSearching {
+                ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
+            } else if let message = model.fullTextStatus {
+                Text(message).foregroundStyle(.secondary)
             } else if model.showExamples && model.account == nil && model.isGlobalSearch {
                 Button("Connect Drive") { showSettings = true }
                     .buttonStyle(.plain)
@@ -470,13 +493,14 @@ struct LauncherView: View {
         let currentQuery = model.query
         let learningQuery = model.isGlobalSearch ? currentQuery : ""
         let source = model.source
+        let fullText = model.searchesFullText
         opening = true
         Task {
             defer { opening = false }
             do {
                 try await openInDefaultApp(item)
-                model.recordOpen(item, query: learningQuery, source: source)
-                if model.query == currentQuery && model.source == source {
+                model.recordOpen(item, query: learningQuery, source: source, fullText: fullText)
+                if model.query == currentQuery && model.source == source && model.searchesFullText == fullText {
                     if model.isGlobalSearch { model.reset(refocusSearch: false) }
                     dismiss()
                 }

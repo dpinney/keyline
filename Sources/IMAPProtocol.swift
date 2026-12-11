@@ -16,6 +16,7 @@ enum MailSourceError: LocalizedError, Equatable {
     case responseTooLarge
     case timeout
     case busy
+    case invalidSearch
     case keychain(Int32)
 
     var errorDescription: String? {
@@ -23,11 +24,12 @@ enum MailSourceError: LocalizedError, Equatable {
         case .credentialsRequired: "Enter your iCloud Mail username and an app-specific password."
         case .loginRejected: "iCloud Mail rejected the username or app-specific password."
         case .unexpectedResponse: "iCloud Mail returned an unexpected IMAP response."
-        case .commandRejected: "iCloud Mail could not complete the Inbox refresh."
-        case .connectionClosed: "iCloud Mail closed the connection before the refresh completed."
-        case .responseTooLarge: "iCloud Mail returned more data than this refresh can handle."
+        case .commandRejected: "iCloud Mail could not complete the Inbox request."
+        case .connectionClosed: "iCloud Mail closed the connection before the Inbox request completed."
+        case .responseTooLarge: "iCloud Mail returned more data than this request can handle."
         case .timeout: "The iCloud Mail connection timed out."
         case .busy: "An iCloud Mail refresh is already running."
+        case .invalidSearch: "Enter a single-line Mail search of 512 bytes or less."
         case .keychain(let code): "Keychain could not access the iCloud Mail credential (\(code))."
         }
     }
@@ -102,11 +104,53 @@ struct IMAPResponse {
         }
         return nil
     }
+
+    func searchUIDs(limit: Int) throws -> [UInt32]? {
+        precondition(limit > 0)
+        let words = self.words
+        guard words.count >= 2, words[0] == "*" else { return nil }
+        switch words[1].uppercased() {
+        case "SEARCH":
+            var uids = Set<UInt32>()
+            for word in words.dropFirst(2) {
+                if word.uppercased() == "(MODSEQ" { break }
+                guard let uid = UInt32(word), uid > 0 else { throw MailSourceError.unexpectedResponse }
+                uids.insert(uid)
+            }
+            return Array(uids.sorted(by: >).prefix(limit))
+        case "ESEARCH":
+            // IMAP4rev2 returns UID ranges in the ALL result, even when SEARCH omits RETURN.
+            let data = words.dropFirst(2).drop(while: { $0.uppercased() != "UID" })
+            guard !data.isEmpty else { throw MailSourceError.unexpectedResponse }
+            guard let all = data.firstIndex(where: { $0.uppercased() == "ALL" }) else { return [] }
+            let value = data.index(after: all)
+            guard value < data.endIndex else { throw MailSourceError.unexpectedResponse }
+            let ranges = try data[value].split(separator: ",", omittingEmptySubsequences: false).map { member in
+                let ends = member.split(separator: ":", omittingEmptySubsequences: false)
+                guard (1...2).contains(ends.count),
+                      let first = UInt32(ends[0]), first > 0,
+                      let last = UInt32(ends[ends.count - 1]), last > 0
+                else { throw MailSourceError.unexpectedResponse }
+                return min(first, last)...max(first, last)
+            }.sorted { $0.upperBound > $1.upperBound }
+            var uids = Set<UInt32>()
+            for range in ranges {
+                if uids.count == limit, let cutoff = uids.min(), range.upperBound <= cutoff { break }
+                let lower = range.upperBound - min(range.upperBound - range.lowerBound, UInt32(clamping: limit - 1))
+                uids.formUnion(lower...range.upperBound)
+                if uids.count > limit { uids = Set(uids.sorted(by: >).prefix(limit)) }
+            }
+            return uids.sorted(by: >)
+        default:
+            return nil
+        }
+    }
 }
 
 struct IMAPResponseParser {
     private static let crlf = Data([13, 10])
     private static let maxLine = 64 * 1024
+    private static let maxSearchLine = 1024 * 1024
     private static let maxLiteral = 8 * 1024
     private var buffer = Data()
     private var lines: [String] = []
@@ -124,12 +168,19 @@ struct IMAPResponseParser {
                 literalLength = nil
             }
 
+            var lineLimit = Self.maxLine
+            if lines.isEmpty && buffer.count > lineLimit {
+                let prefix = String(decoding: buffer.prefix(10), as: UTF8.self).uppercased()
+                if prefix.hasPrefix("* SEARCH ") || prefix.hasPrefix("* ESEARCH ") {
+                    lineLimit = Self.maxSearchLine
+                }
+            }
             guard let end = buffer.range(of: Self.crlf) else {
-                if buffer.count > Self.maxLine { throw MailSourceError.responseTooLarge }
+                if buffer.count > lineLimit { throw MailSourceError.responseTooLarge }
                 return nil
             }
             let data = buffer[..<end.lowerBound]
-            guard data.count <= Self.maxLine else { throw MailSourceError.responseTooLarge }
+            guard data.count <= lineLimit else { throw MailSourceError.responseTooLarge }
             let line = String(decoding: data, as: UTF8.self)
             buffer.removeFirst(data.count + Self.crlf.count)
             lines.append(line)
@@ -157,11 +208,32 @@ struct IMAPResponseParser {
 }
 
 enum IMAPWire {
+    struct SearchCommand: Sendable {
+        let command: String
+        let literal: Data?
+    }
+
     static func quote(_ value: String) throws -> String {
         guard !value.isEmpty, value.utf8.count <= 254,
               value.utf8.allSatisfy({ (32...126).contains($0) })
         else { throw MailSourceError.credentialsRequired }
-        return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        return quoted(value)
+    }
+
+    static func textSearch(_ query: String) throws -> SearchCommand {
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Data(value.utf8)
+        guard !bytes.isEmpty, bytes.count <= 512,
+              bytes.allSatisfy({ $0 >= 32 && $0 != 127 })
+        else { throw MailSourceError.invalidSearch }
+        if bytes.allSatisfy({ $0 < 127 }) {
+            return SearchCommand(command: "UID SEARCH TEXT " + quoted(value), literal: nil)
+        }
+        return SearchCommand(command: "UID SEARCH CHARSET UTF-8 TEXT {\(bytes.count)}", literal: bytes)
+    }
+
+    private static func quoted(_ value: String) -> String {
+        "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 }
 

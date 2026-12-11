@@ -78,7 +78,11 @@ private actor CalendarEventReader {
                 detail: "\(event.calendar) · \(date)",
                 url: nil,
                 source: .calendar,
-                icon: "calendar"
+                icon: "calendar",
+                keywords: [
+                    event.calendar, date, event.location,
+                    event.notes.map { String($0.prefix(16_000)) }, event.url?.absoluteString
+                ].compactMap { $0 }
             )
         }
         return (items, details)

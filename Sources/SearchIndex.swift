@@ -1,6 +1,8 @@
 import Foundation
 
 struct SearchUsage: Codable, Equatable, Sendable {
+    private static let fullTextKeyPrefix = "fullText:"
+
     private struct Preference: Codable, Equatable, Sendable {
         let itemID: String
         let stamp: UInt64
@@ -23,16 +25,17 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
-    mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil) {
+    mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
         let previous = countsByItem[item.id]?[deviceID] ?? 0
         if previous < Int.max { countsByItem[item.id, default: [:]][deviceID] = previous + 1 }
 
-        guard let key = Self.preferenceKey(query, source: source), preferences[key] == nil else { return }
+        guard let key = Self.preferenceKey(query, source: source, fullText: fullText),
+              preferredID(for: query, source: source, fullText: fullText) == nil else { return }
         preferences[key] = makePreference(item, explicit: false)
     }
 
-    mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil) {
-        guard let key = Self.preferenceKey(query, source: source) else { return }
+    mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil, fullText: Bool = false) {
+        guard let key = Self.preferenceKey(query, source: source, fullText: fullText) else { return }
         preferences[key] = makePreference(item, explicit: true)
     }
 
@@ -44,8 +47,9 @@ struct SearchUsage: Codable, Equatable, Sendable {
         }
     }
 
-    func preferredID(for query: String, source: SearchSource? = nil) -> String? {
-        guard let key = Self.preferenceKey(query, source: source) else { return nil }
+    func preferredID(for query: String, source: SearchSource? = nil, fullText: Bool = false) -> String? {
+        guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
+        if fullText, let preference = preferences[Self.fullTextKeyPrefix + key] { return preference.itemID }
         return preferences[key]?.itemID
     }
 
@@ -71,7 +75,9 @@ struct SearchUsage: Codable, Equatable, Sendable {
         }
         var copy = self
         copy.countsByItem = countsByItem.filter { !staysOnDevice($0.key) }
-        copy.preferences = preferences.filter { !staysOnDevice($0.value.itemID) }
+        copy.preferences = preferences.filter { key, preference in
+            !key.hasPrefix(Self.fullTextKeyPrefix) && !staysOnDevice(preference.itemID)
+        }
         return copy
     }
 
@@ -82,10 +88,11 @@ struct SearchUsage: Codable, Equatable, Sendable {
         return Preference(itemID: item.id, stamp: clock, deviceID: deviceID, explicit: explicit)
     }
 
-    private static func preferenceKey(_ query: String, source: SearchSource?) -> String? {
+    private static func preferenceKey(_ query: String, source: SearchSource?, fullText: Bool) -> String? {
         let abbreviation = SearchText.words(query).joined()
         guard !abbreviation.isEmpty else { return nil }
-        return (source?.rawValue ?? "") + ":" + abbreviation
+        let scope = (source?.rawValue ?? "") + ":" + abbreviation
+        return fullText ? fullTextKeyPrefix + scope : scope
     }
 }
 
@@ -113,10 +120,15 @@ struct SearchIndex: Sendable {
                 return value.isEmpty ? nil : value
             }
         }
+
+        func precedes(_ other: Self) -> Bool {
+            if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
+            return item.id < other.item.id
+        }
     }
 
     private enum MatchTier: Int {
-        case keyword, fuzzy, strong, exact, globalPreference, preference
+        case content, keyword, fuzzy, strong, exact, globalPreference, preference
     }
 
     private struct RankedEntry {
@@ -142,10 +154,7 @@ struct SearchIndex: Sendable {
         var seen = Set<String>()
         let sorted = items.compactMap { item in
             seen.insert(item.id).inserted ? Entry(item) : nil
-        }.sorted { lhs, rhs in
-            if lhs.sortTitle != rhs.sortTitle { return lhs.sortTitle < rhs.sortTitle }
-            return lhs.item.id < rhs.item.id
-        }
+        }.sorted { $0.precedes($1) }
         entries = sorted
         offsetsByID = Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($0.element.item.id, $0.offset) })
     }
@@ -154,31 +163,43 @@ struct SearchIndex: Sendable {
         _ query: String,
         usage: SearchUsage = SearchUsage(),
         source: SearchSource? = nil,
-        limit: Int = 32
+        limit: Int = 32,
+        fullText: Bool = false,
+        contentMatches: [SearchItem] = []
     ) -> [SearchItem] {
         guard limit > 0 else { return [] }
         let words = SearchText.words(query).map(SearchText.scalars)
         let compact = words.flatMap { $0 }
         if compact.isEmpty { return popular(usage: usage, source: source, limit: limit) }
 
+        let contentIDs = fullText ? Set(contentMatches.map(\.id)) : []
+        var seen = Set<String>()
+        let additional = fullText ? contentMatches.compactMap { item in
+            offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
+        }.sorted { $0.precedes($1) } : []
+        let candidates = additional.isEmpty ? entries : entries + additional
         let queryMask = SearchText.asciiMask(of: compact)
-        let scopedOffset = usage.preferredID(for: query, source: source).flatMap { offsetsByID[$0] } ?? -1
-        let globalOffset = source == nil ? -1 : usage.preferredID(for: query).flatMap { offsetsByID[$0] } ?? -1
+        let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
+        let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
         var results: [RankedEntry] = []
-        results.reserveCapacity(min(limit, entries.count))
+        results.reserveCapacity(min(limit, candidates.count))
 
-        for (index, entry) in entries.enumerated() {
+        for (index, entry) in candidates.enumerated() {
             if let source, entry.item.source != source { continue }
             let match: (tier: MatchTier, quality: Int)?
-            if index == scopedOffset {
+            if entry.item.id == scopedID {
                 match = (.preference, 0)
-            } else if index == globalOffset {
+            } else if entry.item.id == globalID {
                 match = (.globalPreference, 0)
+            } else if entry.asciiMask & queryMask == queryMask,
+                      let titleMatch = Self.match(entry, words: words, compact: compact) {
+                match = titleMatch
+            } else if fullText, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
+                match = keywordMatch
+            } else if fullText, contentIDs.contains(entry.item.id) {
+                match = (.content, 0)
             } else {
-                let titleMatch = entry.asciiMask & queryMask == queryMask
-                    ? Self.match(entry, words: words, compact: compact)
-                    : nil
-                match = titleMatch ?? Self.matchKeyword(entry, compact: compact)
+                match = nil
             }
             guard let match else { continue }
             let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item), quality: match.quality)
@@ -194,7 +215,7 @@ struct SearchIndex: Sendable {
             results.insert(candidate, at: insertion)
         }
         if limit > 128 { results.sort { $0.precedes($1) } }
-        return results.prefix(limit).map { entries[$0.index].item }
+        return results.prefix(limit).map { candidates[$0.index].item }
     }
 
     private func popular(usage: SearchUsage, source: SearchSource?, limit: Int) -> [SearchItem] {

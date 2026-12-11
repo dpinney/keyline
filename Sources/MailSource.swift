@@ -5,6 +5,7 @@ import Security
 
 actor MailSource {
     static let indexLimit = 1_000
+    static let searchLimit = 60
 
     private var sessionCredentials: MailCredentials?
     private var busy = false
@@ -34,6 +35,12 @@ actor MailSource {
         return snapshot(credentials, items: items, saved: sessionCredentials == nil)
     }
 
+    func searchText(_ query: String) async throws -> [SearchItem] {
+        try Task.checkCancellation()
+        guard let credentials = try sessionCredentials ?? MailKeychain.read() else { return [] }
+        return try await Self.loadInbox(credentials, search: IMAPWire.textSearch(query))
+    }
+
     func disconnect() throws {
         guard !busy else { throw MailSourceError.busy }
         try MailKeychain.delete()
@@ -48,7 +55,9 @@ actor MailSource {
         MailSnapshot(username: credentials.username, items: items, updatedAt: Date(), credentialsPersisted: saved)
     }
 
-    private static func loadInbox(_ credentials: MailCredentials) async throws -> [SearchItem] {
+    private static func loadInbox(
+        _ credentials: MailCredentials, search: IMAPWire.SearchCommand? = nil
+    ) async throws -> [SearchItem] {
         let username = try IMAPWire.quote(credentials.username)
         let password = try IMAPWire.quote(credentials.password)
         let split = credentials.username.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
@@ -59,13 +68,14 @@ actor MailSource {
         let accountID = SHA256.hash(data: Data(credentials.username.lowercased().utf8))
             .prefix(16).map { String(format: "%02x", $0) }.joined()
 
-        var session = InboxSession()
+        var session = InboxSession(timeoutSeconds: search == nil ? 45 : 15)
         let connection = session.connection
         connection.start(queue: session.queue)
         defer { connection.cancel() }
         return try await withTaskCancellationHandler {
             try await session.readInbox(
-                username: username, shortUsername: shortUsername, password: password, accountID: accountID
+                username: username, shortUsername: shortUsername, password: password,
+                accountID: accountID, search: search
             )
         } onCancel: {
             connection.cancel()
@@ -126,13 +136,19 @@ private struct InboxSession {
         let parameters = NWParameters(tls: options, tcp: .init())
         return NWConnection(host: "imap.mail.me.com", port: 993, using: parameters)
     }()
-    private let deadline = DispatchTime.now() + .seconds(45)
+    private let deadline: DispatchTime
     private var parser = IMAPResponseParser()
     private var serverClosed = false
     private var tagNumber = 0
     private var receivedBytes = 0
 
-    mutating func readInbox(username: String, shortUsername: String, password: String, accountID: String) async throws -> [SearchItem] {
+    init(timeoutSeconds: Int) {
+        deadline = .now() + .seconds(timeoutSeconds)
+    }
+
+    mutating func readInbox(
+        username: String, shortUsername: String, password: String, accountID: String, search: IMAPWire.SearchCommand?
+    ) async throws -> [SearchItem] {
         let greeting = try await nextResponse()
         switch greeting.status(for: "*") {
         case .ok:
@@ -153,6 +169,18 @@ private struct InboxSession {
         else { throw MailSourceError.unexpectedResponse }
         guard count > 0 else { return [] }
 
+        if let search {
+            let replies = try await command(search.command, literal: search.literal)
+            let matches = try replies.compactMap { try $0.searchUIDs(limit: MailSource.searchLimit) }
+            guard matches.count == 1, let uids = matches.first else { throw MailSourceError.unexpectedResponse }
+            guard !uids.isEmpty else { return [] }
+            let requested = Set(uids)
+            return try await fetchHeaders(
+                uids.map(String.init).joined(separator: ","), accountID: accountID, uidValidity: validity,
+                limit: MailSource.searchLimit, includesUID: requested.contains
+            )
+        }
+
         // Find the stable UID boundaries of the latest messages. Guessing a UID
         // from UIDNEXT can miss messages when the Inbox has many deleted gaps.
         let first = count - min(count, UInt32(MailSource.indexLimit)) + 1
@@ -162,30 +190,49 @@ private struct InboxSession {
               let high = boundaries.first(where: { $0.sequence == count })?.uid, low <= high
         else { throw MailSourceError.unexpectedResponse }
 
-        let fetched = try await command("UID FETCH \(low):\(high) (UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID)]<0.4096>)")
-        var items: [UInt32: SearchItem] = [:]
-        for response in fetched {
-            guard let uid = response.fetchUID?.uid, (low...high).contains(uid),
-                  let header = response.headerBytes
-            else { continue }
-            items[uid] = IMAPHeader(header).searchItem(accountID: accountID, uidValidity: validity, uid: uid)
-        }
-        return items.keys.sorted(by: >).prefix(MailSource.indexLimit).compactMap { items[$0] }
+        return try await fetchHeaders(
+            "\(low):\(high)", accountID: accountID, uidValidity: validity,
+            limit: MailSource.indexLimit, includesUID: (low...high).contains
+        )
     }
 
-    private mutating func command(_ command: String, login: Bool = false) async throws -> [IMAPResponse] {
+    private mutating func fetchHeaders(
+        _ uidSet: String, accountID: String, uidValidity: UInt32, limit: Int, includesUID: (UInt32) -> Bool
+    ) async throws -> [SearchItem] {
+        let fetched = try await command("UID FETCH \(uidSet) (UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID)]<0.4096>)")
+        var items: [UInt32: SearchItem] = [:]
+        for response in fetched {
+            guard let uid = response.fetchUID?.uid, includesUID(uid),
+                  let header = response.headerBytes
+            else { continue }
+            items[uid] = IMAPHeader(header).searchItem(accountID: accountID, uidValidity: uidValidity, uid: uid)
+        }
+        return items.keys.sorted(by: >).prefix(limit).compactMap { items[$0] }
+    }
+
+    private mutating func command(
+        _ command: String, login: Bool = false, literal: Data? = nil
+    ) async throws -> [IMAPResponse] {
         tagNumber += 1
         let tag = "K\(tagNumber)"
         let bytes = Data("\(tag) \(command)\r\n".utf8)
         try await write(bytes)
+        var pendingLiteral = literal
         var responses: [IMAPResponse] = []
         while true {
             let response = try await nextResponse()
             if response.status(for: "*") == .bye { throw MailSourceError.connectionClosed }
+            if response.words.first == "+" {
+                guard let value = pendingLiteral else { throw MailSourceError.unexpectedResponse }
+                pendingLiteral = nil
+                try await write(value + Data([13, 10]))
+                continue
+            }
             if let status = response.status(for: tag) {
                 guard status == .ok else {
                     throw login && status == .no ? MailSourceError.loginRejected : MailSourceError.commandRejected
                 }
+                guard pendingLiteral == nil else { throw MailSourceError.unexpectedResponse }
                 responses.append(response)
                 return responses
             }

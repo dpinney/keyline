@@ -61,7 +61,7 @@ final class DriveSyncTests: XCTestCase {
             .init("about", [:], snapshotUser),
             .init("files/root", ["fields":"id"], #"{"id":"root-a"}"#),
             .init("changes/startPageToken", [:], #"{"startPageToken":"s+1"}"#),
-            .init("files", ["corpora":"allDrives"], #"{"nextPageToken":"f+2","files":[{"id":"folder1","name":"Projects","mimeType":"application/vnd.google-apps.folder","parents":["root-a"]},{"id":"f1","name":"Stale title","mimeType":"application/vnd.google-apps.document","parents":["folder1"]}]}"#),
+            .init("files", ["corpora":"allDrives","q":"trashed = false"], #"{"nextPageToken":"f+2","files":[{"id":"folder1","name":"Projects","mimeType":"application/vnd.google-apps.folder","parents":["root-a"]},{"id":"f1","name":"Stale title","mimeType":"application/vnd.google-apps.document","parents":["folder1"]}]}"#),
             .init("files", ["corpora":"allDrives","pageToken":"f+2"], #"{"files":[{"id":"s1","name":"Shortcut","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"linked","targetMimeType":"application/vnd.google-apps.spreadsheet","targetResourceKey":"key"}}]}"#),
             .init("changes", ["pageToken":"s+1"], #"{"nextPageToken":"c2","changes":[{"fileId":"f1","file":{"id":"f1","name":"Latest title","mimeType":"application/vnd.google-apps.document","parents":["folder1"]}}]}"#),
             .init("changes", ["pageToken":"c2"], #"{"newStartPageToken":"s2","changes":[{"fileId":"moved","removed":true,"file":{"id":"moved","name":"Still accessible","mimeType":"application/pdf","webViewLink":"https://drive.google.com/file/d/moved/view"}}]}"#),
@@ -121,6 +121,35 @@ final class DriveSyncTests: XCTestCase {
         } catch let error as DriveSyncError {
             XCTAssertTrue(error.isUnauthorized)
         }
+        XCTAssertTrue(MockGoogle.queue.isEmpty)
+    }
+
+    func testContentSearchEscapesTermsAndRecoversKnownSharedDrives() async throws {
+        let cached = """
+        {"accountID":"acct-a","updatedAt":0,"coverageIsPartial":true,"lastFullIndex":0,"cursor":"start","files":{
+            "projects":{"id":"projects","name":"Projects","mimeType":"application/vnd.google-apps.folder","driveId":"team"},
+            "other":{"id":"other","name":"One shared item","mimeType":"application/pdf","driveId":"external"}
+        }}
+        """
+        let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(cached.utf8))
+        let query = #"trashed = false and fullText contains 'O\'Brien' and fullText contains 'c:\\plans'"#
+        MockGoogle.queue = [
+            .init("files", ["corpora":"allDrives", "q":query, "pageSize":"100", "supportsAllDrives":"true"], #"{"nextPageToken":"t+2","incompleteSearch":true,"files":[{"id":"one","name":"Agreement","mimeType":"application/pdf"}]}"#),
+            .init("files", ["corpora":"allDrives", "q":query, "pageToken":"t+2"], #"{"files":[{"id":"trash","name":"Old agreement","mimeType":"application/pdf","trashed":true}]}"#),
+            .init("files", ["corpora":"user", "q":query], #"{"files":[{"id":"one","name":"Signed agreement","mimeType":"application/pdf"}]}"#),
+            .init("files", ["corpora":"drive", "q":query, "driveId":"external"], status: 403, #"{"error":{"message":"No membership"}}"#),
+            .init("files", ["corpora":"drive", "q":query, "driveId":"team"], #"{"files":[{"id":"two","name":"Meeting notes","mimeType":"application/vnd.google-apps.document","parents":["projects"],"driveId":"team"}]}"#),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockGoogle.self]
+        let sync = DriveSync(session: URLSession(configuration: config))
+
+        let result = try await sync.searchFullText(#"O'Brien c:\plans"#, snapshot: snapshot, accessToken: "A")
+        XCTAssertTrue(result.coverageIsPartial)
+        XCTAssertEqual(result.items.map(\.id), ["drive:acct-a:one", "drive:acct-a:two"])
+        XCTAssertEqual(result.items.map(\.title), ["Signed agreement", "Meeting notes"])
+        XCTAssertEqual(result.items.last?.detail, "Document / Projects")
+        XCTAssertEqual(result.items.last?.url?.absoluteString, "https://docs.google.com/document/d/two/edit")
         XCTAssertTrue(MockGoogle.queue.isEmpty)
     }
 

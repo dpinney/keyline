@@ -30,6 +30,11 @@ struct DriveSnapshot: Codable, Sendable {
     func containsFolder(id: String) -> Bool { browser.containsFolder(id: id) }
 }
 
+struct DriveTextMatches: Sendable {
+    let items: [SearchItem]
+    let coverageIsPartial: Bool
+}
+
 struct DriveBrowser: Sendable {
     private let accountID: String
     private let rootFolderID: String?
@@ -146,6 +151,46 @@ actor DriveSync {
         self.session = session
     }
 
+    func searchFullText(_ query: String, snapshot: DriveSnapshot, accessToken: String) async throws -> DriveTextMatches {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return DriveTextMatches(items: [], coverageIsPartial: false) }
+        guard terms.count <= 24, query.utf8.count <= 1_024 else { throw DriveSyncError.searchQueryTooLong }
+        let predicates = terms.map { term in
+            let escaped = term
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "'", with: "\\'")
+            return "fullText contains '\(escaped)'"
+        }
+        let expression = (["trashed = false"] + predicates).joined(separator: " and ")
+        let resultLimit = 200
+        let broad = try await listFiles(corpus: "allDrives", query: expression, maxResults: resultLimit,
+                                        token: accessToken)
+        var files = broad.files
+
+        if broad.partial && files.count < resultLimit {
+            let user = try await listFiles(corpus: "user", query: expression, maxResults: resultLimit,
+                                            token: accessToken)
+            files.merge(user.files) { _, latest in latest }
+            let knownDrives = Set(snapshot.files.values.compactMap(\.driveId))
+                .union(files.values.compactMap(\.driveId))
+            for id in knownDrives.sorted().prefix(16) where files.count < resultLimit {
+                do {
+                    let shared = try await listFiles(corpus: "drive", driveID: id, query: expression,
+                                                      maxResults: resultLimit, token: accessToken)
+                    files.merge(shared.files) { _, latest in latest }
+                } catch let error as DriveSyncError where error.isDriveUnavailable {
+                    // A file shared individually need not grant membership of the whole drive.
+                }
+            }
+        }
+        try Task.checkCancellation()
+        let items = files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
+            $0.searchItem(accountID: snapshot.accountID, files: snapshot.files)
+        }
+        return DriveTextMatches(items: items,
+                                coverageIsPartial: broad.partial || broad.truncated || files.count > resultLimit)
+    }
+
     func sync(previous: DriveSnapshot?, accessToken: String) async throws -> DriveSnapshot {
         let about: DriveAbout = try await get("about", ["fields": "user(permissionId,emailAddress)"], accessToken)
         guard !about.user.permissionId.isEmpty else { throw DriveSyncError.invalidResponse }
@@ -198,7 +243,7 @@ actor DriveSync {
 
     private func fullIndex(previous: DriveSnapshot?, _ token: String) async throws -> (files: [String: DriveFile], partial: Bool) {
         var index = try await listFiles(corpus: "allDrives", token: token)
-        guard index.partial else { return index }
+        guard index.partial else { return (index.files, false) }
 
         // An allDrives query can omit entire drives. Independently enumerate the
         // user corpus and every shared drive we have identified, while keeping the
@@ -218,15 +263,18 @@ actor DriveSync {
                 // the user membership of the whole drive.
             }
         }
-        return index
+        return (index.files, true)
     }
 
-    private func listFiles(corpus: String, driveID: String? = nil, token: String) async throws -> (files: [String: DriveFile], partial: Bool) {
+    private func listFiles(
+        corpus: String, driveID: String? = nil, query: String = "trashed = false",
+        maxResults: Int? = nil, token: String
+    ) async throws -> (files: [String: DriveFile], partial: Bool, truncated: Bool) {
         var parameters = [
             "corpora": corpus,
-            "q": "trashed = false",
+            "q": query,
             "spaces": "drive",
-            "pageSize": "1000",
+            "pageSize": maxResults.map { String(min(100, $0)) } ?? "1000",
             "includeItemsFromAllDrives": "true",
             "supportsAllDrives": "true",
             "fields": "nextPageToken,incompleteSearch,files(\(DriveFile.fields))",
@@ -245,10 +293,13 @@ actor DriveSync {
             if let next = page.nextPageToken, !seen.insert(next).inserted {
                 throw DriveSyncError.invalidResponse
             }
+            if let maxResults, files.count >= maxResults || seen.count >= 3 {
+                return (files, partial, page.nextPageToken != nil || files.count > maxResults)
+            }
             parameters["pageToken"] = page.nextPageToken
         } while parameters["pageToken"] != nil
 
-        return (files, partial)
+        return (files, partial, false)
     }
 
     private func applyChanges(after cursor: String, to original: [String: DriveFile], _ token: String) async throws -> DriveDelta {
@@ -337,6 +388,7 @@ actor DriveSync {
 
 enum DriveSyncError: LocalizedError {
     case invalidResponse
+    case searchQueryTooLong
     case http(status: Int, reasons: [String], pageTokenRejected: Bool, message: String?)
 
     var isUnauthorized: Bool {
@@ -368,6 +420,8 @@ enum DriveSyncError: LocalizedError {
         switch self {
         case .invalidResponse:
             return "Google Drive returned an incomplete response."
+        case .searchQueryTooLong:
+            return "Shorten the query to search Google Drive contents."
         case let .http(status, _, _, message):
             return message.map { "Google Drive: \($0)" } ?? "Google Drive returned HTTP \(status)."
         }
