@@ -66,8 +66,7 @@ struct LauncherView: View {
     }
 
     private var showDriveSetup: Bool {
-        model.isGlobalSearch && model.source == nil && !model.hasQuery &&
-            !model.initialLoad && model.account == nil && !model.driveBusy
+        showFileSetup && model.isGlobalSearch && model.source == nil && !model.initialLoad && !model.driveBusy
     }
 
     private var spacing: CGFloat {
