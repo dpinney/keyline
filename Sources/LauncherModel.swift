@@ -28,6 +28,9 @@ final class LauncherModel: ObservableObject {
     #endif
     @Published private(set) var results: [SearchItem] = []
     @Published private(set) var selectedID: String?
+    @Published private(set) var learnedTarget: String?
+    @Published private(set) var refreshingPins = false
+    var refreshingFiles: Bool { folderBusy || refreshingPins }
     @Published private(set) var driveCount = 0
     @Published private(set) var driveUpdatedAt: Date?
     @Published private(set) var driveCoveragePartial = false
@@ -169,26 +172,24 @@ final class LauncherModel: ObservableObject {
     }
 
     var selected: SearchItem? { results.first { $0.id == selectedID } }
-    var keyboardSelection: SearchItem? {
-        #if os(macOS)
-        let searching = fullTextSearching || spotlightSearching
-        #else
-        let searching = fullTextSearching
-        #endif
-        if isGlobalSearch, !movedSelection, let preferred = learnedTarget,
-           preferred != selectedID, searching || initialLoad ||
-            (folderBusy && preferred.hasPrefix("file:")) ||
-            (driveBusy && preferred.hasPrefix("drive:")) {
-            // Wait for a learned content result instead of opening the temporary first row.
-            return nil
-        }
-        return selected
+    // A missing learned target leaves the selection empty. Explicit taps
+    // and arrow-key selection are still available on the remaining results.
+    var missingLearnedTarget: Bool {
+        isGlobalSearch && learnedTarget != nil && selectedID == nil
     }
-    var learnedTarget: String? {
-        if let scoped = usage.preferredID(for: query, source: source, fullText: searchesFullText) { return scoped }
-        guard let source, let global = usage.preferredID(for: query, fullText: searchesFullText) else { return nil }
-        let prefixes: [SearchSource: [String]] = [.files: ["file:", "pin:", "spotlight:"], .drive: ["drive:"], .mail: ["mail:"]]
-        return prefixes[source]?.contains(where: global.hasPrefix) == true ? global : nil
+
+    var resolvingLearnedTarget: Bool {
+        guard missingLearnedTarget, let target = learnedTarget else { return false }
+        if initialLoad || fullTextSearching { return true }
+        #if os(macOS)
+        if spotlightSearching && (target.hasPrefix("file:") || target.hasPrefix("spotlight:")) { return true }
+        #endif
+        if target.hasPrefix("drive:") { return driveBusy }
+        if target.hasPrefix("file:") { return folderBusy }
+        if target.hasPrefix("pin:") { return refreshingPins }
+        if target.hasPrefix("mail:") { return mailBusy }
+        if target.hasPrefix("safari:") { return safariBusy }
+        return false
     }
 
     var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -323,15 +324,36 @@ final class LauncherModel: ObservableObject {
     func move(_ offset: Int) {
         guard !results.isEmpty else { return }
         movedSelection = true
-        let current = results.firstIndex { $0.id == selectedID } ?? 0
-        selectedID = results[min(max(current + offset, 0), results.count - 1)].id
+        if let current = results.firstIndex(where: { $0.id == selectedID }) {
+            selectedID = results[min(max(current + offset, 0), results.count - 1)].id
+        } else {
+            selectedID = offset < 0 ? results.last?.id : results.first?.id
+        }
     }
 
-    func prefer(_ item: SearchItem) {
-        guard isGlobalSearch, hasQuery else { return }
-        usage.setPreferred(item, for: query, source: source, fullText: searchesFullText)
+    func prefer(_ item: SearchItem, abbreviation: String? = nil) {
+        guard isGlobalSearch, results.contains(where: { $0.id == item.id }) else { return }
+        let key = (abbreviation ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
+        usage.setPreferred(item, for: key, source: source, fullText: searchesFullText)
+        guard usage.preferredID(for: key, source: source, fullText: searchesFullText) == item.id else {
+            actionError = "Use at least one letter or number in the abbreviation."
+            return
+        }
         persistLearning()
-        rank()
+        if key != query {
+            query = key
+        } else {
+            rank()
+        }
+        refocus()
+    }
+
+    func forgetAbbreviation() {
+        guard isGlobalSearch, learnedTarget != nil else { return }
+        usage.forgetPreference(for: query, source: source, fullText: searchesFullText)
+        persistLearning()
+        updateSearch()
+        refocus()
     }
 
     func recordOpen(_ item: SearchItem, query: String, source: SearchSource?, fullText: Bool) {
@@ -884,6 +906,7 @@ final class LauncherModel: ObservableObject {
             #endif
             scheduleFullText(keepingSelection: true)
         }
+        movedSelection = previous.movedSelection
         rank(retaining: previous.selectedID)
         refocus()
         return true
@@ -1053,7 +1076,8 @@ final class LauncherModel: ObservableObject {
     }
 
     private func push(_ next: LauncherPage) {
-        history.append(LauncherPosition(page: page, query: query, selectedID: selectedID))
+        history.append(LauncherPosition(page: page, query: query, selectedID: selectedID,
+                                        movedSelection: movedSelection))
         cancelFullText()
         #if os(macOS)
         cancelSpotlight()
@@ -1102,8 +1126,28 @@ final class LauncherModel: ObservableObject {
 
     func refreshFileSources() async {
         async let driveRefresh: Void = refreshDrive(force: true)
-        await reloadFolders()
+        await refreshFiles()
         await driveRefresh
+    }
+
+    func refreshFiles() async {
+        async let pinsRefreshed: Void = refreshPinnedDocuments()
+        await reloadFolders()
+        await pinsRefreshed
+    }
+
+    private func refreshPinnedDocuments() async {
+        guard !pinnedFiles.isEmpty, !refreshingPins else { return }
+        refreshingPins = true
+        defer { refreshingPins = false }
+        do {
+            let updated = try await pins.refresh()
+            if updated != pinnedFiles { await refreshPins() }
+        } catch is CancellationError {
+            return
+        } catch {
+            actionError = "Couldn’t refresh pinned files. " + error.localizedDescription
+        }
     }
 
     func reloadFolders(restoreCache: Bool = false) async {
@@ -1147,10 +1191,10 @@ final class LauncherModel: ObservableObject {
             let warning = await folders.scanWarning
             let updatedRoots = await folders.roots()
             #if os(iOS)
-            let unavailable = await folders.unavailableGrantIDs
+            let unavailable = await folders.unavailablePaths
             let previous = folderItems
             let merged = await Task.detached(priority: .userInitiated) {
-                FolderCatalog.merging(fresh, cached: previous, unavailable: unavailable)
+                FolderCatalog.merging(fresh, cached: previous, unavailablePaths: unavailable)
             }.value
             #else
             let merged = fresh
@@ -1527,7 +1571,17 @@ final class LauncherModel: ObservableObject {
         case .send(_, let shortcuts, let sendIndex):
             results = hasQuery ? sendIndex.search(query, limit: sendIndex.count) : shortcuts
         }
-        selectedID = results.first { $0.id == id }?.id ?? results.first?.id
+        let target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
+        if learnedTarget != target { learnedTarget = target }
+        let retained = id.flatMap { candidate in results.first { $0.id == candidate }?.id }
+        if retained == nil { movedSelection = false }
+        if let target, !movedSelection {
+            // The result list can outlive a move, a revoked grant, or a
+            // provider outage. Never promote a different file to Return.
+            selectedID = results.first { $0.id == target }?.id
+        } else {
+            selectedID = retained ?? results.first?.id
+        }
     }
 
     private func persistLearning() {
@@ -1594,6 +1648,7 @@ private struct LauncherPosition {
     let page: LauncherPage
     let query: String
     let selectedID: String?
+    let movedSelection: Bool
 }
 
 private struct PendingSend {

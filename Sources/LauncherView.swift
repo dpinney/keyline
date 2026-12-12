@@ -30,6 +30,8 @@ struct LauncherView: View {
     @State private var pickingFiles = false
     @State private var preparing: Task<Void, Never>?
     @State private var pendingAction: PendingAction?
+    @State private var abbreviationItem: SearchItem?
+    @State private var abbreviationInput = ""
 
     private struct SettingsRequest: Identifiable {
         let section: SearchSource?
@@ -110,7 +112,7 @@ struct LauncherView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { cancelPending() }
         }
-        .onChange(of: pendingAction == nil ? nil : model.keyboardSelection?.id) { _, _ in
+        .onChange(of: pendingAction == nil ? nil : model.selectedID) { _, _ in
             resumePendingAction()
         }
         .task(id: pendingAction) {
@@ -133,6 +135,7 @@ struct LauncherView: View {
         .onChange(of: model.launchRequest) { _, _ in
             cancelPending()
             settingsRequest = nil
+            abbreviationItem = nil
             previewURL = nil
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
@@ -168,6 +171,20 @@ struct LauncherView: View {
             if url == nil { finishPreview() }
         }
         #endif
+        .alert("Assign abbreviation", isPresented: Binding(
+            get: { abbreviationItem != nil },
+            set: { if !$0 { abbreviationItem = nil } }
+        ), presenting: abbreviationItem) { item in
+            TextField("Abbreviation", text: $abbreviationInput)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+            Button("Assign") { model.prefer(item, abbreviation: abbreviationInput) }
+            Button("Cancel", role: .cancel) { model.refocus() }
+        } message: { item in
+            Text("Choose a shortcut for “\(item.title)” in \(model.source?.title ?? "All"). This replaces any existing assignment there.")
+        }
         .alert("Keyline", isPresented: Binding(
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
@@ -205,7 +222,7 @@ struct LauncherView: View {
             Button("Refresh Files and Drive", systemImage: "arrow.clockwise") {
                 Task { await model.refreshFileSources() }
             }
-            .disabled(model.driveBusy || model.folderBusy)
+            .disabled(model.driveBusy || model.refreshingFiles)
         }
     }
 
@@ -225,7 +242,7 @@ struct LauncherView: View {
                 .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
                 #endif
             Spacer()
-            if model.navigationLoading || model.driveBusy || model.folderBusy || activeOperation != nil {
+            if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
@@ -633,10 +650,21 @@ struct LauncherView: View {
                     Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
                 }
             }
-            if model.hasQuery && model.isGlobalSearch {
-                Button("Use for this abbreviation", systemImage: "pin") {
-                    cancelPending()
-                    model.prefer(item)
+            if model.isGlobalSearch {
+                if model.learnedTarget == item.id {
+                    Button("Forget abbreviation", systemImage: "pin.slash") { forgetAbbreviation() }
+                } else if model.hasQuery {
+                    Button("Use for this abbreviation", systemImage: "pin") {
+                        cancelPending()
+                        model.prefer(item)
+                    }
+                }
+                if !model.searchesFullText {
+                    Button("Assign abbreviation…", systemImage: "character.cursor.ibeam") {
+                        cancelPending()
+                        abbreviationInput = ""
+                        abbreviationItem = item
+                    }
                 }
             }
             if model.canSend(item) {
@@ -738,6 +766,16 @@ struct LauncherView: View {
             } else if pendingAction != nil {
                 Text("Finding your saved match…").foregroundStyle(.secondary)
                 Button("Cancel") { cancelPending() }
+            } else if model.missingLearnedTarget {
+                if model.resolvingLearnedTarget {
+                    ProgressView("Finding saved match…").controlSize(.small)
+                } else {
+                    Text("Saved match unavailable").foregroundStyle(.secondary)
+                    Button("Forget abbreviation") { forgetAbbreviation() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(accent)
+                        .padding(.vertical, 8)
+                }
             } else if let status = model.actionStatus {
                 Text(status).foregroundStyle(accent).lineLimit(1)
             } else if model.isChoosingCopyFolder {
@@ -775,7 +813,7 @@ struct LauncherView: View {
                 Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  Space preview  ·  ↵ open").foregroundStyle(.secondary)
-            } else if hotKeyLabel != nil {
+            } else if hotKeyLabel != nil && !model.missingLearnedTarget {
                 Text("Space preview  ·  ↵ open  ·  ⇥ send").foregroundStyle(.secondary)
             }
             #endif
@@ -830,25 +868,31 @@ struct LauncherView: View {
         }
     }
 
+    private func forgetAbbreviation() {
+        cancelPending()
+        model.forgetAbbreviation()
+    }
+
     private func request(_ action: SelectionAction) -> Bool {
-        guard activeOperation == nil, previewURL == nil else { return false }
+        guard activeOperation == nil, previewURL == nil, abbreviationItem == nil else { return false }
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
-        if let item = model.keyboardSelection { return perform(action, on: item) }
+        if let item = model.selected { return perform(action, on: item) }
         guard model.isGlobalSearch, let target = model.learnedTarget, !model.navigationLoading else { return false }
         cancelPending()
+        guard model.resolvingLearnedTarget else { return true }
         pendingAction = PendingAction(action: action, target: target, query: model.query,
                                       source: model.source, fullText: model.searchesFullText)
         return true
     }
 
     private func resumePendingAction() {
-        guard let pending = pendingAction, let item = model.keyboardSelection else { return }
+        guard let pending = pendingAction, let item = model.selected else { return }
         pendingAction = nil
         guard item.id == pending.target, model.learnedTarget == pending.target,
               model.query == pending.query, model.source == pending.source,
               model.searchesFullText == pending.fullText, model.isGlobalSearch, !model.navigationLoading,
-              scenePhase == .active, settingsRequest == nil, !pickingFiles, !pickingFolder else { return }
+              scenePhase == .active, settingsRequest == nil, abbreviationItem == nil, !pickingFiles, !pickingFolder else { return }
         _ = perform(pending.action, on: item)
     }
 

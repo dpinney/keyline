@@ -33,7 +33,7 @@ enum SimulatorSmoke {
             guard model.selected?.title == "Aster Report.txt" else { throw Failure(message: "Local full text") }
             model.toggleFullText()
             model.query = "ar"
-            guard let row = model.keyboardSelection, row.title == "Aster Report.txt" else {
+            guard let row = model.selected, row.title == "Aster Report.txt" else {
                 throw Failure(message: "Initials did not find nested file")
             }
             let restored = AppleFolderSource()
@@ -57,6 +57,37 @@ enum SimulatorSmoke {
             guard model.pinnedFiles.isEmpty, FileManager.default.fileExists(atPath: url.path) else {
                 throw Failure(message: "Forgetting a pin must leave the original intact")
             }
+            // A pin outside the folder catalog must keep its identity on
+            // re-selection after a rename, even if a bookmark was path-only.
+            let documents = root.deletingLastPathComponent()
+            let original = documents.appendingPathComponent("Original pin.txt")
+            let renamed = documents.appendingPathComponent("Renamed pin.txt")
+            try bytes.write(to: original)
+            await model.addFiles([original])
+            model.query = "original"
+            guard let first = model.selected, first.id.hasPrefix("pin:") else {
+                throw Failure(message: "Original pin missing")
+            }
+            model.prefer(first, abbreviation: "klp")
+            try FileManager.default.moveItem(at: original, to: renamed)
+            await model.addFiles([renamed])
+            await model.refreshFiles()
+            let persisted = await PinnedFiles().items()
+            guard persisted.count == 1, persisted.first?.id == first.id,
+                  let updated = model.selected, updated.id == first.id, updated.title == renamed.lastPathComponent,
+                  model.query == "klp", model.isReturnTarget else {
+                throw Failure(message: "Renamed pin lost identity or abbreviation")
+            }
+            // Leave this missing target on disk. The UI test will relaunch,
+            // forget the assignment, then preview the remaining match.
+            model.prefer(updated, abbreviation: "ar")
+            guard model.selected?.id == first.id else { throw Failure(message: "Explicit assignment") }
+            await model.forget(updated)
+            guard model.missingLearnedTarget, model.selected == nil, model.results.first?.id == row.id else {
+                throw Failure(message: "Missing shortcut fell through to a different file")
+            }
+            model.move(1)
+            guard model.selected?.id == row.id else { throw Failure(message: "Explicit arrow selection") }
             model.launchSearch()
             model.source = .files
             model.smokeStatus = "PASS"

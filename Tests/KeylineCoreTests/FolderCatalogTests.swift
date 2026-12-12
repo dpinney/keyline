@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FileProvider)
+import FileProvider
+#endif
 import XCTest
 @testable import KeylineCore
 
@@ -77,9 +80,59 @@ final class FolderCatalogTests: XCTestCase {
         let fresh = row(active, "Replacement.txt")
         let other = row(offline, "Offline.txt")
         let cached = [old, other, other, row(revoked, "Revoked.txt")]
-        XCTAssertEqual(FolderCatalog.merging([fresh], cached: cached, unavailable: [offline]), [fresh, other])
-        XCTAssertEqual(FolderCatalog.merging([], cached: cached, unavailable: []), [])
-        XCTAssertEqual(FolderCatalog.merging([other], cached: cached, unavailable: [offline]), [other])
+        XCTAssertEqual(FolderCatalog.merging([fresh], cached: cached, unavailablePaths: [offline: .entireGrant]), [fresh, other])
+        XCTAssertEqual(FolderCatalog.merging([], cached: cached, unavailablePaths: [:]), [])
+        XCTAssertEqual(FolderCatalog.merging([other], cached: cached, unavailablePaths: [offline: .entireGrant]), [other])
+    }
+
+    func testPartialScanRetainsOnlyUnavailableSubtreesAndIndividualFiles() throws {
+        let grant = UUID()
+        func row(_ path: String) -> SearchItem {
+            FolderCatalog.Entry(path: path, pathComponents: path.components(separatedBy: "/"), isFolder: false)
+                .item(grant: grant, rootName: "Root")
+        }
+        var unavailable = FolderCatalog.UnavailablePaths()
+        unavailable.record("Offline", subtree: true)
+        unavailable.record("Waiting", subtree: false)
+        let fresh = row("Updated.txt")
+        let offline = row("Offline/Projects/Proposal.pdf")
+        let exact = row("Waiting")
+        let cached = [row("Deleted.txt"), offline, offline, row("Offline-old/File.pdf"), row("Waiting/Removed.txt"),
+                      row("Offline/../Escape.txt"), exact]
+        XCTAssertEqual(FolderCatalog.merging([fresh], cached: cached, unavailablePaths: [grant: unavailable]),
+                       [fresh, offline, exact])
+        unavailable.excludeObservedParents(of: "Offline/Projects/Denied")
+        XCTAssertFalse(unavailable.contains("Offline/Projects/Proposal.pdf"))
+        XCTAssertTrue(unavailable.contains("Waiting"))
+
+        let root = try temporaryFolder()
+        XCTAssertEqual(FolderCatalog.relativePath(at: root.appendingPathComponent("a/b"), in: root), "a/b")
+        XCTAssertNil(FolderCatalog.relativePath(at: root.deletingLastPathComponent(), in: root))
+    }
+
+    func testOutageClassificationExcludesMissingOrRevokedFiles() {
+        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
+        let cause = [NSUnderlyingErrorKey: offline]
+        XCTAssertTrue(FolderCatalog.isTransient(offline))
+        XCTAssertTrue(FolderCatalog.isTransient(NSError(domain: NSCocoaErrorDomain,
+                                                       code: CocoaError.Code.fileReadUnknown.rawValue, userInfo: cause)))
+        XCTAssertFalse(FolderCatalog.isTransient(CocoaError(.fileReadNoSuchFile)))
+        XCTAssertFalse(FolderCatalog.isTransient(NSError(domain: NSCocoaErrorDomain,
+                                                        code: CocoaError.Code.fileReadNoPermission.rawValue, userInfo: cause)))
+        XCTAssertFalse(FolderCatalog.isTransient(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+        XCTAssertTrue(FolderCatalog.isTransient(NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT))))
+        #if canImport(FileProvider)
+        func provider(_ code: NSFileProviderError.Code) -> NSError {
+            NSError(domain: NSFileProviderErrorDomain, code: code.rawValue, userInfo: cause)
+        }
+        XCTAssertTrue(FolderCatalog.isTransient(provider(.serverUnreachable)))
+        XCTAssertTrue(FolderCatalog.isTransient(provider(.cannotSynchronize)))
+        XCTAssertFalse(FolderCatalog.isTransient(provider(.notAuthenticated)))
+        XCTAssertFalse(FolderCatalog.isTransient(provider(.noSuchItem)))
+        if #available(iOS 17.1, macOS 14.1, *) {
+            XCTAssertTrue(FolderCatalog.isTransient(provider(.providerDomainTemporarilyUnavailable)))
+        }
+        #endif
     }
 
     func testScanLimitIsReportedOnlyWhenEntriesRemain() throws {

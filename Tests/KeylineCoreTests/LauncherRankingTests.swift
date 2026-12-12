@@ -91,6 +91,79 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(index.search("!?", usage: usage), [])
     }
 
+    func testGlobalShortcutsApplyOnlyInTheirOwnSource() {
+        let identifiers: [(SearchSource, String)] = [
+            (.drive, "drive:a:b"), (.files, "file:g:report.txt"), (.files, "pin:doc"),
+            (.files, "spotlight:report"), (.apps, "app:com.apple.maps"), (.contacts, "contact:person"),
+            (.calendar, "calendar:series"), (.reminders, "reminder:server:task"), (.mail, "mail:message"),
+            (.safari, "safari:history"), (.bookmark, "bookmark:site"), (.sample, "example:strategy")
+        ]
+        for (scope, id) in identifiers {
+            var usage = SearchUsage()
+            usage.setPreferred(row(id, "Quarterly Plan", scope), for: "QP")
+            XCTAssertNil(usage.preferredID(for: "qp", source: scope))
+            XCTAssertEqual(usage.learnedID(for: "q p", source: scope, fullText: false), id)
+            let other: SearchSource = scope == .drive ? .files : .drive
+            XCTAssertNil(usage.learnedID(for: "qp", source: other, fullText: false))
+            usage.forgetPreference(for: "qp", source: other, fullText: false)
+            XCTAssertEqual(usage.preferredID(for: "qp"), id)
+            usage.forgetPreference(for: "qp", source: scope, fullText: false)
+            XCTAssertNil(usage.preferredID(for: "qp"))
+        }
+    }
+
+    func testForgetRemovesOnlyTheDisplayedPreferenceIncludingFallbacks() {
+        var usage = SearchUsage()
+        usage.setPreferred(row("drive:global", "One"), for: "qp")
+        usage.setPreferred(row("drive:scoped", "Two"), for: "qp", source: .drive)
+        usage.setPreferred(row("drive:text", "Three"), for: "qp", source: .drive, fullText: true)
+        for target in ["drive:text", "drive:scoped", "drive:global"] {
+            XCTAssertEqual(usage.learnedID(for: "qp", source: .drive, fullText: true), target)
+            usage.forgetPreference(for: "qp", source: .drive, fullText: true)
+        }
+        XCTAssertNil(usage.learnedID(for: "qp", source: .drive, fullText: true))
+    }
+
+    func testForgottenShortcutsStayForgottenAcrossImportsAndCanBeRelearned() throws {
+        let old = row("drive:old", "Original")
+        let new = row("drive:new", "Replacement")
+        let legacy = #"{"clock":1,"deviceID":"old-device","countsByItem":{"drive:old":{"old-device":3}},"preferences":{":qp":{"itemID":"drive:old","stamp":1,"deviceID":"old-device","explicit":true}}}"#
+        var first = try JSONDecoder().decode(SearchUsage.self, from: Data(legacy.utf8))
+        var second = SearchUsage()
+        second.merge(first)
+        first.forgetPreference(for: "qp", source: nil, fullText: false)
+        let deleted = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(first.forCloudSync()))
+        first.merge(second)
+        XCTAssertNil(first.preferredID(for: "qp"))
+        XCTAssertEqual(first.openCount(for: old), 3)
+        first.recordOpen(new, query: "qp")
+        first.merge(second)
+        first.merge(deleted)
+        second.merge(first.forCloudSync())
+        second.merge(deleted)
+        XCTAssertEqual(first.preferredID(for: "qp"), new.id)
+        XCTAssertEqual(first.openCount(for: new), 1)
+        XCTAssertTrue(first.hasSameRecords(as: second))
+        second.forgetPreference(for: "qp", source: nil, fullText: false)
+        first.merge(second.forCloudSync())
+        XCTAssertNil(first.preferredID(for: "qp"))
+    }
+
+    func testPrivateAndFullTextDeletionKeysDoNotSync() throws {
+        var usage = SearchUsage()
+        let document = row("drive:doc", "Report")
+        for id in ["pin:private", "file:private", "mail:private", "contact:private", "safari:private", "spotlight:private"] {
+            let query = "private" + id
+            usage.setPreferred(row(id, "Personal"), for: query)
+            usage.forgetPreference(for: query, source: nil, fullText: false)
+        }
+        usage.setPreferred(document, for: "confidential", fullText: true)
+        usage.forgetPreference(for: "confidential", source: nil, fullText: true)
+        let cloud = String(decoding: try JSONEncoder().encode(usage.forCloudSync()), as: UTF8.self)
+        XCTAssertFalse(cloud.contains("private"))
+        XCTAssertFalse(cloud.contains("confidential"))
+    }
+
     #if os(macOS)
     func testSpotlightIDsPreserveLearnedShortcutsAcrossUpgrade() {
         let url = URL(fileURLWithPath: "/Users/example/Documents/Monthly Report.pdf", isDirectory: false)

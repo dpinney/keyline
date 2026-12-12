@@ -3,10 +3,27 @@ import Foundation
 /// Some Files providers let users pick a document but decline folder access.
 /// Store one read-only bookmark per selection. Listing pins never contacts a provider.
 actor PinnedFiles {
-    private struct Pin: Codable {
+    // The document identifier survives renames and safe saves on supported
+    // volumes, but is unique only within that volume.
+    private struct DocumentID: Codable, Equatable, Sendable {
+        let volume: String
+        let number: Int
+
+        init?(_ url: URL) {
+            guard let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .documentIdentifierKey]),
+                  let volume = values.volumeUUIDString, !volume.isEmpty,
+                  let number = values.documentIdentifier, number > 0 else { return nil }
+            self.volume = volume
+            self.number = number
+        }
+    }
+
+    private struct Pin: Codable, Equatable, Sendable {
         let id: UUID
         let path: String
         let bookmark: Data
+        // Absent on pins made before document identity was recorded.
+        let documentID: DocumentID?
 
         var key: String { "pin:" + id.uuidString }
         var item: SearchItem {
@@ -19,6 +36,9 @@ actor PinnedFiles {
     }
 
     private var cached: [Pin]?
+    // File resource identifiers are only comparable during this system boot.
+    // Keep these in memory for providers without persistent document IDs.
+    private var resourceIDs: [UUID: NSObject] = [:]
 
     func items() -> [SearchItem] {
         (try? load().map(\.item)) ?? []
@@ -27,31 +47,84 @@ actor PinnedFiles {
     func add(_ urls: [URL]) throws {
         guard !urls.isEmpty else { return }
         var pins = try load()
+        var identifiers = resourceIDs
         for url in urls {
             try Task.checkCancellation()
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            try validate(url)
+            try Self.validate(url)
             let path = url.standardizedFileURL.path
-            let index = pins.firstIndex { $0.path == path }
+            let documentID = DocumentID(url)
+            let resourceID = (try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
+            // Re-picking a moved document should renew its grant without
+            // changing its learned ID. Only probe the newly selected URLs.
+            let index = pins.firstIndex { pin in
+                if let documentID, let existing = pin.documentID { return existing == documentID }
+                if let resourceID, identifiers[pin.id]?.isEqual(resourceID) == true { return true }
+                return pin.path == path
+            }
             let id = index.map { pins[$0].id } ?? UUID()
-            let pin = Pin(id: id, path: path, bookmark: try bookmark(for: url))
+            let pin = Pin(id: id, path: path, bookmark: try Self.bookmark(for: url), documentID: documentID)
+            identifiers[id] = resourceID
             if let index { pins[index] = pin } else { pins.append(pin) }
         }
         try save(pins)
+        resourceIDs = identifiers
     }
 
     func remove(_ id: String) throws {
         var pins = try load()
         guard let index = pins.firstIndex(where: { $0.key == id }) else { return }
-        pins.remove(at: index)
+        let removed = pins.remove(at: index)
         try save(pins)
+        resourceIDs.removeValue(forKey: removed.id)
+    }
+
+    // Manual refresh only. Skip temporarily unavailable files and avoid
+    // blocking other pin operations while a provider resolves bookmarks.
+    func refresh() async throws -> [SearchItem] {
+        let snapshot = try load()
+        guard !snapshot.isEmpty else { return [] }
+        let work = Task.detached(priority: .utility) {
+            var changes: [UUID: (before: Pin, after: Pin)] = [:]
+            for pin in snapshot {
+                try Task.checkCancellation()
+                if let updated = try? Self.resolved(pin).pin, updated != pin {
+                    changes[pin.id] = (pin, updated)
+                }
+            }
+            return changes
+        }
+        let changes = try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        try Task.checkCancellation()
+        let current = try load()
+        guard !changes.isEmpty else { return current.map(\.item) }
+        let merged = current.map { pin in
+            // An explicit removal or re-pick since the scan began wins.
+            guard let change = changes[pin.id], pin == change.before else { return pin }
+            return change.after
+        }
+        if merged != current { try save(merged) }
+        return merged.map(\.item)
     }
 
     func resolve(_ id: String) throws -> AppleFolderFile {
         var pins = try load()
         guard let index = pins.firstIndex(where: { $0.key == id }) else { throw PinError.missing }
         let pin = pins[index]
+        let result = try Self.resolved(pin)
+        if result.pin != pin {
+            pins[index] = result.pin
+            try save(pins)
+        }
+        return result.file
+    }
+
+    private static func resolved(_ pin: Pin) throws -> (pin: Pin, file: AppleFolderFile) {
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI, .withoutMounting]
         #else
@@ -65,31 +138,37 @@ actor PinnedFiles {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             try validate(url)
             let path = url.standardizedFileURL.path
-            if stale || pin.path != path {
-                pins[index] = Pin(id: pin.id, path: path, bookmark: try bookmark(for: url))
-                try save(pins)
+            let documentID = DocumentID(url)
+            if let expected = pin.documentID, let documentID, documentID != expected {
+                // A path-only bookmark may now refer to an unrelated replacement.
+                throw PinError.unavailable(pin.item.title)
             }
+            let renew = stale || pin.path != path || (pin.documentID == nil && documentID != nil)
+            let bookmark = renew ? try Self.bookmark(for: url) : pin.bookmark
+            let updated = Pin(id: pin.id, path: path, bookmark: bookmark, documentID: documentID ?? pin.documentID)
             // Keep the original URL carrying the grant. Never reconstruct one from the display path.
-            return AppleFolderFile(rootURL: url, fileURL: url)
+            return (updated, AppleFolderFile(rootURL: url, fileURL: url))
         } catch {
             throw PinError.unavailable(pin.item.title)
         }
     }
 
-    private func validate(_ url: URL) throws {
+    private static func validate(_ url: URL) throws {
         guard url.isFileURL else { throw PinError.expectedFile }
-        let metadata = try url.resourceValues(forKeys: [
-            .isRegularFileKey, .isPackageKey, .isDirectoryKey, .isSymbolicLinkKey
-        ])
-        guard metadata.isSymbolicLink != true,
-              metadata.isPackage == true || (metadata.isDirectory != true && metadata.isRegularFile == true)
+        let metadata = try url.resourceValues(forKeys: FolderCatalog.resourceKeys)
+        guard metadata.isDirectory != true || metadata.isPackage == true,
+              FolderCatalog.isSearchable(url, metadata: metadata)
         else { throw PinError.expectedFile }
     }
 
-    private func bookmark(for url: URL) throws -> Data {
+    private static func bookmark(for url: URL) throws -> Data {
         #if os(macOS)
         let options: URL.BookmarkCreationOptions = [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
         #else
+        // Full bookmarks can follow moves when the provider supports it.
+        if let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            return data
+        }
         let options: URL.BookmarkCreationOptions = .minimalBookmark
         #endif
         return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)

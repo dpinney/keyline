@@ -92,6 +92,11 @@ final class KeylineUITests: XCTestCase {
         field.tap()
         field.typeText("ar")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        let forget = app.buttons["Forget abbreviation"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Keyline-iPhone-Abbreviation")
+        forget.tap()
+        XCTAssertTrue(forget.waitForNonExistence(timeout: 5))
         eye.tap()
         // The launcher remains in the accessibility tree underneath Quick Look.
         // Check the actual document body, which cannot appear in a title result.

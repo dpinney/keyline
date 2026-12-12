@@ -229,15 +229,17 @@ struct LauncherSettings: View {
                 Text("Removing access leaves the original files in place. Add the same folder as a copy destination to allow writing.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if !model.folderRoots.isEmpty {
+            if model.hasFileGrants {
                 #if os(iOS)
-                Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
-                    .font(.footnote).foregroundStyle(.secondary)
-                #endif
-                Button(model.folderBusy ? "Refreshing Files…" : "Refresh Files", systemImage: "arrow.clockwise") {
-                    Task { await model.reloadFolders() }
+                if !model.folderRoots.isEmpty {
+                    Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                .disabled(model.folderBusy)
+                #endif
+                Button(model.refreshingFiles ? "Refreshing Files…" : "Refresh Files", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshFiles() }
+                }
+                .disabled(model.refreshingFiles)
             }
             if let warning = model.folderWarning {
                 Text(warning).font(.footnote).foregroundStyle(.secondary)

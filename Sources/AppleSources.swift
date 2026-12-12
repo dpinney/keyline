@@ -226,7 +226,7 @@ actor AppleFolderSource {
     private var activeScan: Task<FolderCatalog.Scan, Error>?
     private var scanRevision: UInt64 = 0
     private(set) var scanWarning: String?
-    private(set) var unavailableGrantIDs = Set<UUID>()
+    private(set) var unavailablePaths: [UUID: FolderCatalog.UnavailablePaths] = [:]
 
     private func invalidateScan() {
         scanRevision &+= 1
@@ -296,7 +296,7 @@ actor AppleFolderSource {
     func remove(_ grant: UUID) throws {
         try save(savedFolders().filter { $0.id != grant })
         invalidateScan()
-        unavailableGrantIDs.remove(grant)
+        unavailablePaths.removeValue(forKey: grant)
         scanWarning = nil
     }
 
@@ -304,7 +304,7 @@ actor AppleFolderSource {
         invalidateScan()
         UserDefaults.standard.removeObject(forKey: Self.storageKey)
         bookmarks = []
-        unavailableGrantIDs.removeAll()
+        unavailablePaths.removeAll()
         scanWarning = nil
     }
 
@@ -319,7 +319,7 @@ actor AppleFolderSource {
         var boundedFolders: [String] = []
         var partialFolders: [String] = []
         var staleFolders: [String] = []
-        var unavailable = Set<UUID>()
+        var unavailable: [UUID: FolderCatalog.UnavailablePaths] = [:]
         var refreshedBookmark = false
 
         for index in folders.indices {
@@ -367,6 +367,7 @@ actor AppleFolderSource {
                 guard revision == scanRevision else { throw CancellationError() }
                 if scan.truncated { boundedFolders.append(folders[index].name) }
                 if scan.partial { partialFolders.append(folders[index].name) }
+                if !scan.unavailable.isEmpty { unavailable[folders[index].id] = scan.unavailable }
                 items.append(rootItem(for: folders[index]))
                 for file in scan.entries {
                     try Task.checkCancellation()
@@ -378,14 +379,13 @@ actor AppleFolderSource {
             } catch {
                 guard revision == scanRevision else { throw CancellationError() }
                 failedFolders.append(folders[index].name)
-                // Never restore a cached listing after explicit access denial.
-                if !Self.accessDenied(error) { unavailable.insert(folders[index].id) }
+                if FolderCatalog.isTransient(error) { unavailable[folders[index].id] = .entireGrant }
             }
         }
 
         try Task.checkCancellation()
         if refreshedBookmark { try save(folders) }
-        unavailableGrantIDs = unavailable
+        unavailablePaths = unavailable
         var warnings: [String] = []
         if !failedFolders.isEmpty {
             warnings.append("Couldn’t scan \(failedFolders.joined(separator: ", ")). Check your connection or add the folder again.")
@@ -401,13 +401,6 @@ actor AppleFolderSource {
         }
         scanWarning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         return items
-    }
-
-    private static func accessDenied(_ error: Error) -> Bool {
-        let failure = error as NSError
-        if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.Code.fileReadNoPermission.rawValue { return true }
-        if failure.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(failure.code) { return true }
-        return false
     }
 
     func resolve(_ id: String) throws -> AppleFolderFile {

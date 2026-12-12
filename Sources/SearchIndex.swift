@@ -8,8 +8,16 @@ struct SearchUsage: Codable, Equatable, Sendable {
         let stamp: UInt64
         let deviceID: String
         let explicit: Bool
+        // Deletions leave a marker with no target. Relearning carries the
+        // reset stamp so an old explicit assignment cannot win on import.
+        var resetStamp: UInt64?
+        var privateDeletion: Bool?
+
+        var hasTarget: Bool { !itemID.isEmpty }
 
         func wins(over other: Self) -> Bool {
+            if resetStamp != other.resetStamp { return (resetStamp ?? 0) > (other.resetStamp ?? 0) }
+            if hasTarget != other.hasTarget { return hasTarget }
             if explicit != other.explicit { return explicit }
             // Keep the first learned winner. The latest explicit assignment wins.
             if stamp != other.stamp { return explicit ? stamp > other.stamp : stamp < other.stamp }
@@ -33,13 +41,13 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText),
               preferredID(for: query, source: source, fullText: fullText) == nil else { return }
-        preferences[key] = makePreference(item, explicit: false)
+        preferences[key] = makePreference(item, key: key, explicit: false)
     }
 
     mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil, fullText: Bool = false) {
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText) else { return }
         rememberSpotlightURL(item)
-        preferences[key] = makePreference(item, explicit: true)
+        preferences[key] = makePreference(item, key: key, explicit: true)
     }
 
     func spotlightURL(for id: String) -> URL? { spotlightURLs?[id] }
@@ -59,9 +67,50 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     func preferredID(for query: String, source: SearchSource? = nil, fullText: Bool = false) -> String? {
-        guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
-        if fullText, let preference = preferences[Self.fullTextKeyPrefix + key] { return preference.itemID }
+        guard let key = preferredKey(for: query, source: source, fullText: fullText) else { return nil }
         return preferences[key]?.itemID
+    }
+
+    private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
+        guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
+        if fullText, preferences[Self.fullTextKeyPrefix + key]?.hasTarget == true {
+            return Self.fullTextKeyPrefix + key
+        }
+        return preferences[key]?.hasTarget == true ? key : nil
+    }
+
+    func learnedID(for query: String, source: SearchSource?, fullText: Bool) -> String? {
+        guard let key = learnedKey(for: query, source: source, fullText: fullText) else { return nil }
+        return preferences[key]?.itemID
+    }
+
+    /// A global shortcut still applies in the matching source tab, even when
+    /// that source is offline and the item is absent from the current index.
+    private func learnedKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
+        if let key = preferredKey(for: query, source: source, fullText: fullText) { return key }
+        guard let source, let key = preferredKey(for: query, source: nil, fullText: fullText),
+              let id = preferences[key]?.itemID else { return nil }
+        let matches: Bool = switch source {
+        case .files: id.hasPrefix("file:") || id.hasPrefix("pin:") || id.hasPrefix("spotlight:")
+        case .drive: id.hasPrefix("drive:")
+        case .calendar: id.hasPrefix("calendar:")
+        case .contacts: id.hasPrefix("contact:")
+        case .reminders: id.hasPrefix("reminder:")
+        case .apps: id.hasPrefix("app:")
+        case .mail: id.hasPrefix("mail:")
+        case .safari: id.hasPrefix("safari:")
+        case .bookmark: id.hasPrefix("bookmark:")
+        case .sample: id.hasPrefix("example:")
+        }
+        return matches ? key : nil
+    }
+
+    mutating func forgetPreference(for query: String, source: SearchSource?, fullText: Bool) {
+        guard let key = learnedKey(for: query, source: source, fullText: fullText),
+              let target = preferences[key]?.itemID else { return }
+        let reset = nextStamp()
+        preferences[key] = Preference(itemID: "", stamp: reset, deviceID: deviceID, explicit: false,
+                                      resetStamp: reset, privateDeletion: Self.staysOnDevice(target))
     }
 
     mutating func merge(_ other: Self) {
@@ -82,25 +131,32 @@ struct SearchUsage: Codable, Equatable, Sendable {
         countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs
     }
 
+    private static func staysOnDevice(_ id: String) -> Bool {
+        ["contact:", "mail:", "safari:", "spotlight:", "file:", "pin:"].contains(where: id.hasPrefix)
+    }
+
     func forCloudSync() -> Self {
         // Learned queries may contain private identifiers even under All.
-        func staysOnDevice(_ id: String) -> Bool {
-            ["contact:", "mail:", "safari:", "spotlight:", "file:", "pin:"].contains(where: id.hasPrefix)
-        }
         var copy = self
         copy.spotlightURLs = nil
-        copy.countsByItem = countsByItem.filter { !staysOnDevice($0.key) }
+        copy.countsByItem = countsByItem.filter { !Self.staysOnDevice($0.key) }
         copy.preferences = preferences.filter { key, preference in
-            !key.hasPrefix(Self.fullTextKeyPrefix) && !staysOnDevice(preference.itemID)
+            !key.hasPrefix(Self.fullTextKeyPrefix) && preference.privateDeletion != true &&
+                !Self.staysOnDevice(preference.itemID)
         }
         return copy
     }
 
-    private mutating func makePreference(_ item: SearchItem, explicit: Bool) -> Preference {
+    private mutating func nextStamp() -> UInt64 {
         // Use wall time across devices and ensure later local assignments still advance.
         let wallTime = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
         if clock < UInt64.max { clock = max(clock + 1, wallTime) }
-        return Preference(itemID: item.id, stamp: clock, deviceID: deviceID, explicit: explicit)
+        return clock
+    }
+
+    private mutating func makePreference(_ item: SearchItem, key: String, explicit: Bool) -> Preference {
+        Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit,
+                   resetStamp: preferences[key]?.resetStamp)
     }
 
     private static func preferenceKey(_ query: String, source: SearchSource?, fullText: Bool) -> String? {

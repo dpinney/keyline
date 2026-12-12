@@ -1,6 +1,6 @@
 # Keyline
 
-Keyline 0.6.3 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+Keyline 0.6.4 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
 
 ## Install on iPhone
 
@@ -23,6 +23,14 @@ The installer uses your configured Xcode team or detects a single Apple Developm
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
 2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
+
+## Assign an abbreviation
+
+Long-press a result on iPhone or right-click on Mac in title search. Choose **Assign abbreviation…** and enter a shortcut such as `qp`. The letters can be unrelated to the title. Use **All** for a shortcut across sources, or assign one in a specific tab to override it there. **Use for this abbreviation** assigns the current query.
+
+If the saved result is missing, Keyline leaves the selection empty. Tap another result or select it with an arrow key. Choose **Forget abbreviation** to clear the assignment and keep the item’s open count. You can also forget an available match from its context menu.
+
+After renaming a pinned file, pull down to refresh or choose **Refresh Files** in Settings. If the provider can’t follow the move, pick the file again. Keyline reuses the pin when the provider supplies a matching document identifier.
 
 ## Browse and Send To
 
