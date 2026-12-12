@@ -15,9 +15,9 @@ final class GoogleAuth {
         let id: String
         let email: String?
 
-        func owns(_ snapshot: DriveSnapshot) -> Bool {
-            // Old Google Sign-In SDK sessions used the Google user ID.
-            !id.hasPrefix("drive:") || id == "drive:" + snapshot.accountID
+        // Older Google Sign-In sessions used a different Google user ID.
+        var permissionID: String? {
+            id.hasPrefix("drive:") ? String(id.dropFirst("drive:".count)) : nil
         }
     }
 
@@ -29,7 +29,7 @@ final class GoogleAuth {
     var client: GoogleClient? { imported ?? builtIn }
     private var credential: DriveCredential?
     private var bearer: (token: String, expires: Date)?
-    private var pendingRefresh: Task<GoogleOAuth.Tokens, Error>?
+    private var pendingRefresh: Task<String, Error>?
     private(set) var warning: String?
     private var useLegacy: Bool {
         client != nil && client == builtIn && defaults.string(forKey: Self.sessionKey) == nil
@@ -122,9 +122,24 @@ final class GoogleAuth {
         }
     }
 
-    func accessToken(expectedAccountID: String? = nil) async throws -> String {
+    func withAccessToken<Result: Sendable>(
+        for expectedAccountID: String, operation: @Sendable (String) async throws -> Result
+    ) async throws -> Result {
+        let token = try await accessToken(expectedAccountID: expectedAccountID)
+        do {
+            return try await operation(token)
+        } catch let error as DriveSyncError where error.isUnauthorized && credential?.account.id == expectedAccountID {
+            // Drive can reject an access token before its local expiration.
+            // Preserve a newer token from a concurrent refresh and retry once.
+            if bearer?.token == token { bearer = nil }
+            let replacement = try await accessToken(expectedAccountID: expectedAccountID)
+            return try await operation(replacement)
+        }
+    }
+
+    private func accessToken(expectedAccountID: String) async throws -> String {
         try Task.checkCancellation()
-        guard let client, let owner = account, expectedAccountID == nil || expectedAccountID == owner.id
+        guard let client, let owner = account, expectedAccountID == owner.id
         else { throw AccessError.reconnect }
         guard let saved = credential else {
             guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { throw AccessError.reconnect }
@@ -137,25 +152,31 @@ final class GoogleAuth {
 
         // A foreground sync and a Full Text request can overlap. Share the
         // token exchange, and discard its result after an account change.
-        let refresh: Task<GoogleOAuth.Tokens, Error>
+        let refresh: Task<String, Error>
         if let pendingRefresh {
             refresh = pendingRefresh
         } else {
-            refresh = Task { try await GoogleOAuth(client: client).refresh(saved.refresh) }
+            refresh = Task { [weak self] in
+                guard let self else { throw CancellationError() }
+                defer { if self.credential?.id == saved.id { self.pendingRefresh = nil } }
+
+                let tokens = try await GoogleOAuth(client: client).refresh(saved.refresh)
+                guard self.credential?.id == saved.id else { throw AccessError.reconnect }
+                if let rotated = tokens.refreshToken, !rotated.isEmpty, saved.refresh != rotated {
+                    var replacement = saved
+                    replacement.refresh = rotated
+                    self.credential = replacement
+                    self.persist(replacement)
+                }
+                self.bearer = (tokens.accessToken, Date().addingTimeInterval(tokens.expiresIn))
+                return tokens.accessToken
+            }
             pendingRefresh = refresh
         }
-        defer { if credential?.id == saved.id { pendingRefresh = nil } }
-        let tokens = try await refresh.value
-        guard credential?.id == saved.id else { throw AccessError.reconnect }
-        if let rotated = tokens.refreshToken, !rotated.isEmpty, saved.refresh != rotated {
-            var replacement = saved
-            replacement.refresh = rotated
-            credential = replacement
-            persist(replacement)
-        }
-        bearer = (tokens.accessToken, Date().addingTimeInterval(tokens.expiresIn))
+        let token = try await refresh.value
         try Task.checkCancellation()
-        return tokens.accessToken
+        guard credential?.id == saved.id else { throw AccessError.reconnect }
+        return token
     }
 
     func signOut() throws {

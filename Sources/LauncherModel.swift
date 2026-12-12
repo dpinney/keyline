@@ -1217,15 +1217,26 @@ final class LauncherModel: ObservableObject {
             return
         }
         if driveCache?.owner != signedIn.id {
-            driveCache = nil
-            driveBrowser = nil
-            if !isGlobalSearch { reset() }
+            // Keep a verified same-account snapshot on reconnect, including a
+            // snapshot originally saved by the Google Sign-In SDK.
             let storage = storage
-            let stored = await Task.detached(priority: .userInitiated) {
-                try? storage.read(DriveCache.self, name: "drive-index.json")
+            let cached = driveCache
+            let canPersist = auth.warning == nil
+            driveCache = await Task.detached(priority: .userInitiated) {
+                let saved = try? storage.read(DriveCache.self, name: "drive-index.json")
+                let restored = cached?.restored(for: signedIn.id, verifiedPermissionID: signedIn.permissionID)
+                    ?? saved?.restored(for: signedIn.id, verifiedPermissionID: signedIn.permissionID)
+                if let restored, canPersist {
+                    if saved?.owner != restored.owner {
+                        try? storage.write(restored, name: "drive-index.json")
+                    }
+                } else if saved != nil {
+                    try? storage.remove("drive-index.json")
+                }
+                return restored
             }.value
-            if let stored, stored.owner == signedIn.id, signedIn.owns(stored.snapshot) { driveCache = stored }
-            else if stored != nil { try? storage.remove("drive-index.json") }
+            if previousAccount != nil && driveCache == nil && !isGlobalSearch { reset() }
+            refreshedAt = nil
         }
         account = signedIn
         if previousAccount?.id != signedIn.id { refreshFullText(for: .drive) }
@@ -1236,7 +1247,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func showFirstPage(_ snapshot: DriveSnapshot, owner: String) async {
-        guard let account, account.id == owner, account.owns(snapshot), driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
+        guard account?.id == owner, driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
         driveCache = DriveCache(owner: owner, snapshot: snapshot)
         updateDriveSummary()
         refreshFullText(for: .drive)
@@ -1247,16 +1258,15 @@ final class LauncherModel: ObservableObject {
         guard let account else { return }
         do {
             driveMessage = nil
-            let accessToken = try await auth.accessToken(expectedAccountID: account.id)
             let previous = driveCache?.snapshot
-            let snapshot = try await drive.sync(previous: previous, accessToken: accessToken) { [weak self] page in
+            let reportFirstPage: @Sendable (DriveSnapshot) async -> Void = { [weak self] page in
                 await self?.showFirstPage(page, owner: account.id)
             }
-            guard self.account?.id == account.id else { return }
-            guard account.owns(snapshot) else {
-                driveMessage = "The Drive account changed. Reconnect to refresh these files."
-                return
+            let snapshot = try await auth.withAccessToken(for: account.id) { [drive] token in
+                try await drive.sync(previous: previous, accessToken: token,
+                                     expectedPermissionID: account.permissionID, firstPage: reportFirstPage)
             }
+            guard self.account?.id == account.id else { return }
             refreshedAt = Date()
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
             let changed = !snapshot.hasSameIndex(as: driveCache?.snapshot)
@@ -1414,9 +1424,10 @@ final class LauncherModel: ObservableObject {
                 group.addTask { [auth, drive] in
                     await ContentSearchResult.search(.drive) {
                         guard await auth.account?.id == driveCache.owner else { throw CancellationError() }
-                        let token = try await auth.accessToken(expectedAccountID: driveCache.owner)
-                        let match = try await drive.searchFullText(text, snapshot: driveCache.snapshot, accessToken: token)
-                        return (match.items, match.coverageIsPartial)
+                        return try await auth.withAccessToken(for: driveCache.owner) { token in
+                            let match = try await drive.searchFullText(text, snapshot: driveCache.snapshot, accessToken: token)
+                            return (match.items, match.coverageIsPartial)
+                        }
                     }
                 }
             }
@@ -1621,11 +1632,6 @@ private struct SendChoice {
     private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
         SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: .files, icon: icon)
     }
-}
-
-private struct DriveCache: Codable, Sendable {
-    let owner: String
-    let snapshot: DriveSnapshot
 }
 
 private struct LauncherStorage: Sendable {

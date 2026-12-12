@@ -56,6 +56,23 @@ struct DriveSnapshot: Codable, Sendable {
     func containsFolder(id: String) -> Bool { browser.containsFolder(id: id) }
 }
 
+struct DriveCache: Codable, Sendable {
+    let owner: String
+    let snapshot: DriveSnapshot
+
+    func restored(for newOwner: String, verifiedPermissionID: String?) -> Self? {
+        guard !snapshot.isProvisional else { return nil }
+        if let verifiedPermissionID {
+            // The older SDK saved the Google user ID as owner. A verified
+            // Drive permission ID also identifies the cached files themselves.
+            guard verifiedPermissionID == snapshot.accountID else { return nil }
+        } else if owner != newOwner {
+            return nil
+        }
+        return Self(owner: newOwner, snapshot: snapshot)
+    }
+}
+
 struct DriveTextMatches: Sendable {
     let items: [SearchItem]
     let coverageIsPartial: Bool
@@ -218,11 +235,14 @@ actor DriveSync {
     }
 
     func sync(
-        previous: DriveSnapshot?, accessToken: String,
+        previous: DriveSnapshot?, accessToken: String, expectedPermissionID: String? = nil,
         firstPage: (@Sendable (DriveSnapshot) async -> Void)? = nil
     ) async throws -> DriveSnapshot {
         let about: DriveAbout = try await get("about", ["fields": "user(permissionId,emailAddress)"], accessToken)
         guard !about.user.permissionId.isEmpty else { throw DriveSyncError.invalidResponse }
+        if let expectedPermissionID, about.user.permissionId != expectedPermissionID {
+            throw DriveSyncError.accountChanged
+        }
         let current = previous.flatMap { $0.accountID == about.user.permissionId ? $0 : nil }
         let rootFolderID: String?
         if let cachedID = current?.rootFolderID {
@@ -468,6 +488,7 @@ actor DriveSync {
 
 enum DriveSyncError: LocalizedError {
     case invalidResponse
+    case accountChanged
     case searchQueryTooLong
     case http(status: Int, reasons: [String], pageTokenRejected: Bool, message: String?)
 
@@ -500,6 +521,8 @@ enum DriveSyncError: LocalizedError {
         switch self {
         case .invalidResponse:
             return "Google Drive returned an incomplete response."
+        case .accountChanged:
+            return "The Drive account changed. Reconnect to refresh these files."
         case .searchQueryTooLong:
             return "Shorten the query to search Google Drive contents."
         case let .http(status, _, _, message):

@@ -76,6 +76,40 @@ final class DriveReliabilityTests: XCTestCase {
         return DriveSync(session: URLSession(configuration: configuration))
     }
 
+    func testReconnectPreservesOldCacheOnlyForVerifiedDriveIdentity() throws {
+        let payload = #"""
+            {"owner":"legacy-user","snapshot":{"accountID":"owner","updatedAt":0,"lastFullIndex":0,
+            "cursor":"saved","coverageIsPartial":false,"files":{"a":{"id":"a","name":"Annual Plan","mimeType":"application/pdf"}}}}
+            """#
+        let old = try JSONDecoder().decode(DriveCache.self, from: Data(payload.utf8))
+        let migrated = try XCTUnwrap(old.restored(for: "drive:owner", verifiedPermissionID: "owner"))
+        XCTAssertEqual(migrated.owner, "drive:owner")
+        XCTAssertEqual(migrated.snapshot.items.first?.id, "drive:owner:a")
+        XCTAssertTrue(migrated.snapshot.hasSameIndex(as: old.snapshot))
+        XCTAssertNil(old.restored(for: "drive:different", verifiedPermissionID: "different"))
+        XCTAssertNil(old.restored(for: "other-legacy-user", verifiedPermissionID: nil))
+        XCTAssertNotNil(old.restored(for: "legacy-user", verifiedPermissionID: nil))
+        let provisional = try JSONDecoder().decode(DriveCache.self, from: Data(
+            payload.replacingOccurrences(of: ":\"saved\"", with: ":\"\"").utf8
+        ))
+        XCTAssertNil(provisional.restored(for: "drive:owner", verifiedPermissionID: "owner"))
+    }
+
+    func testUnexpectedDriveIdentityStopsBeforeReadingFilesOrChanges() async throws {
+        let sync = makeSync([about])
+        defer { DriveRefreshStub.verify(token) }
+        do {
+            _ = try await sync.sync(previous: nil, accessToken: token, expectedPermissionID: "another-user") { _ in
+                XCTFail("Wrong account reached the launcher")
+            }
+            XCTFail("Drive sync accepted a different account")
+        } catch DriveSyncError.accountChanged {
+            // The stub expects only about.get, with no folder or file requests.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
     func testFirstPageIsSearchableBeforeLaterPagesAndChangeReplay() async throws {
         let sync = makeSync([
             about,

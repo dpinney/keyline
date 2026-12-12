@@ -1,6 +1,6 @@
 # Keyline
 
-Keyline 0.6.2 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+Keyline 0.6.3 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
 
 ## Install on iPhone
 
