@@ -2,9 +2,7 @@
 # Build a standalone Mac helper that signs and installs Keyline locally in Xcode.
 set -euo pipefail
 
-app="${1:?Pass a built Keyline.app}"
-archive="${2:?Pass the destination zip path}"
-[[ "$app" = /* ]] || app="$PWD/$app"
+archive="${1:?Pass the destination zip path}"
 [[ "$archive" = /* ]] || archive="$PWD/$archive"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work="$(mktemp -d "${TMPDIR:-/tmp}/KeylineInstaller.XXXXXX")"
@@ -24,7 +22,10 @@ git archive --format=tar HEAD -- \
     Configuration/PrivacyInfo.xcprivacy 'Configuration/*.entitlements' \
     'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
 
-# Reuse the versions Xcode resolved for the tested build.
+# Ask Xcode for the exact target version and resolve dependencies without
+# requiring a signing account, iPhone simulator, or a Mac build of Keyline.
+xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
+    -destination 'generic/platform=iOS' -showBuildSettings -json CODE_SIGNING_ALLOWED=NO > "$work/settings.json"
 lock=Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 if [[ -s "$lock" ]]; then
     mkdir -p "$project/$(dirname "$lock")"
@@ -44,24 +45,19 @@ if [[ -n "${KEYLINE_GOOGLE_CLIENT_ID:-}" ]]; then
 fi
 ditto -c -k --norsrc "$project" "$resources/Project.zip"
 
-if [[ -f "$app/Contents/Resources/AppIcon.icns" ]]; then
-    cp "$app/Contents/Resources/AppIcon.icns" "$resources/"
-else
-    # Newer actool builds can leave the icon only inside the asset catalog.
-    mkdir "$work/AppIcon.iconset"
-    for size in 16 32 128 256 512; do
-        src="$project/Configuration/Assets.xcassets/AppIcon.appiconset/Keyline-$size"
-        dst="$work/AppIcon.iconset/icon_${size}x${size}"
-        cp "$src@1x.png" "$dst.png"
-        cp "$src@2x.png" "$dst@2x.png"
-    done
-    iconutil -c icns "$work/AppIcon.iconset" -o "$resources/AppIcon.icns"
-fi
+mkdir "$work/AppIcon.iconset"
+for size in 16 32 128 256 512; do
+    src="$project/Configuration/Assets.xcassets/AppIcon.appiconset/Keyline-$size"
+    dst="$work/AppIcon.iconset/icon_${size}x${size}"
+    cp "$src@1x.png" "$dst.png"
+    cp "$src@2x.png" "$dst@2x.png"
+done
+iconutil -c icns "$work/AppIcon.iconset" -o "$resources/AppIcon.icns"
 
-python3 - "$app/Contents/Info.plist" "$bundle/Contents/Info.plist" "$(git rev-parse --short=12 HEAD)" <<'PY'
-import plistlib, sys
-with open(sys.argv[1], "rb") as f:
-    app = plistlib.load(f)
+python3 - "$work/settings.json" "$bundle/Contents/Info.plist" "$(git rev-parse --short=12 HEAD)" <<'PY'
+import json, plistlib, sys
+with open(sys.argv[1]) as f:
+    app, = (row["buildSettings"] for row in json.load(f) if row.get("target") == "Keyline")
 with open(sys.argv[2], "wb") as f:
     plistlib.dump({
         "CFBundleName": "Keyline iPhone Installer",
@@ -71,8 +67,8 @@ with open(sys.argv[2], "wb") as f:
         "CFBundlePackageType": "APPL",
         "CFBundleIconFile": "AppIcon.icns",
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": app["CFBundleShortVersionString"],
-        "CFBundleVersion": app["CFBundleVersion"],
+        "CFBundleShortVersionString": app["MARKETING_VERSION"],
+        "CFBundleVersion": app["CURRENT_PROJECT_VERSION"],
         "KeylineRevision": sys.argv[3],
         "LSMinimumSystemVersion": "14.0",
         "NSHighResolutionCapable": True,

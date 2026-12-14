@@ -70,13 +70,19 @@ jobs:
           path: ${{ runner.temp }}/Keyline-macOS-arm64.zip
           archive: false
           if-no-files-found: error
+
+  installer:
+    name: iPhone installer for Mac
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Exercise signing, device selection and installation with fixtures
+        run: bash script/tests/install_iphone.sh
       - name: Build, verify and launch the Mac installer for iPhone
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
-        run: |
-          bash script/package_iphone_installer.sh \
-            "$RUNNER_TEMP/Keyline/Build/Products/Release/Keyline.app" \
-            "$RUNNER_TEMP/Keyline-iPhone-Installer.zip"
+        run: bash script/package_iphone_installer.sh "$RUNNER_TEMP/Keyline-iPhone-Installer.zip"
       - name: Upload the iPhone installer for Mac
         uses: actions/upload-artifact@v7
         with:
@@ -92,8 +98,6 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Check the iPhone installer with simulated devices and signing
-        run: bash script/tests/install_iphone.sh
       - name: Configure Google sign-in when a public iOS client is available
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}

@@ -60,7 +60,7 @@ private final class Installer: ObservableObject {
         switch phase {
         case .ready: "Connect and unlock your iPhone. The installer uses Xcode on this Mac to sign, install and open Keyline."
         case .working: "Keep your iPhone connected and unlocked. The first build downloads dependencies and may take several minutes."
-        case .installed: needsManualLaunch ? "Unlock your iPhone and tap Keyline to open it." : "Keyline opened on your iPhone. Run this installer again to renew the development build."
+        case .installed: needsManualLaunch ? "Unlock your iPhone and tap Keyline to open it." : "Keyline opened on your iPhone. Free Apple accounts use a seven-day profile. Reopen this installer to renew it."
         case .failed: message
         }
     }
@@ -101,7 +101,6 @@ private final class Installer: ObservableObject {
         if let date = value("Keyline profile expires: ") { lastExpiration = date }
         if line.hasPrefix("Keyline installed: ") { needsManualLaunch = true }
         if let problem = value("Keyline: ") { errorLine = problem }
-        if line.hasPrefix("No iPhone available.") { errorLine = line }
         if !line.isEmpty {
             log.append(line + "\n")
             if log.utf8.count > 48_000 { log = String(log.suffix(24_000)) }
@@ -177,7 +176,7 @@ private struct InstallerView: View {
                 DisclosureGroup("First time on this Mac?", isExpanded: $showSetup) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("1. Install [Xcode](https://apps.apple.com/us/app/xcode/id497799835), open it and sign in under Xcode → Settings → Apple Accounts.")
-                        Text("2. Connect your iPhone by cable and tap Trust. In Xcode, check Window → Devices and Simulators for pairing instructions.")
+                        Text("2. Connect your iPhone by cable and tap Trust. Follow any pairing instructions in Xcode.")
                         Text("3. On the iPhone, turn on Settings → Privacy & Security → Developer Mode. Restart and confirm if prompted.")
                         Text("If Xcode asks for a team, open the project below and select your team under Keyline → Signing & Capabilities.")
                     }
