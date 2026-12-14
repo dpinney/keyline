@@ -28,7 +28,7 @@ struct LauncherView: View {
     @State private var activeOperation: UUID?
     @State private var pickingFolder = false
     @State private var pickingFiles = false
-    @State private var preparing: Task<Void, Never>?
+    @State private var preparing: (task: Task<Void, Never>, context: SearchContext)?
     @State private var pendingAction: PendingAction?
     @State private var abbreviationItem: SearchItem?
     @State private var abbreviationInput = ""
@@ -40,12 +40,27 @@ struct LauncherView: View {
 
     private enum SelectionAction: Equatable { case open, preview, send, browse }
 
-    private struct PendingAction: Equatable {
-        let action: SelectionAction
-        let target: String
+    private struct SearchContext: Equatable {
         let query: String
         let source: SearchSource?
         let fullText: Bool
+        let launch: Int
+    }
+
+    private var searchContext: SearchContext {
+        SearchContext(query: model.query, source: model.source, fullText: model.searchesFullText,
+                      launch: model.launchRequest)
+    }
+
+    private struct PendingAction: Equatable {
+        let action: SelectionAction
+        let target: String
+        let context: SearchContext
+    }
+
+    private struct ScrollTarget: Equatable {
+        let context: SearchContext
+        let id: String?
     }
 
     private var compact: Bool {
@@ -103,9 +118,13 @@ struct LauncherView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(background.ignoresSafeArea())
         .tint(accent)
-        .onChange(of: model.query) { _, _ in cancelPending() }
-        .onChange(of: model.source) { _, _ in cancelPending() }
-        .onChange(of: model.searchesFullText) { _, _ in cancelPending() }
+        .onChange(of: searchContext) { _, _ in
+            // Return or Space can arrive after the final keystroke but before
+            // SwiftUI delivers that edit. Only cancel work for an older query.
+            if let pending = pendingAction?.context ?? preparing?.context, pending != searchContext {
+                cancelPending()
+            }
+        }
         .onChange(of: model.navigationLoading || pickingFolder || pickingFiles) { _, busy in
             if busy { cancelPending() }
         }
@@ -133,7 +152,6 @@ struct LauncherView: View {
             handleSelection(result, folder: false)
         }
         .onChange(of: model.launchRequest) { _, _ in
-            cancelPending()
             settingsRequest = nil
             abbreviationItem = nil
             previewURL = nil
@@ -540,11 +558,14 @@ struct LauncherView: View {
             #if os(iOS)
             .refreshable { await model.refreshFileSources() }
             #endif
-            .onChange(of: model.selectedID) { _, id in
-                if (showFileSetup || showDriveSetup) && id == model.results.first?.id {
+            // A fresh query can keep the same winner, even if the user
+            // has scrolled it offscreen. Keep Return's destination visible.
+            .onChange(of: ScrollTarget(context: searchContext, id: model.selectedID)) { old, new in
+                let first = model.results.first?.id
+                if (showFileSetup || showDriveSetup) && (new.id == nil || new.id == first) {
                     scroll.scrollTo("source-setup", anchor: .top)
-                } else if let id {
-                    scroll.scrollTo(id)
+                } else if let id = new.id ?? first {
+                    scroll.scrollTo(id, anchor: old.context != new.context && id == first ? .top : nil)
                 }
             }
         }
@@ -561,6 +582,9 @@ struct LauncherView: View {
 
     private func resultRow(_ item: SearchItem) -> some View {
         let selected = model.selectedID == item.id
+        let learned = selected && model.learnedTarget == item.id
+        let canSend = model.canSend(item)
+        let canEnter = model.canEnterFolder(item)
         let tint = resultTint(item.source)
         let detail = item.detail.isEmpty ? item.source.title : item.detail
         return HStack(spacing: 2) {
@@ -586,13 +610,13 @@ struct LauncherView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if selected && model.isReturnTarget {
+                    if learned {
                         Image(systemName: "pin.fill")
                             .font(.caption)
                             .foregroundStyle(accent)
                             .accessibilityHidden(true)
                     }
-                    if model.canEnterFolder(item) {
+                    if canEnter {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(accent)
@@ -600,14 +624,14 @@ struct LauncherView: View {
                     }
                 }
                 .padding(.leading, 9)
-                .padding(.trailing, model.canSend(item) ? 3 : 10)
+                .padding(.trailing, canSend ? 3 : 10)
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(item.title)
-            .accessibilityValue(selected && model.isReturnTarget ? detail + ", learned abbreviation" : detail)
+            .accessibilityValue(learned ? detail + ", learned abbreviation" : detail)
             #if os(iOS)
             if model.sendTitle == nil && !item.isFolder && item.source != .apps &&
                 (!dynamicTypeSize.isAccessibilitySize || selected) {
@@ -620,7 +644,7 @@ struct LauncherView: View {
                 .accessibilityLabel("Quick Look for \(item.title)")
             }
             #endif
-            if model.canSend(item) {
+            if canSend {
                 Button {
                     cancelPending()
                     _ = model.beginSend(item)
@@ -646,7 +670,7 @@ struct LauncherView: View {
         .contextMenu {
             if model.sendTitle == nil {
                 Button("Quick Look", systemImage: "eye") { _ = preview(item) }
-                if model.canEnterFolder(item) {
+                if canEnter {
                     Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
                 }
             }
@@ -667,7 +691,7 @@ struct LauncherView: View {
                     }
                 }
             }
-            if model.canSend(item) {
+            if canSend {
                 Button("Send To", systemImage: "arrow.turn.up.right") {
                     cancelPending()
                     _ = model.beginSend(item)
@@ -859,7 +883,7 @@ struct LauncherView: View {
 
     private func cancelPending() {
         pendingAction = nil
-        if let task = preparing {
+        if let task = preparing?.task {
             // A provider may take time to acknowledge cancellation. Release the
             // interaction immediately and ignore any late error from this task.
             preparing = nil
@@ -874,15 +898,17 @@ struct LauncherView: View {
     }
 
     private func request(_ action: SelectionAction) -> Bool {
-        guard activeOperation == nil, previewURL == nil, abbreviationItem == nil else { return false }
+        guard previewURL == nil, abbreviationItem == nil else { return false }
+        // A second Space during an in-flight preview must not insert a space
+        // and cancel the first preview. Shift-Space is still literal.
+        if activeOperation != nil { return action == .preview || action == .send }
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
         if let item = model.selected { return perform(action, on: item) }
         guard model.isGlobalSearch, let target = model.learnedTarget, !model.navigationLoading else { return false }
         cancelPending()
         guard model.resolvingLearnedTarget else { return true }
-        pendingAction = PendingAction(action: action, target: target, query: model.query,
-                                      source: model.source, fullText: model.searchesFullText)
+        pendingAction = PendingAction(action: action, target: target, context: searchContext)
         return true
     }
 
@@ -890,8 +916,7 @@ struct LauncherView: View {
         guard let pending = pendingAction, let item = model.selected else { return }
         pendingAction = nil
         guard item.id == pending.target, model.learnedTarget == pending.target,
-              model.query == pending.query, model.source == pending.source,
-              model.searchesFullText == pending.fullText, model.isGlobalSearch, !model.navigationLoading,
+              searchContext == pending.context, model.isGlobalSearch, !model.navigationLoading,
               scenePhase == .active, settingsRequest == nil, abbreviationItem == nil, !pickingFiles, !pickingFolder else { return }
         _ = perform(pending.action, on: item)
     }
@@ -916,19 +941,18 @@ struct LauncherView: View {
         cancelPending()
         if model.activateNavigationItem(item) { return }
 
-        let currentQuery = model.query
-        let learningQuery = model.isGlobalSearch ? currentQuery : ""
-        let source = model.source
-        let fullText = model.searchesFullText
+        let context = searchContext
+        let learningQuery = model.isGlobalSearch ? context.query : ""
         let operation = UUID()
         activeOperation = operation
         let task = Task {
             defer { finishOperation(operation) }
             do {
                 try Task.checkCancellation()
-                try await openInDefaultApp(item)
-                model.recordOpen(item, query: learningQuery, source: source, fullText: fullText)
-                if model.query == currentQuery && model.source == source && model.searchesFullText == fullText {
+                guard searchContext == context else { return }
+                try await openInDefaultApp(item, context: context)
+                model.recordOpen(item, query: learningQuery, source: context.source, fullText: context.fullText)
+                if searchContext == context {
                     if model.isGlobalSearch { model.reset(refocusSearch: false) }
                     dismiss()
                 }
@@ -939,14 +963,15 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
-        if item.source == .files { preparing = task }
+        if item.source == .files { preparing = (task, context) }
     }
 
-    private func openInDefaultApp(_ item: SearchItem) async throws {
+    private func openInDefaultApp(_ item: SearchItem, context: SearchContext) async throws {
         switch item.source {
         case .files:
             let file = try await model.file(item)
             try Task.checkCancellation()
+            guard searchContext == context else { throw CancellationError() }
             #if os(macOS)
             if item.id.hasPrefix("spotlight:") {
                 preparing = nil
@@ -956,6 +981,7 @@ struct LauncherView: View {
             #endif
             let document = try await file.preparedForAccess()
             try Task.checkCancellation()
+            guard searchContext == context else { throw CancellationError() }
             preparing = nil
             try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: document.fileURL, rootURL: document.rootURL))
         case .apps:
@@ -987,15 +1013,18 @@ struct LauncherView: View {
     private func preview(_ item: SearchItem) -> Bool {
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
         cancelPending()
+        let context = searchContext
         let operation = UUID()
         activeOperation = operation
         let task = Task {
             defer { finishOperation(operation) }
             do {
                 try Task.checkCancellation()
+                guard searchContext == context else { return }
                 if item.source == .files {
                     let file = try await model.file(item).preparedForAccess()
                     try Task.checkCancellation()
+                    guard searchContext == context else { return }
                     let access = file.rootURL.startAccessingSecurityScopedResource()
                     guard FileManager.default.isReadableFile(atPath: file.fileURL.path) else {
                         if access { file.rootURL.stopAccessingSecurityScopedResource() }
@@ -1024,7 +1053,7 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
-        preparing = task
+        preparing = (task, context)
         return true
     }
 
@@ -1033,9 +1062,17 @@ struct LauncherView: View {
             .appendingPathComponent("keyline-preview-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        let filename = item.title.replacingOccurrences(of: "/", with: " ")
-            .replacingOccurrences(of: ":", with: " ")
-        let url = folder.appendingPathComponent(String(filename.prefix(80)) + ".txt")
+        // Bound the byte length as well as the number of characters.
+        // Long emoji titles can otherwise exceed the volume's name limit.
+        var filename = ""
+        for character in item.title.prefix(80) {
+            let part = character == "/" || character == ":" || character.isNewline || character == "\0"
+                ? " " : String(character)
+            guard filename.utf8.count + part.utf8.count <= 180 else { break }
+            filename += part
+        }
+        if filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { filename = "Preview" }
+        let url = folder.appendingPathComponent(filename + ".txt")
         var lines = [item.title, item.detail]
         if let link = item.url, ["http", "https"].contains(link.scheme ?? "") {
             lines.append(link.absoluteString)

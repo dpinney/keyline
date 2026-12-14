@@ -42,9 +42,23 @@ enum SimulatorSmoke {
             else { throw Failure(message: "Quick Look preparation") }
             let cached = await FolderTitleCache().load(grants: await restored.grantIDs())
             guard cached.contains(row) else { throw Failure(message: "Restored title cache") }
+            // Type again before the folder provider has even started. The
+            // late page must not swallow a newer query or its Return target.
+            model.query = "planning"
+            guard model.enterFolder() else { throw Failure(message: "Folder lookup did not start") }
+            model.query = "ar"
+            guard !model.navigationLoading, model.isGlobalSearch, model.selected?.id == row.id else {
+                throw Failure(message: "Stale folder load won a race against typing")
+            }
+            for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
+            guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
             model.query = "planning"
             guard model.enterFolder() else { throw Failure(message: "Could not browse") }
             try await waitUntil { !model.navigationLoading }
+            guard model.beginSend(row), model.goBack(), model.browsing,
+                  !model.navigationLoading, model.results.contains(row) else {
+                throw Failure(message: "Cancelling Send To also left the folder")
+            }
             guard model.results.contains(row), model.goBack(), model.query == "planning" else {
                 throw Failure(message: "Folder navigation did not restore the query")
             }

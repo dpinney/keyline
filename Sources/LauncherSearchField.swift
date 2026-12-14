@@ -32,8 +32,10 @@ struct LauncherSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: SearchTextField, context: Context) {
         context.coordinator.parent = self
-        field.placeholderString = placeholder
-        field.setAccessibilityLabel(placeholder)
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+            field.setAccessibilityLabel(placeholder)
+        }
         field.preview = preview
         if let editor = field.currentEditor() as? NSTextView {
             if !editor.hasMarkedText() && editor.string != text {
@@ -162,8 +164,10 @@ struct LauncherSearchField: UIViewRepresentable {
 
     func updateUIView(_ field: SearchTextField, context: Context) {
         context.coordinator.parent = self
-        field.placeholder = placeholder
-        field.accessibilityLabel = placeholder
+        if field.placeholder != placeholder {
+            field.placeholder = placeholder
+            field.accessibilityLabel = placeholder
+        }
         field.move = move
         field.escape = escape
         field.tab = tab
@@ -239,16 +243,20 @@ struct LauncherSearchField: UIViewRepresentable {
             return compare(selection.start, to: boundary) == .orderedSame
         }
 
-        override var keyCommands: [UIKeyCommand]? {
-            // Let the input method use arrows and Escape to choose a candidate.
-            guard markedTextRange == nil else { return super.keyCommands }
+        private lazy var navigationKeys: [UIKeyCommand] = {
             let commands = [
                 UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(up)),
                 UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(down)),
                 UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancel))
             ]
             commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
-            return (super.keyCommands ?? []) + commands
+            return commands
+        }()
+
+        override var keyCommands: [UIKeyCommand]? {
+            // Let the input method use arrows and Escape to choose a candidate.
+            guard markedTextRange == nil else { return super.keyCommands }
+            return (super.keyCommands ?? []) + navigationKeys
         }
 
         @objc private func up() { if markedTextRange == nil { move?(-1) } }

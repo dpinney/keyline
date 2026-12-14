@@ -119,6 +119,9 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
+The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) times uncached ranking, repeat lookups and merging late results on a 50,000-title catalog. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also runs live Spotlight queries before release.
+
+
 To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Publishing a matching version tag manually also runs the workflow. It preserves existing release notes, assets and drafts.
 
 `swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The simulator smoke tests exercise account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.

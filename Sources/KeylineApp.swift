@@ -79,6 +79,10 @@ private struct LauncherLifecycle: ViewModifier {
     @MainActor
     private func verifySpotlight() async {
         model.source = .files
+        model.toggleBrowse()
+        model.query = "k"
+        guard !model.navigationLoading, model.isGlobalSearch else { return }
+        for text in ["ke", "key", "keyl", "key", "ke", ""] { model.query = text }
         for (text, fullText) in [("k", false), ("mr", false), ("monthly report", false), ("#maybee", true)] {
             model.query = text
             if model.searchesFullText != fullText { model.toggleFullText() }

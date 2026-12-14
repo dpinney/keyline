@@ -31,5 +31,37 @@ struct Benchmark {
         times.sort()
         print(String(format: "Keyline benchmark | %d titles | build %.2f s | %d queries | median %.2f ms | p95 %.2f ms | %d matches",
                      rows.count, build, times.count, times[times.count / 2], times[times.count * 95 / 100], matches))
+
+        // Exercise the same cache and merge path as the two native launchers.
+        // Compare every ID with a fresh scan before measuring the faster path.
+        var ranking = LauncherRanking()
+        ranking.index = index
+        ranking.usage = usage
+        let late = (0..<64).map { n in
+            SearchItem(id: "spotlight:sample:\(n)", title: "\(names[n % names.count]) \(n).txt",
+                       detail: "Example", url: nil, source: .files, icon: "doc")
+        }
+        for key in keys {
+            let expected = index.search(key, usage: usage, limit: rows.count)
+            precondition(ranking.search(key) == Array(expected.prefix(32)))
+            let merged = index.search(key, usage: usage, limit: rows.count, indexedTitleMatches: late)
+            precondition(ranking.search(key, indexedTitleMatches: late) == Array(merged.prefix(32)))
+        }
+        for (label, arrivals) in [("repeat", [SearchItem]()), ("merge 64 arriving hits", late)] {
+            var samples: [Double] = []
+            var hits = 0
+            for _ in 0..<12 {
+                for key in keys {
+                    let before = DispatchTime.now().uptimeNanoseconds
+                    let result = ranking.search(key, indexedTitleMatches: arrivals)
+                    samples.append(Double(DispatchTime.now().uptimeNanoseconds - before) / 1_000_000)
+                    hits += result.count
+                }
+            }
+            samples.sort()
+            let median = samples[samples.count / 2]
+            let p95 = samples[samples.count * 95 / 100]
+            print(String(format: "Keyline \(label) benchmark | median %.5f ms | p95 %.5f ms | %d matches", median, p95, hits))
+        }
     }
 }
