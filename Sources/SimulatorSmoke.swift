@@ -33,6 +33,8 @@ enum SimulatorSmoke {
             await model.forgetShortcut(added.id)
             model.reset()
 
+            try await verifySafariBookmarks(model)
+
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Project files", isDirectory: true)
             let nested = root.appendingPathComponent("Planning", isDirectory: true)
@@ -134,6 +136,43 @@ enum SimulatorSmoke {
         } catch {
             model.smokeStatus = error.localizedDescription
         }
+    }
+
+    private static func verifySafariBookmarks(_ model: LauncherModel) async throws {
+        guard model.bookmarkCount == 0 else { throw Failure(message: "Expected a clean bookmark index") }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p><DT><H3>Favorites</H3><DL><p>
+            <DT><A HREF="https://sundial.example/plan">Meridian Forecast</A>
+            </DL><p></DL><p>
+            """
+        try Data(html.utf8).write(to: file)
+        await model.importSafariBookmarks(file)
+        model.source = .bookmark
+        model.query = "mf"
+        let item = model.selected
+        let indexed = model.bookmarkCount == 1 && item?.source == .bookmark &&
+            item?.title == "Meridian Forecast" && item?.url?.absoluteString == "https://sundial.example/plan"
+        model.source = nil
+        model.query = "meridian"
+        let inAll = model.selected == item
+        model.source = .safari
+        let separateFromHistory = model.results.isEmpty
+        model.source = .bookmark
+        model.query = "sundial"
+        let titlesOnly = model.results.isEmpty
+        model.toggleFullText()
+        let urlMatch = model.selected == item
+        model.toggleFullText()
+        model.query = "meridian"
+        await model.clearSafariBookmarks()
+        let cleared = model.bookmarkCount == 0 && model.results.isEmpty
+        model.reset()
+        guard indexed, inAll, separateFromHistory else { throw Failure(message: "Safari bookmark filters") }
+        guard titlesOnly, urlMatch else { throw Failure(message: "Safari bookmark search modes") }
+        guard cleared else { throw Failure(message: "Clearing Safari bookmarks") }
     }
 
     private static func waitUntil(_ ready: () -> Bool) async throws {

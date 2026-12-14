@@ -23,6 +23,7 @@ struct KeylineApp: App {
                 .background(MacLauncherWindow(launcher: launcher, id: "launcher"))
                 .onReceive(NotificationCenter.default.publisher(for: .keylineLauncherDidShow)) { _ in
                     model.refocus()
+                    Task { await model.refreshSafariBookmarks() }
                     Task { await model.refreshLiveSafariHistory() }
                     Task { await model.refreshShortcuts() }
                     Task { await model.refreshAppleMail() }
@@ -203,15 +204,17 @@ private struct LauncherLifecycle: ViewModifier {
                     await model.refreshAppleMail()
                 }
             }
-            .task(id: scenePhase == .active && model.liveSafariHistory) {
-                guard scenePhase == .active, model.liveSafariHistory else { return }
+            .task(id: scenePhase == .active && (model.liveSafariHistory || model.liveSafariBookmarks)) {
+                guard scenePhase == .active, model.liveSafariHistory || model.liveSafariBookmarks else { return }
                 while !Task.isCancelled {
                     do {
                         try await Task.sleep(for: .seconds(15))
                     } catch {
                         return
                     }
+                    async let bookmarks: Void = model.refreshSafariBookmarks()
                     await model.refreshLiveSafariHistory()
+                    await bookmarks
                 }
             }
         #endif

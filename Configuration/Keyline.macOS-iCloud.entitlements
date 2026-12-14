@@ -7,6 +7,7 @@
 	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
 	<array>
 		<string>/Library/Mail/</string>
+		<string>/Library/Safari/Bookmarks.plist</string>
 		<string>/Library/Safari/History.db</string>
 		<string>/Library/Safari/History.db-shm</string>
 		<string>/Library/Safari/History.db-wal</string>

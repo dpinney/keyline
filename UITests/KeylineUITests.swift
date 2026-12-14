@@ -21,6 +21,10 @@ final class KeylineUITests: XCTestCase {
         }
         openSettings()
         capture("Keyline-iPhone-Settings")
+        tapSettingsButton("settings-bookmarks")
+        XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
+        capture("Keyline-iPhone-Bookmarks")
+        tapSettingsButton("settings-back")
         tapSettingsButton("settings-personal")
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))

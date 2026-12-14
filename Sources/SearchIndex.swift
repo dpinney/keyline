@@ -145,7 +145,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {
-        ["contact:", "mail:", "safari:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
+        ["contact:", "mail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
     }
 
     func forCloudSync() -> Self {

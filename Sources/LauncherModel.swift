@@ -59,9 +59,14 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var mailCount = 0
     @Published private(set) var mailBusy = false
     @Published private(set) var mailMessage: String?
+    @Published private(set) var bookmarkCount = 0
+    @Published private(set) var bookmarkBusy = false
     @Published private(set) var safariCount = 0
     @Published private(set) var safariBusy = false
     #if os(macOS)
+    @Published private(set) var liveSafariBookmarks = UserDefaults.standard.bool(forKey: "liveSafariBookmarks")
+    @Published private(set) var bookmarkIssue: SafariBookmarkSource.Failure?
+    private var bookmarkStamp: SafariBookmarkSource.Stamp?
     @Published private(set) var liveSafariHistory = UserDefaults.standard.bool(forKey: "liveSafariHistory")
     @Published private(set) var safariLiveMessage: String?
     @Published private(set) var safariNeedsPermission = false
@@ -100,6 +105,8 @@ final class LauncherModel: ObservableObject {
     private var folderIndex: Task<SearchIndex, Never>?
     private let mail = MailSource()
     private let safari = SafariHistorySource()
+    private let bookmarks = SafariBookmarkSource()
+    private var bookmarkIndex: SearchIndex?
     #if os(iOS)
     private let localText = LocalTextSearch()
     #endif
@@ -221,6 +228,7 @@ final class LauncherModel: ObservableObject {
         if target.hasPrefix("file:") { return folderBusy }
         if target.hasPrefix("pin:") { return refreshingPins }
         if target.hasPrefix("mail:") { return mailBusy }
+        if target.hasPrefix("bookmark:") { return bookmarkBusy }
         if target.hasPrefix("safari:") { return safariBusy }
         return false
     }
@@ -270,7 +278,7 @@ final class LauncherModel: ObservableObject {
 
     var availableSources: [SearchSource] {
         // An empty source still needs a stable way to request access or refresh it.
-        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .calendar, .contacts, .mail, .safari, .reminders]
+        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .calendar, .contacts, .mail, .bookmark, .safari, .reminders]
         if showExamples { sources.append(.sample) }
         return sources
     }
@@ -290,6 +298,7 @@ final class LauncherModel: ObservableObject {
         // the Files provider is resolving its grants.
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
+        async let restoreBookmarks: Void = startSafariBookmarks()
         async let restoreSafari: Void = startSafariHistory()
         pinnedFiles = await pins.items()
         await rebuild()
@@ -298,6 +307,7 @@ final class LauncherModel: ObservableObject {
         await restore
         await restoreMail
         await restoreSafari
+        await restoreBookmarks
     }
 
     func foregrounded() async {
@@ -310,6 +320,7 @@ final class LauncherModel: ObservableObject {
         #if os(macOS)
         Task { await refreshShortcuts() }
         Task { await refreshAppleMail() }
+        Task { await refreshSafariBookmarks() }
         // Refocusing the launcher must never restart a long provider scan.
         let interval: TimeInterval = 300
         #else
@@ -701,6 +712,84 @@ final class LauncherModel: ObservableObject {
         mailRefreshedAt = snapshot.updatedAt
         mailMessage = snapshot.credentialWarning
     }
+
+    private func startSafariBookmarks() async {
+        #if os(macOS)
+        if liveSafariBookmarks {
+            await refreshSafariBookmarks()
+            return
+        }
+        #endif
+        await updateImportedBookmarks(restoring: true) { try $0.load() }
+    }
+
+    func importSafariBookmarks(_ url: URL) async {
+        await updateImportedBookmarks { try $0.importBookmarks(url: url) }
+    }
+
+    func clearSafariBookmarks() async {
+        await updateImportedBookmarks { source in
+            try source.clear()
+            return []
+        }
+    }
+
+    private func updateImportedBookmarks(restoring: Bool = false,
+        _ read: @escaping @Sendable (SafariBookmarkSource) throws -> [SearchItem]) async {
+        #if os(macOS)
+        guard !liveSafariBookmarks else { return }
+        #endif
+        guard !bookmarkBusy else { return }
+        bookmarkBusy = true
+        defer { bookmarkBusy = false }
+        do {
+            let source = bookmarks
+            let items = try await Task.detached(priority: .userInitiated) { try read(source) }.value
+            await applyBookmarks(items)
+        } catch {
+            if restoring { await applyBookmarks([]) }
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func applyBookmarks(_ items: [SearchItem]) async {
+        guard bookmarkIndex != nil || !items.isEmpty else { return }
+        bookmarkIndex = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
+            SearchIndex(items: items)
+        }.value
+        bookmarkCount = items.count
+        await rebuild()
+    }
+
+    #if os(macOS)
+    func setLiveSafariBookmarks(_ enabled: Bool) async {
+        guard !bookmarkBusy, liveSafariBookmarks != enabled else { return }
+        liveSafariBookmarks = enabled
+        UserDefaults.standard.set(enabled, forKey: "liveSafariBookmarks")
+        bookmarkStamp = nil
+        bookmarkIssue = nil
+        await startSafariBookmarks()
+    }
+
+    func refreshSafariBookmarks(force: Bool = false) async {
+        guard liveSafariBookmarks, !bookmarkBusy else { return }
+        bookmarkBusy = true
+        defer { bookmarkBusy = false }
+        let reader = bookmarks
+        let previous = force ? nil : bookmarkStamp
+        do {
+            let snapshot = try await Task.detached { try reader.live(after: previous) }.value
+            guard let snapshot else { return }
+            bookmarkIssue = nil
+            bookmarkStamp = snapshot.stamp
+            await applyBookmarks(snapshot.items)
+        } catch {
+            bookmarkStamp = nil
+            bookmarkIssue = error as? SafariBookmarkSource.Failure ?? .damaged
+            await applyBookmarks([])
+        }
+    }
+    #endif
 
     func importSafariHistory(_ url: URL) async {
         #if os(macOS)
@@ -1858,6 +1947,7 @@ final class LauncherModel: ObservableObject {
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
         if let history = await currentSafari?.value { reusable.append(history) }
+        if let bookmarkIndex { reusable.append(bookmarkIndex) }
         if let files = await currentFiles?.value { reusable.append(files) }
         #if os(macOS)
         if let appleMailIndex { reusable.append(appleMailIndex) }
@@ -1897,6 +1987,9 @@ final class LauncherModel: ObservableObject {
             #endif
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches)
+            if bookmarkCount > 0 && (source == nil || source == .bookmark) {
+                rows = SafariBookmarkSource.uniquePages(in: rows)
+            }
             #if os(macOS)
             // When IMAP and local Mail return the same Message-ID, the
             // highest-ranked copy wins, including an existing saved shortcut.

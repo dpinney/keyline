@@ -74,6 +74,6 @@ if manifest.exists():
     for test in json.loads(manifest.read_text()):
         for item in test.get('attachments', []):
             name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
-            if name in ['Keyline-iPhone-Apple-Sources', 'Keyline-iPhone-Calendar', 'Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook', 'Keyline-iPhone-Abbreviation', 'Keyline-iPhone-Drive', 'Keyline-iPhone-Mail', 'Keyline-iPhone-Settings']:
+            if name in ['Keyline-iPhone-Apple-Sources', 'Keyline-iPhone-Bookmarks', 'Keyline-iPhone-Calendar', 'Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook', 'Keyline-iPhone-Abbreviation', 'Keyline-iPhone-Drive', 'Keyline-iPhone-Mail', 'Keyline-iPhone-Settings']:
                 shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
 PY

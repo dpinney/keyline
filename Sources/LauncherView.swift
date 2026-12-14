@@ -606,7 +606,7 @@ struct LauncherView: View {
 
     private func resultTint(_ source: SearchSource) -> Color {
         switch source {
-        case .drive, .safari: .blue
+        case .drive, .bookmark, .safari: .blue
         case .mail, .contacts, .shortcuts: .indigo
         case .calendar, .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
         default: accent
@@ -736,6 +736,33 @@ struct LauncherView: View {
         }
     }
 
+    @ViewBuilder
+    private var bookmarkSetup: some View {
+        if model.bookmarkBusy {
+            ProgressView("Reading bookmarks…").controlSize(.small)
+        } else {
+            Text("Search Safari bookmarks").font(.headline)
+            #if os(macOS)
+            if model.liveSafariBookmarks {
+                Text(model.bookmarkIssue?.localizedDescription ?? "Save a bookmark in Safari to find it here.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Include bookmarks and Favorites from this Mac.").foregroundStyle(.secondary)
+                Button("Search live Safari bookmarks") {
+                    Task { await model.setLiveSafariBookmarks(true) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            #else
+            Text("Import your bookmarks and Favorites from a Safari export.").foregroundStyle(.secondary)
+            #endif
+            Button("Bookmark settings") { settings(.bookmark) }
+                #if os(iOS)
+                .buttonStyle(.borderedProminent)
+                #endif
+        }
+    }
+
     private var emptyResults: some View {
         VStack(alignment: .leading, spacing: 9) {
             if model.sendTitle != nil {
@@ -777,6 +804,8 @@ struct LauncherView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 #endif
+            } else if model.source == .bookmark && model.bookmarkCount == 0 {
+                bookmarkSetup
             } else if model.source == .safari && model.safariCount == 0 {
                 #if os(macOS)
                 if model.liveSafariHistory {

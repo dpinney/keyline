@@ -100,8 +100,32 @@
 		6F975F8386805128CC8EE781 /* SafariHistorySource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariHistorySource.swift; sourceTree = "<group>";
 		};
+		9ED99723CC7043B59370F061 /* SafariExport.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExport.swift; sourceTree = "<group>";
+		};
+		1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariBookmarkSource.swift; sourceTree = "<group>";
+		};
+		BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariBookmarkPlist.swift; sourceTree = "<group>";
+		};
+		D3FCCED78E4C451088063F89 /* SafariBookmarkHTML.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariBookmarkHTML.swift; sourceTree = "<group>";
+		};
 		DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 6F975F8386805128CC8EE781 /* SafariHistorySource.swift */;
+		};
+		BECC8CAA5719453591568A10 /* SafariExport.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 9ED99723CC7043B59370F061 /* SafariExport.swift */;
+		};
+		FC626068CE024F9084A51B21 /* SafariBookmarkSource.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */;
+		};
+		18EF3FCC3E6247CFB631C7B2 /* SafariBookmarkPlist.swift in build */ = {
+			isa = PBXBuildFile; fileRef = BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */;
+		};
+		B2E177220BE14A80AC0CA186 /* SafariBookmarkHTML.swift in build */ = {
+			isa = PBXBuildFile; fileRef = D3FCCED78E4C451088063F89 /* SafariBookmarkHTML.swift */;
 		};
 		C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariLiveHistorySource.swift; sourceTree = "<group>";
@@ -332,6 +356,10 @@
 			    300EB892EB9CFBD724EDC641 /* IMAPProtocol.swift */,
 			    DE9AADE845266AD65744CE4C /* MailSource.swift */,
 			    6F975F8386805128CC8EE781 /* SafariHistorySource.swift */,
+			    9ED99723CC7043B59370F061 /* SafariExport.swift */,
+			    1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */,
+			    BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */,
+			    D3FCCED78E4C451088063F89 /* SafariBookmarkHTML.swift */,
 			    C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */,
 			    AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */,
 			    893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */,
@@ -392,6 +420,10 @@
 			    503A22F1D16F245F3E2FE897 /* IMAPProtocol.swift in build */,
 			    C0EA4D8A59387D768B8BC1C9 /* MailSource.swift in build */,
 			    DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */,
+			    BECC8CAA5719453591568A10 /* SafariExport.swift in build */,
+			    FC626068CE024F9084A51B21 /* SafariBookmarkSource.swift in build */,
+			    18EF3FCC3E6247CFB631C7B2 /* SafariBookmarkPlist.swift in build */,
+			    B2E177220BE14A80AC0CA186 /* SafariBookmarkHTML.swift in build */,
 			    94F2F2B501BF4AE3A6B0E444 /* SafariLiveHistorySource.swift in build */,
 			    9929C88890B8C7626CEA11BB /* AppleMailMessage.swift in build */,
 			    0C1BF84E62BE26A55408D720 /* AppleMailSource.swift in build */,
@@ -497,19 +529,19 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "19";
+			    "CURRENT_PROJECT_VERSION" = "20";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
 			    "INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=iphone*]" = "Keyline searches the files you choose and opens selected documents in Quick Look or another app.";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari profile history so you can search it on this Mac.";
+			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari bookmarks, browsing history and the local Mail index when you enable their search on this Mac.";
 			    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = "YES";
 			    "INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = "YES";
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.10";
+			    "MARKETING_VERSION" = "0.6.11";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -527,19 +559,19 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "19";
+			    "CURRENT_PROJECT_VERSION" = "20";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
 			    "INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
 			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=iphone*]" = "Keyline searches the files you choose and opens selected documents in Quick Look or another app.";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari profile history so you can search it on this Mac.";
+			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari bookmarks, browsing history and the local Mail index when you enable their search on this Mac.";
 			    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = "YES";
 			    "INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = "YES";
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.10";
+			    "MARKETING_VERSION" = "0.6.11";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

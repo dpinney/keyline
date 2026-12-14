@@ -45,7 +45,7 @@ Create an internal TestFlight group for your account. Add an iOS Archive action 
 
 Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its settings directly.
 
-- **Online & Index** manages Google Drive, Mail, Safari history, Apple sources, apps and Shortcuts. On Mac it also contains **Folders & Pins**. On iPhone, look under **Files** for folders and pins.
+- **Online & Index** manages Google Drive, Mail, Safari bookmarks and history, Apple sources, apps and Shortcuts. On Mac it also contains **Folders & Pins**. On iPhone, look under **Files** for folders and pins.
 - **Spotlight → Search Scope** on Mac defaults to **Home Folder** for both filenames and full text. **This Mac** restores the wider search. **Off** disables Spotlight in Keyline. These choices leave Keyline’s own index and other apps unchanged.
 - **Other → General** contains learned abbreviations, examples and the Mac keyboard shortcut.
 
@@ -86,7 +86,7 @@ Turn on **Full Text** beside the search field or press **⇧⌘F** on Mac. Keyli
 - **Files on Mac** combines Spotlight with a local index of names from granted folders and any connected Google Drive catalog. Select **Files** to search those titles. Full Text in Files uses Spotlight for document contents. Select **Google Drive** or **All** for Google’s indexed text when connected.
 - **Files on iPhone** searches folders you’ve added, including available text, CSV, code, Word (.docx), and PDFs with a text layer in Full Text mode. Large files and cloud placeholders may be skipped.
 - **Mail** on Mac adds senders and available Apple Mail preview snippets. A connected iCloud Inbox also supports server-side searches of headers and message bodies.
-- **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. **Safari History** includes URLs.
+- **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. **Safari History** includes URLs. **Bookmarks** includes URLs and folder names.
 
 Title matches still rank ahead of content matches, and learned shortcuts for Full Text stay on the device. Keyline sends content queries to Google Drive or iCloud Mail when the selected filter includes those sources. Local file contents stay on-device.
 
@@ -107,6 +107,17 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 4. **Shift+Enter** previews the subject, sender and date. **Enter** asks Mail to open the exact message using its Message-ID. When the index lacks that ID, Keyline checks the selected message’s downloaded header. If there is no usable ID, Keyline reports that it cannot open that message.
 
 Keyline opens Apple Mail’s local Envelope Index read-only. It checks for changes on launch, when you return and every minute while active. Use **Refresh Apple Mail** for an immediate check. Turning off the source clears its in-memory results. Learned abbreviations, opaque IDs and usage counts stay local. Apple can change the database format, so support can vary by macOS version.
+
+## Search Safari bookmarks and Favorites
+
+Use **Settings → Online & Index → Safari Bookmarks**. Bookmarks and Safari History are independent.
+
+- **Mac** — Enable **Search live Safari bookmarks**. Allow access if macOS asks. If blocked, use the privacy settings link or turn off live search and import a copy. Keyline reads Safari’s local Bookmarks.plist into memory when the launcher opens and checks for changes every 15 seconds while active. Turning off live search restores any previous import.
+- **iPhone** — In **Settings → Apps → Safari → Export**, select only **Bookmarks** and save the ZIP to Files. In Keyline, choose **Import Safari bookmarks** and select the ZIP. Repeat to refresh. You can also import a [Safari export](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari), Bookmarks.html or Bookmarks.plist on Mac. **Clear imported bookmarks** removes the local copy and leaves Safari untouched.
+
+Search **All** or **Bookmarks** by title or initials. **Full Text** also matches folder names and URLs. Return opens the link in your default browser. Shift+Return previews its details. A page also found in History appears once in All, keeping the higher-ranked match. Learned bookmark abbreviations stay on this device.
+
+Keyline indexes HTTP and HTTPS bookmarks, including nested Favorites. It skips Reading List, bookmarklets and links with embedded credentials. The ZIP importer reads only HTML entries. It never needs your passwords or payment cards.
 
 ## Search iCloud Mail and Safari history
 

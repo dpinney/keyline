@@ -1,15 +1,7 @@
 import Foundation
 
-#if canImport(ZIPFoundation)
-import ZIPFoundation
-#endif
-
 /// Imports a snapshot of Safari's exported history and normalizes Safari visits for search.
 struct SafariHistorySource: Sendable {
-    private static let maxJSONBytes = 24 * 1_024 * 1_024
-    private static let maxArchiveBytes = 64 * 1_024 * 1_024
-    private static let maxExpandedBytes = 64 * 1_024 * 1_024
-    private static let maxArchiveEntries = 512
     static let maxRows = 20_000
 
     private let directory: URL?
@@ -27,12 +19,12 @@ struct SafariHistorySource: Sendable {
 
     /// A successful import replaces the previous snapshot. A failed import leaves it intact.
     func importHistory(url: URL) throws -> [SearchItem] {
-        let records = try withReadAccess(to: url) { readableURL in
+        let records = try SafariExport.withReadAccess(to: url) { readableURL in
             if url.pathExtension.lowercased() == "zip" {
                 return try readArchive(at: readableURL)
             }
 
-            let bytes = try readJSON(at: readableURL)
+            let bytes = try SafariExport.readFile(at: readableURL)
             guard let rows = try historyRows(in: bytes) else { throw ImportError.notSafariHistory }
             var byURL: [String: Record] = [:]
             try merge(rows, into: &byURL)
@@ -41,18 +33,7 @@ struct SafariHistorySource: Sendable {
         try Task.checkCancellation()
 
         let location = try storageURL()
-        let folder = location.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        #if os(iOS)
-        var protectedFolder = folder
-        var resources = URLResourceValues()
-        resources.isExcludedFromBackup = true
-        try protectedFolder.setResourceValues(resources)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtection]
-        #else
-        let options: Data.WritingOptions = .atomic
-        #endif
-        try JSONEncoder().encode(records).write(to: location, options: options)
+        try SafariExport.write(records, to: location)
         return searchItems(from: records)
     }
 
@@ -77,76 +58,10 @@ struct SafariHistorySource: Sendable {
         .appendingPathComponent("history.json")
     }
 
-    private func withReadAccess<T>(to url: URL, _ read: (URL) throws -> T) throws -> T {
-        #if os(macOS) || os(iOS)
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var coordinationError: NSError?
-        var outcome: Result<T, Error>?
-        NSFileCoordinator().coordinate(
-            readingItemAt: url,
-            options: .withoutChanges,
-            error: &coordinationError
-        ) { readableURL in
-            outcome = Result { try read(readableURL) }
-        }
-        if let coordinationError { throw coordinationError }
-        guard let outcome else { throw ImportError.couldNotRead }
-        return try outcome.get()
-        #else
-        return try read(url)
-        #endif
-    }
-
-    private func readJSON(at url: URL) throws -> Data {
-        try validateSize(of: url, maximum: Self.maxJSONBytes)
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let data = try file.read(upToCount: Self.maxJSONBytes + 1) ?? Data()
-        guard data.count <= Self.maxJSONBytes else { throw ImportError.tooLarge }
-        return data
-    }
-
-    private func validateSize(of url: URL, maximum: Int) throws {
-        guard url.isFileURL else { throw ImportError.couldNotRead }
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let bytes = values.fileSize else {
-            throw ImportError.couldNotRead
-        }
-        guard bytes <= maximum else { throw ImportError.tooLarge }
-    }
-
     private func readArchive(at url: URL) throws -> [Record] {
-        #if canImport(ZIPFoundation)
-        try validateSize(of: url, maximum: Self.maxArchiveBytes)
-        let archive = try Archive(url: url, accessMode: .read)
         var byURL: [String: Record] = [:]
         var foundHistory = false
-        var expandedBytes = 0
-        for (index, entry) in archive.enumerated() {
-            try Task.checkCancellation()
-            guard index < Self.maxArchiveEntries else { throw ImportError.tooLarge }
-            let path = entry.path
-            // Localized Safari exports have different names, including profile suffixes.
-            // Classify JSON data by its metadata. Never extract other archive members to disk.
-            guard entry.type == .file, path.lowercased().hasSuffix(".json"),
-                  !path.hasPrefix("__MACOSX/"),
-                  !path.split(separator: "/").contains(where: { $0.hasPrefix(".") })
-            else { continue }
-
-            guard entry.uncompressedSize <= UInt64(Self.maxJSONBytes) else { throw ImportError.tooLarge }
-            var bytes = Data()
-            let checksum = try archive.extract(entry) { chunk in
-                try Task.checkCancellation()
-                guard chunk.count <= Self.maxJSONBytes - bytes.count,
-                      chunk.count <= Self.maxExpandedBytes - expandedBytes
-                else { throw ImportError.tooLarge }
-                bytes.append(chunk)
-                expandedBytes += chunk.count
-            }
-            guard checksum == entry.checksum, UInt64(bytes.count) == entry.uncompressedSize else {
-                throw ImportError.damagedArchive
-            }
+        try SafariExport.readArchive(at: url, extensions: ["json"]) { bytes in
             if let rows = try historyRows(in: bytes) {
                 foundHistory = true
                 try merge(rows, into: &byURL)
@@ -154,9 +69,6 @@ struct SafariHistorySource: Sendable {
         }
         guard foundHistory else { throw ImportError.notSafariHistory }
         return mostRecent(byURL)
-        #else
-        throw ImportError.archiveUnavailable
-        #endif
     }
 
     private func historyRows(in data: Data) throws -> [Visit]? {
@@ -219,7 +131,7 @@ struct SafariHistorySource: Sendable {
             let path = url.path == "/" ? "" : url.path
             let date = Date(timeIntervalSince1970: Double(record.lastVisitMicroseconds) / 1_000_000)
             return SearchItem(
-                id: "safari:" + stableID(for: url.absoluteString),
+                id: "safari:" + SafariExport.stableID(for: url.absoluteString),
                 title: record.title.isEmpty ? String((host + path).prefix(160)) : record.title,
                 detail: String((host + path).prefix(100)) + " · " + formatter.string(from: date),
                 url: url,
@@ -228,13 +140,6 @@ struct SafariHistorySource: Sendable {
                 keywords: [host, url.absoluteString]
             )
         }
-    }
-
-    private func stableID(for text: String) -> String {
-        let value = text.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { hash, byte in
-            (hash ^ UInt64(byte)) &* 1_099_511_628_211
-        }
-        return String(value, radix: 16)
     }
 
     struct Record: Codable {
@@ -302,20 +207,14 @@ struct SafariHistorySource: Sendable {
     }
 
     private enum ImportError: LocalizedError {
-        case notSafariHistory, damagedHistory, damagedArchive, tooLarge, couldNotRead, archiveUnavailable
+        case notSafariHistory, damagedHistory
 
         var errorDescription: String? {
             switch self {
             case .notSafariHistory:
                 "Choose a Safari export containing History, or its extracted history JSON file."
-            case .damagedHistory, .damagedArchive:
+            case .damagedHistory:
                 "The Safari export appears to be damaged. Export History from Safari again."
-            case .tooLarge:
-                "The Safari export is too large. Export only History or select one Safari profile."
-            case .couldNotRead:
-                "Keyline couldn’t read the Safari export."
-            case .archiveUnavailable:
-                "Extract the Safari ZIP and choose the history JSON file."
             }
         }
     }

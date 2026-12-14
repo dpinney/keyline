@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 import AppKit
 #elseif os(iOS)
 import UIKit
+import SafariServices
 #endif
 
 struct LauncherSettings: View {
@@ -40,7 +41,7 @@ struct LauncherSettings: View {
 
     private enum Entry { case client, username, password }
     private enum Pane: String {
-        case files, drive, mail, safari, personal, apps, shortcuts, general
+        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, general
         #if os(macOS)
         case spotlight
         #endif
@@ -50,7 +51,8 @@ struct LauncherSettings: View {
             case .files: self = .files
             case .drive: self = .drive
             case .mail: self = .mail
-            case .safari, .bookmark: self = .safari
+            case .bookmark: self = .bookmarks
+            case .safari: self = .safari
             case .contacts, .calendar, .reminders: self = .personal
             case .apps: self = .apps
             case .shortcuts: self = .shortcuts
@@ -68,6 +70,7 @@ struct LauncherSettings: View {
             #else
             case .mail: "iCloud Mail"
             #endif
+            case .bookmarks: "Safari Bookmarks"
             case .safari: "Safari History"
             case .personal: "Apple Sources"
             case .apps: "Apps"
@@ -84,6 +87,7 @@ struct LauncherSettings: View {
             case .files: "folder"
             case .drive: "externaldrive"
             case .mail: "envelope"
+            case .bookmarks: "bookmark"
             case .safari: "safari"
             case .personal: "person.crop.circle"
             case .apps: "square.grid.2x2"
@@ -205,6 +209,7 @@ struct LauncherSettings: View {
             #endif
             row(.drive)
             row(.mail)
+            row(.bookmarks)
             row(.safari)
             row(.personal)
             row(.apps)
@@ -249,6 +254,7 @@ struct LauncherSettings: View {
         case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
         case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
         case .mail: model.mailUsername == nil ? "Not connected" : "\(model.mailCount.formatted()) messages"
+        case .bookmarks: model.bookmarkCount > 0 ? "\(model.bookmarkCount.formatted()) indexed" : "Import bookmarks and Favorites"
         case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
         case .personal: "Calendar, Contacts and Reminders"
         case .apps: "App links and custom launchers"
@@ -264,6 +270,7 @@ struct LauncherSettings: View {
             case .files: files
             case .drive: drive
             case .mail: mail
+            case .bookmarks: bookmarks
             case .safari: safari
             case .personal: personal
             case .apps: apps
@@ -561,6 +568,90 @@ struct LauncherSettings: View {
         }
     }
 
+    private var bookmarks: some View {
+        Section {
+            #if os(macOS)
+            Toggle("Search live Safari bookmarks", isOn: Binding(
+                get: { model.liveSafariBookmarks },
+                set: { enabled in Task { await model.setLiveSafariBookmarks(enabled) } }
+            ))
+            .disabled(model.bookmarkBusy)
+            if model.liveSafariBookmarks {
+                if let issue = model.bookmarkIssue {
+                    Text(issue.localizedDescription).foregroundStyle(.secondary)
+                    if issue == .permission,
+                       let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        Link("Open Full Disk Access settings", destination: url)
+                    }
+                    Text("You can also turn off live search and import a Safari export.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    bookmarkStatus
+                    Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshSafariBookmarks(force: true) }
+                }
+                .disabled(model.bookmarkBusy)
+            } else {
+                Text("Live search reads this Mac’s Safari bookmarks without changing them. macOS may ask for access.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                bookmarkImport
+            }
+            #else
+            bookmarkImport
+            #endif
+        } header: {
+            Text("Bookmarks and Favorites")
+        } footer: {
+            Text("Search by title or initials in All or Bookmarks. Full Text also matches URLs and folder names.")
+        }
+    }
+
+    @ViewBuilder
+    private var bookmarkStatus: some View {
+        if model.bookmarkBusy && model.bookmarkCount == 0 {
+            ProgressView("Reading bookmarks…").controlSize(.small)
+        } else {
+            Label("\(model.bookmarkCount.formatted()) indexed", systemImage: "bookmark.fill")
+        }
+    }
+
+    @ViewBuilder
+    private var bookmarkImport: some View {
+        if model.bookmarkCount > 0 || model.bookmarkBusy { bookmarkStatus }
+        #if os(iOS)
+        Text("In Settings → Apps → Safari → Export, select only Bookmarks. Save the ZIP to Files, then import it here.")
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Button("Export from Safari", systemImage: "square.and.arrow.up") {
+                Task {
+                    do { try await SFSafariSettings.openExportBrowsingDataSettings() }
+                    catch { errorMessage = "Open Settings → Apps → Safari → Export to save your bookmarks." }
+                }
+            }
+        }
+        #endif
+        #else
+        Text("In Safari, choose File → Export and select only Bookmarks.")
+            .font(.footnote).foregroundStyle(.secondary)
+        #endif
+        Button("Import Safari bookmarks", systemImage: "square.and.arrow.down") {
+            importType = .bookmarks
+            showingImporter = true
+        }
+        .disabled(model.bookmarkBusy)
+        Text("Choose a Safari ZIP, Bookmarks.html or Bookmarks.plist. Import again to refresh the copy on this device.")
+            .font(.footnote).foregroundStyle(.secondary)
+        if model.bookmarkCount > 0 {
+            Button("Clear imported bookmarks", role: .destructive) {
+                Task { await model.clearSafariBookmarks() }
+            }
+            .disabled(model.bookmarkBusy)
+        }
+    }
+
     private var safari: some View {
         Section("Safari History") {
             #if os(macOS)
@@ -840,6 +931,8 @@ struct LauncherSettings: View {
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
                 try model.importLearning(bytes)
+            } else if importType == .bookmarks {
+                Task { await model.importSafariBookmarks(url) }
             } else if importType == .safari {
                 Task { await model.importSafariHistory(url) }
             } else {
@@ -854,7 +947,7 @@ struct LauncherSettings: View {
     }
 
     private enum ImportType {
-        case folder, copyFolder, documents, learning, safari, google
+        case folder, copyFolder, documents, learning, bookmarks, safari, google
 
         var contentTypes: [UTType] {
             switch self {
@@ -862,6 +955,7 @@ struct LauncherSettings: View {
             case .documents: [.data, .package]
             case .learning: [.json]
             case .google: [.propertyList, .json, .plainText]
+            case .bookmarks: [.html, .zip, .propertyList]
             case .safari: [.json, .zip]
             }
         }
