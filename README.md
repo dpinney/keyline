@@ -64,7 +64,7 @@ Keyline starts in title-only mode. Search filenames, email subjects, contact nam
 Turn on **Full Text** beside the search field or press **⇧⌘F** on Mac. Keyline adds matches from indexed fields and searches the following contents after you type at least two characters.
 
 - **Google Drive** searches text Google has indexed in your connected Drive.
-- **Files on Mac** uses Spotlight on locally indexed volumes. Title mode matches filenames. Full Text also matches content that Spotlight has indexed. Choose **Files** to show local matches. Add a folder in Keyline Settings if macOS requires access for Quick Look, browsing, or copying.
+- **Files on Mac** combines Spotlight with a local index of names from granted folders and any connected Google Drive catalog. Select **Files** to search those titles. Full Text in Files uses Spotlight for document contents. Select **Google Drive** or **All** for Google’s indexed text when connected.
 - **Files on iPhone** searches folders you’ve added, including available text, CSV, code, Word (.docx), and PDFs with a text layer in Full Text mode. Large files and cloud placeholders may be skipped.
 - **Mail** searches headers and message bodies in the connected iCloud Inbox. You can find older messages even if the headers haven’t been indexed locally.
 - **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. **Safari History** includes URLs.
@@ -87,6 +87,14 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 - **Safari History on iPhone** uses a [Safari browsing data export](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari). Choose History when exporting, then select the ZIP or History JSON in Keyline Settings. Reimport to refresh. This option also works on Mac with live search off. Use **Clear imported history** to delete the saved snapshot.
 - Safari Quick Look shows the page title, URL, and visit date. Return opens the URL in your default browser. Mail and Safari history learning stays local when iCloud learning sync is enabled.
 - Local files use Quick Look for the file itself. For remote results, Quick Look shows the indexed metadata. On Mac, Return uses Finder or the associated app for local files. On iPhone, the system’s Open In options handle local documents.
+
+## Search Google Drive for desktop on Mac
+
+If Finder shows your files, open **Settings → Files → Add Folder** and choose **My Drive** or a shared drive. Keyline can index the filenames and folders that Google Drive for desktop exposes without a separate Google login. The **Google Drive** and **Files** filters both include those titles. **Refresh Files** rescans and shows a local Drive title count. Scanning reads metadata. The provider may fetch directory listings, and opening a file can require downloading it.
+
+With a home folder or startup disk grant, Keyline looks directly for Google Drive accounts under the current user's Library/CloudStorage folder. It skips unrelated trees. If macOS restricts the provider, select the specific folder in Finder. For a mirrored or custom Drive location, add that folder directly. Granting access to the entire disk is unnecessary.
+
+The scanner visits up to 100,000 entries per recognized Drive account or selected Drive folder and 25,000 per other selected folder. It skips hidden entries, symbolic links and package contents. If a scan hits a limit, add a narrower folder or connect Google Drive for server-side coverage. Title snapshots stay in the app’s local cache. Removing a folder removes its grant, leaving original files untouched. A Drive API link and a Finder item may both appear. Keyline preserves files that share a name.
 
 ## Connect Google Drive
 
@@ -111,7 +119,7 @@ The first page of titles is searchable while the index builds. A completed index
 ## Other sources and learning
 
 - **Calendar** indexes the past 90 days and the next year from accounts already in Apple Calendar. Space previews the event’s metadata and Return opens Calendar where available.
-- **Files** uses Spotlight on Mac and a local title catalog for folders you select on iPhone. The phone scans up to 25,000 entries per folder and skips hidden files. Folder scans request metadata only. A cached title can remain searchable if its provider is temporarily offline. Open, Quick Look and sharing can require downloading the chosen file. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
+- **Files** combines Spotlight and granted folder titles on Mac and uses the folders you select on iPhone. The phone scans up to 25,000 entries per folder and skips hidden files. Folder scans request metadata only. A cached title can remain searchable if its provider is temporarily offline. Open, Quick Look and sharing can require downloading the chosen file. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
 - **Learning** is local by default. In Settings, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. To enable automatic learning sync, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
 - **iPhone invocation** uses Shortcuts or the app icon. macOS has system-wide hotkeys.
 

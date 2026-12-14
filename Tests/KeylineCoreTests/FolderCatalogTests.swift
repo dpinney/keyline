@@ -188,7 +188,7 @@ final class FolderCatalogTests: XCTestCase {
         let targets: Set<String> = [work.path, personal.path]
         var visited: [String] = []
         let scan = try FolderCatalog.macScan(in: disk, home: home, excluding: []) { url, limit in
-            visited.append(url.path)
+            visited.append(url.standardizedFileURL.path)
             XCTAssertEqual(limit, FolderCatalog.macScanLimit)
             return try FolderCatalog.enumerate(in: url, limit: limit)
         }
@@ -206,14 +206,18 @@ final class FolderCatalogTests: XCTestCase {
             "file:\(grant.uuidString):Users/Example/Library/CloudStorage/\($0.lastPathComponent)/\(suffix)"
         }
         XCTAssertEqual(Set(rows.map(\.id)), Set(ids))
-        XCTAssertEqual(SearchIndex(items: rows).search("cafe").count, 2)
+        let index = SearchIndex(items: rows)
+        for scope in [nil, SearchSource.drive, .files] {
+            XCTAssertEqual(index.search("cafe", source: scope).count, 2)
+        }
+        XCTAssertEqual(index.search("bodyOnly", fullText: false).count, 0)
         for row in rows {
             let location = try XCTUnwrap(FolderCatalog.location(row.id))
             XCTAssertEqual(location.grant, grant)
             XCTAssertTrue(FileManager.default.fileExists(atPath: disk.appendingPathComponent(location.relativePath).path))
         }
 
-        for root in [home, work, personal] {
+        for root in [home, work, personal, work.appendingPathComponent("My Drive")] {
             let overlap = try FolderCatalog.macScan(in: root, home: home, excluding: scan.coveredRoots) { _, _ in
                 XCTFail("A completed provider scan was repeated")
                 return FolderCatalog.Scan()
@@ -252,8 +256,8 @@ final class FolderCatalogTests: XCTestCase {
         let denied = try directory("GoogleDrive-c", in: storage)
         try Data().write(to: online.appendingPathComponent("Live.xlsx"))
         let scan = try FolderCatalog.macScan(in: home, home: home, excluding: []) { url, limit in
-            if url.path == offline.path { throw URLError(.notConnectedToInternet) }
-            if url.path == denied.path { throw CocoaError(.fileReadNoPermission) }
+            if url.standardizedFileURL.path == offline.standardizedFileURL.path { throw URLError(.notConnectedToInternet) }
+            if url.standardizedFileURL.path == denied.standardizedFileURL.path { throw CocoaError(.fileReadNoPermission) }
             return try FolderCatalog.enumerate(in: url, limit: limit)
         }
         XCTAssertTrue(scan.partial)

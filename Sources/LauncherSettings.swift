@@ -193,7 +193,7 @@ struct LauncherSettings: View {
             Text("Choose a folder in iCloud Drive or On My iPhone. If a provider only offers individual files, pin the ones you use.")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
-            Text("Spotlight searches indexed files. Grant access to a folder or pin a file to use Quick Look on protected documents.")
+            Text("Keyline adds filenames from selected folders to Spotlight results. For Google Drive for desktop, choose My Drive or a shared drive in Finder. No Google sign-in is needed in Keyline.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
             Button("Add Folder", systemImage: "folder.badge.plus") {
@@ -230,12 +230,20 @@ struct LauncherSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if model.hasFileGrants {
-                #if os(iOS)
                 if !model.folderRoots.isEmpty {
                     Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
                         .font(.footnote).foregroundStyle(.secondary)
+                    #if os(macOS)
+                    if let count = model.localDriveCount, !model.folderBusy {
+                        Text("Google Drive for desktop · \(count.formatted()) local titles")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if count == 0 {
+                            Text("Missing Drive files? Use Add Folder and choose My Drive directly under Google Drive in Finder.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    #endif
                 }
-                #endif
                 Button(model.refreshingFiles ? "Refreshing Files…" : "Refresh Files", systemImage: "arrow.clockwise") {
                     Task { await model.refreshFiles() }
                 }
@@ -459,13 +467,24 @@ struct LauncherSettings: View {
     @ViewBuilder
     private var drive: some View {
         Section("Google Drive") {
+            #if os(macOS)
+            if let count = model.localDriveCount, count > 0 {
+                Label("\(count.formatted()) local Drive titles", systemImage: "folder")
+                Text("Keyline searches these filenames locally. Connect Google for cloud-only items and indexed document text.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if model.account == nil {
+                Button("Use a local Google Drive folder", systemImage: "folder.badge.plus") {
+                    selectedTab = .files
+                }
+            }
+            #endif
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
                 if let updated = model.driveUpdatedAt {
                     Text("\(model.driveCount.formatted()) items · Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("Refresh index", systemImage: "arrow.clockwise") {
+                Button("Rebuild Drive index", systemImage: "arrow.clockwise") {
                     Task { await model.refreshDrive(force: true) }
                 }
                 .disabled(model.driveBusy)

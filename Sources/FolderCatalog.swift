@@ -307,10 +307,14 @@ extension FolderCatalog {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return []
         }
-        return try entries.filter { url in
-            guard isDriveAccount(url.lastPathComponent) else { return false }
+        return try entries.compactMap { url -> URL? in
+            let name = url.lastPathComponent
+            guard isDriveAccount(name) else { return nil }
             let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-            return info.isDirectory == true && info.isSymbolicLink != true
+            guard info.isDirectory == true, info.isSymbolicLink != true else { return nil }
+            // Directory enumeration can rewrite a parent (/var to /private/var).
+            // Keep the spelling and security scope of the original grant.
+            return directory.appendingPathComponent(name, isDirectory: true)
         }.sorted { $0.path < $1.path }
     }
 
