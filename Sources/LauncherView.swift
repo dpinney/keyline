@@ -1025,7 +1025,7 @@ struct LauncherView: View {
         }
         return model.spotlightStatus
         #else
-        nil
+        return nil
         #endif
     }
 

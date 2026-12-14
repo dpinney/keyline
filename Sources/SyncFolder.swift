@@ -56,7 +56,7 @@ struct SyncFolder: Sendable {
         return try Directory.access(root: root, child: directory, create: create) { dir, created in
             // Only the device that created the subdirectory can establish a new pairing.
             // Never treat a missing or undownloaded marker in an existing directory as blank.
-            let markerData = try created ? seal(Data(UUID().uuidString.utf8), secret: secret, context: marker) : nil
+            let markerData: Data? = try created ? seal(Data(UUID().uuidString.utf8), secret: secret, context: marker) : nil
             do {
                 if let markerData { try dir.write(markerData, to: marker) }
                 let id = try checkMarker(in: dir, secret: secret)
@@ -256,7 +256,11 @@ struct SyncFolder: Sendable {
             defer { Darwin.close(fd) }
             do { return try perform(Directory(url: url, fd: fd), created) }
             catch {
-                if created { _ = unlinkat(parent, child, AT_REMOVEDIR) } // Only if still empty.
+                var opened = stat()
+                if created, fstat(fd, &opened) == 0, fstatat(parent, child, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                   opened.st_dev == info.st_dev, opened.st_ino == info.st_ino {
+                    _ = unlinkat(parent, child, AT_REMOVEDIR) // Only if still empty.
+                }
                 throw error
             }
         }

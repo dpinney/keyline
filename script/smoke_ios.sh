@@ -64,7 +64,7 @@ fi
 grep -q 'testAccountSetupAndRelaunch.*passed' "$derived/Phone-$$.log"
 grep -q 'testCalendarFilterBeforePermission.*passed' "$derived/Phone-$$.log"
 grep -q 'testFileLaunchAndColdSearchLink.*passed' "$derived/Phone-$$.log"
-echo "Verified Calendar before access, account setup, saved client ID, bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "Verified Fastmail setup, encrypted index and learning exchange, Calendar before access, account setup, saved client ID, bookmark restoration, title and text search, deep link and Quick Look on $model ($runtime)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 # Give the human-readable attachments stable names, independent of XCTest UUIDs.
 python3 - "$output" <<'PY'
 import json, pathlib, shutil, sys
@@ -74,6 +74,6 @@ if manifest.exists():
     for test in json.loads(manifest.read_text()):
         for item in test.get('attachments', []):
             name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
-            if name in ['Keyline-iPhone-Apple-Sources', 'Keyline-iPhone-Bookmarks', 'Keyline-iPhone-Calendar', 'Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook', 'Keyline-iPhone-Abbreviation', 'Keyline-iPhone-Drive', 'Keyline-iPhone-Mail', 'Keyline-iPhone-Settings']:
+            if name in ['Keyline-iPhone-Apple-Sources', 'Keyline-iPhone-Bookmarks', 'Keyline-iPhone-Calendar', 'Keyline-iPhone-Simulator', 'Keyline-iPhone-Simulator-search', 'Keyline-iPhone-QuickLook', 'Keyline-iPhone-Abbreviation', 'Keyline-iPhone-Drive', 'Keyline-iPhone-Mail', 'Keyline-iPhone-Fastmail', 'Keyline-iPhone-Sync', 'Keyline-iPhone-Settings']:
                 shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
 PY

@@ -11,14 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: swift test -j 3
-  app:
+  phone:
     runs-on: macos-26
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: ['platform=macOS,arch=arm64','generic/platform=iOS']
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v5
-      - name: Validate the two device targets
-        run: xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination '${{ matrix.platform }}' -derivedDataPath "$RUNNER_TEMP/Keyline" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build
+      - name: Run iPhone simulator with local encrypted pairing and Fastmail setup
+        run: bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline" "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
