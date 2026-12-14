@@ -1,0 +1,58 @@
+name: Settings layout check
+on:
+  push:
+    branches: ['diagnostics/settings-068']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Show settings on the disposable Mac
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('Sources/LauncherSettings.swift')
+          p.write_text(p.read_text().replace("Pane(source: initialSection) ?? .files", "Pane(source: initialSection) ?? .spotlight"))
+          p=Path('Sources/KeylineApp.swift')
+          s=p.read_text()
+          mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
+          assert mark in s
+          s=s.replace(mark, '''                #if os(macOS)
+                          if ProcessInfo.processInfo.environment["KEYLINE_PREVIEW"] == "1" {
+                              let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 548),
+                                                    styleMask: [.titled], backing: .buffered, defer: false)
+                              window.center()
+                              for (name, section) in [("Spotlight", nil), ("Files", SearchSource.files)] {
+                                  let host = NSHostingView(rootView: LauncherSettings(model: model, launcher: nil, initialSection: section))
+                                  window.contentView = host
+                                  window.makeKeyAndOrderFront(nil)
+                                  try? await Task.sleep(for: .milliseconds(900))
+                                  host.layoutSubtreeIfNeeded()
+                                  if let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                                      host.cacheDisplay(in: host.bounds, to: image)
+                                      if let data = image.representation(using: .png, properties: [:]) {
+                                          FileHandle.standardOutput.write(Data(("CAPTURE_" + name + "=" + data.base64EncodedString() + "\\n").utf8))
+                                      }
+                                  }
+                              }
+                              exit(0)
+                          }
+                          #endif
+          ''' + mark)
+          p.write_text(s)
+          PY
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
+          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          KEYLINE_PREVIEW=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/captures"
+          mkdir -p "$RUNNER_TEMP/settings"
+          for title in Files Spotlight; do
+            grep "^CAPTURE_$title=" "$RUNNER_TEMP/captures" | cut -d= -f2- | base64 -D > "$RUNNER_TEMP/settings/$title.png"
+            test -s "$RUNNER_TEMP/settings/$title.png"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/settings
+          name: Settings
