@@ -1,0 +1,57 @@
+name: Apple Shortcuts discovery
+on:
+  push:
+    branches: ['diagnostics/shortcuts-069']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check availability on a fresh Mac
+        run: |
+          /usr/bin/shortcuts help list
+          /usr/bin/shortcuts help sign
+          python3 - <<'PY'
+          import subprocess
+          try:
+              p=subprocess.run(['/usr/bin/shortcuts','list','--show-identifiers'],capture_output=True,timeout=10)
+              print("PROBE system",p.returncode,len(p.stdout),p.stderr[:160])
+          except Exception as e: print(e)
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('Sources/KeylineApp.swift')
+          s=p.read_text()
+          mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
+          assert mark in s
+          s=s.replace(mark, '''                #if os(macOS)
+                          if ProcessInfo.processInfo.environment["KEYLINE_SC_PROBE"] == "1" {
+                              let p = Process()
+                              p.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
+                              p.arguments = ["list", "--show-identifiers"]
+                              let out = Pipe()
+                              p.standardOutput = out
+                              do {
+                                  try p.run()
+                                  let bytes = out.fileHandleForReading.readDataToEndOfFile()
+                                  p.waitUntilExit()
+                                  print("PROBE sandbox", p.terminationStatus, bytes.count)
+                              } catch { print("PROBE failed",error.localizedDescription) }
+                              exit(0)
+                          }
+                          #endif
+          ''' + mark)
+          p.write_text(s)
+          PY
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
+          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          KEYLINE_SC_PROBE=1 "$app/Contents/MacOS/Keyline" &
+          pid=$!
+          for i in {1..18}; do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || break
+          done
+          if kill -0 "$pid" 2>/dev/null; then echo "PROBE timed out"; kill "$pid" || true; fi
