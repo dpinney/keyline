@@ -13,9 +13,10 @@ jobs:
       - name: Check availability on a fresh Mac
         run: |
           # Only ever on a fresh Apple runner with no Apple ID or personal shortcuts.
-          open "shortcuts://create-shortcut" || true
+          test -z "$(/usr/bin/shortcuts list --show-identifiers)"
+          open "shortcuts://create-shortcut"
           sleep 4
-          open "shortcuts://create-shortcut" || true
+          open "shortcuts://create-shortcut"
           sleep 3
           /usr/bin/shortcuts list --show-identifiers | head -2
           python3 - <<'PY'
@@ -51,6 +52,10 @@ jobs:
                               guard model.selected == nil && model.missingLearnedTarget else { exit(5) }
                               await model.setShortcutIndexing(true)
                               guard model.selected == row else { exit(6) }
+                              guard row.title == "New Shortcut" || row.title == "New Shortcut 1",
+                                    model.shortcutCount == 2 else { exit(7) }
+                              guard await ApplicationSource.open(row) else { exit(8) }
+                              print("PROBE Keyline handed the new empty shortcut to macOS")
                               print("PROBE success")
                               exit(0)
                           }
