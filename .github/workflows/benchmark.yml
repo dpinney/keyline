@@ -13,12 +13,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Compile the same benchmark against each engine
+      - name: Compare every ranked ID with the released app
         run: |
           git show 38c103b0042d47d2ba44f3aee7134fbef522843f:Sources/SearchIndex.swift > "$RUNNER_TEMP/Previous.swift"
-          swiftc -O Sources/CoreModels.swift "$RUNNER_TEMP/Previous.swift" script/benchmark_search.swift -o "$RUNNER_TEMP/before"
-          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/after"
-          for engine in before after after before; do
-            echo "Testing $engine"
-            "$RUNNER_TEMP/$engine"
-          done
+          swiftc -O Sources/CoreModels.swift "$RUNNER_TEMP/Previous.swift" script/compare.swift -o "$RUNNER_TEMP/before"
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/compare.swift -o "$RUNNER_TEMP/after"
+          "$RUNNER_TEMP/before" > "$RUNNER_TEMP/old"
+          "$RUNNER_TEMP/after" > "$RUNNER_TEMP/new"
+          wc -l "$RUNNER_TEMP/old"
+          diff -q "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          echo "Keyline ordering checks passed"
+      - name: Test native core
+        run: swift test -j 2

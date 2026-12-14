@@ -15,12 +15,14 @@ private final class DriveRefreshStub: URLProtocol, @unchecked Sendable {
         let path: String
         let page: String?
         let status: Int
+        let failure: URLError.Code?
         let body: String
 
-        init(_ path: String, page: String? = nil, status: Int = 200, _ body: String) {
+        init(_ path: String, page: String? = nil, status: Int = 200, failure: URLError.Code? = nil, _ body: String = "") {
             self.path = path
             self.page = page
             self.status = status
+            self.failure = failure
             self.body = body
         }
     }
@@ -56,6 +58,10 @@ private final class DriveRefreshStub: URLProtocol, @unchecked Sendable {
         }
         XCTAssertEqual(parts.path, "/drive/v3/" + reply.path)
         XCTAssertEqual(parts.queryItems?.first { $0.name == "pageToken" }?.value, reply.page)
+        if let failure = reply.failure {
+            client?.urlProtocol(self, didFailWithError: URLError(failure))
+            return
+        }
         let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
@@ -185,6 +191,72 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertFalse(changed.hasSameIndex(as: unchanged))
         XCTAssertEqual(changed.items.filter { $0.detail == "PDF / Renamed" }.count, 2)
         XCTAssertEqual(cache.items.filter { $0.detail == "PDF / Original" }.count, 2)
+    }
+
+    func testRescanReusesUnchangedCatalogButReplaysChangesBeforeComparison() async throws {
+        let data = Data(#"{"accountID":"owner","rootFolderID":"home","updatedAt":0,"lastFullIndex":0,"cursor":"old","coverageIsPartial":true,"files":{"a":{"id":"a","name":"Plan","mimeType":"application/pdf"}}}"#.utf8)
+        let old = try JSONDecoder().decode(DriveSnapshot.self, from: data)
+        let listing = DriveRefreshStub.Reply("files", #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf"}]}"#)
+        let sync = makeSync([
+            about,
+            .init("changes/startPageToken", #"{"startPageToken":"initial"}"#),
+            listing,
+            .init("changes", page: "initial", #"{"newStartPageToken":"refreshed","changes":[]}"#),
+            about,
+            .init("changes", page: "refreshed", status: 410, "{}"),
+            .init("changes/startPageToken", #"{"startPageToken":"retry"}"#),
+            listing,
+            .init("changes", page: "retry", #"{"newStartPageToken":"final","changes":[{"file":{"id":"a","name":"Revised","mimeType":"application/pdf"}}]}"#)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let refreshed = try await sync.sync(previous: old, accessToken: token)
+        XCTAssertTrue(refreshed.hasSameIndex(as: old))
+        XCTAssertFalse(refreshed.coverageIsPartial)
+        XCTAssertGreaterThan(refreshed.updatedAt, old.updatedAt)
+        let revised = try await sync.sync(previous: refreshed, accessToken: token)
+        XCTAssertFalse(revised.hasSameIndex(as: refreshed))
+        XCTAssertEqual(revised.items.first?.title, "Revised")
+    }
+
+    func testNetworkHandoffRetriesOnlyInterruptedPageAndKeepsBreadcrumbs() async throws {
+        let siblings = #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf","parents":["p"]},{"id":"b","name":"Specs","mimeType":"application/pdf","parents":["p"]}]}"#
+        let sync = makeSync([
+            about,
+            .init("files/root", #"{"id":"home"}"#),
+            .init("changes/startPageToken", #"{"startPageToken":"start"}"#),
+            .init("files", #"{"nextPageToken":"page2","files":[{"id":"p","name":"Work","mimeType":"application/vnd.google-apps.folder","parents":["home"]}]}"#),
+            .init("files", page: "page2", failure: .networkConnectionLost),
+            .init("files", page: "page2", siblings),
+            .init("changes", page: "start", #"{"newStartPageToken":"saved","changes":[]}"#),
+            .init("files", siblings)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let previews = DrivePreviews()
+        let catalog = try await sync.sync(previous: nil, accessToken: token) { await previews.record($0) }
+        let pages = await previews.snapshots
+        XCTAssertEqual(pages.count, 1)
+        XCTAssertEqual(catalog.count, 3)
+        let children = catalog.children(of: "drive:owner:p")
+        XCTAssertEqual(children.map(\.detail), ["PDF / Work", "PDF / Work"])
+        let matches = try await sync.searchFullText("forecast", snapshot: catalog, accessToken: token)
+        XCTAssertEqual(matches.items, children)
+    }
+
+    func testPersistentDisconnectStopsAfterOneRetryAndOfflineFailsImmediately() async throws {
+        let sync = makeSync([
+            .init("about", failure: .networkConnectionLost),
+            .init("about", failure: .networkConnectionLost),
+            .init("about", failure: .notConnectedToInternet)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        for expected in [URLError.Code.networkConnectionLost, .notConnectedToInternet] {
+            do {
+                _ = try await sync.sync(previous: nil, accessToken: token)
+                XCTFail("The network error should reach the caller")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, expected)
+            }
+        }
     }
 
     func testFailedContinuationDiscardsStalePagesAndKeepsOldCatalogUntilRescanFinishes() async throws {

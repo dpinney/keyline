@@ -29,22 +29,8 @@ struct DriveSnapshot: Codable, Sendable {
     }
 
     var items: [SearchItem] {
-        // A large project often has hundreds of siblings. Walk each folder's
-        // ancestors once instead of rebuilding its breadcrumb for every file.
         var paths: [String: String] = [:]
-        return files.values.map { file in
-            guard let parent = file.parents?.first else {
-                return file.searchItem(accountID: accountID, files: files)
-            }
-            let path: String
-            if let cached = paths[parent] {
-                path = cached
-            } else {
-                path = file.folderPath(in: files)
-                paths[parent] = path
-            }
-            return file.searchItem(accountID: accountID, files: files, folderPath: path)
-        }
+        return files.values.map { $0.searchItem(accountID: accountID, files: files, paths: &paths) }
     }
 
     var browser: DriveBrowser {
@@ -149,8 +135,9 @@ struct DriveBrowser: Sendable {
     func children(of id: String) -> [SearchItem] {
         if id == groupPrefix + "shared-drives" { return sharedDrives }
         let folderID = resolvedFolder(id) ?? id
+        var paths: [String: String] = [:]
         return (childIDs[folderID] ?? []).compactMap { entryID in
-            files[entryID]?.searchItem(accountID: accountID, files: files)
+            files[entryID]?.searchItem(accountID: accountID, files: files, paths: &paths)
         }.sorted(by: Self.compare)
     }
 
@@ -195,9 +182,11 @@ actor DriveSync {
     }
 
     func searchFullText(_ query: String, snapshot: DriveSnapshot, accessToken: String) async throws -> DriveTextMatches {
+        try Task.checkCancellation()
+        guard query.utf8.count <= 1_024 else { throw DriveSyncError.searchQueryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return DriveTextMatches(items: [], coverageIsPartial: false) }
-        guard terms.count <= 24, query.utf8.count <= 1_024 else { throw DriveSyncError.searchQueryTooLong }
+        guard terms.count <= 24 else { throw DriveSyncError.searchQueryTooLong }
         let predicates = terms.map { term in
             let escaped = term
                 .replacingOccurrences(of: "\\", with: "\\\\")
@@ -227,8 +216,9 @@ actor DriveSync {
             }
         }
         try Task.checkCancellation()
+        var paths: [String: String] = [:]
         let items = files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
-            $0.searchItem(accountID: snapshot.accountID, files: snapshot.files)
+            $0.searchItem(accountID: snapshot.accountID, files: snapshot.files, paths: &paths)
         }
         return DriveTextMatches(items: items,
                                 coverageIsPartial: broad.partial || broad.truncated || files.count > resultLimit)
@@ -300,11 +290,22 @@ actor DriveSync {
         let delta = try await applyChanges(after: start.startPageToken, to: index.files, accessToken)
         try Task.checkCancellation()
 
+        // Hourly rescans and cursor recovery can return exactly the same files.
+        // Compare after replay so changes during pagination always invalidate the
+        // index. Reuse only the index revision, never the old cursor or coverage.
+        let revision: UUID
+        if let current, !current.isProvisional, current.rootFolderID == rootFolderID,
+           current.files == delta.files {
+            revision = current.indexRevision
+        } else {
+            revision = UUID()
+        }
+        try Task.checkCancellation()
         return DriveSnapshot(
             accountID: about.user.permissionId, email: about.user.emailAddress,
             updatedAt: Date(), coverageIsPartial: index.partial,
             lastFullIndex: delta.driveMembershipMayHaveChanged ? .distantPast : indexedAt,
-            cursor: delta.cursor, files: delta.files, rootFolderID: rootFolderID
+            cursor: delta.cursor, files: delta.files, rootFolderID: rootFolderID, indexRevision: revision
         )
     }
 
@@ -461,7 +462,16 @@ actor DriveSync {
 
         for attempt in 0..<3 {
             try Task.checkCancellation()
-            let (data, response) = try await session.data(for: request)
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch let error as URLError where error.code == .networkConnectionLost && attempt == 0 {
+                // A network handoff can interrupt a page mid-download. All requests
+                // here are GETs. Retry that page once, without restarting the scan.
+                try await Task.sleep(for: .milliseconds(200))
+                continue
+            }
             try Task.checkCancellation()
             guard let response = response as? HTTPURLResponse else { throw DriveSyncError.invalidResponse }
             if (200..<300).contains(response.statusCode) {
@@ -610,21 +620,27 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
 
     var isFolder: Bool { mimeType == "application/vnd.google-apps.folder" }
 
-    func folderPath(in files: [String: DriveFile]) -> String {
+    // Share each breadcrumb across siblings for this one snapshot, folder
+    // listing or text search. No path survives a rename or account switch.
+    private func folderPath(in files: [String: DriveFile], paths: inout [String: String]) -> String {
+        guard let parentID = parents?.first else { return "" }
+        if let cached = paths[parentID] { return cached }
         var folders: [String] = []
-        var parent = parents?.first
+        var parent: String? = parentID
         while folders.count < 5, let folderID = parent, let folder = files[folderID], folderID != id {
             folders.append(folder.name)
             parent = folder.parents?.first
         }
-        return folders.reversed().joined(separator: " / ")
+        let path = folders.reversed().joined(separator: " / ")
+        paths[parentID] = path
+        return path
     }
 
-    func searchItem(accountID: String, files: [String: DriveFile], folderPath: String? = nil) -> SearchItem {
+    func searchItem(accountID: String, files: [String: DriveFile], paths: inout [String: String]) -> SearchItem {
         let target = shortcutDetails.flatMap { files[$0.targetId] }
         let appearance = Self.appearance(for: shortcutDetails?.targetMimeType ?? target?.mimeType ?? mimeType)
         let kind = shortcutDetails == nil ? appearance.label : "Shortcut to \(appearance.label)"
-        let path = folderPath ?? self.folderPath(in: files)
+        let path = folderPath(in: files, paths: &paths)
         let detail = path.isEmpty ? kind : kind + " / " + path
         return SearchItem(id: "drive:\(accountID):\(id)", title: name, detail: detail, url: openURL, source: .drive, icon: appearance.icon)
     }
