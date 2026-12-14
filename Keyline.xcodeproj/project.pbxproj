@@ -106,8 +106,20 @@
 		C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariLiveHistorySource.swift; sourceTree = "<group>";
 		};
+		AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMailMessage.swift; sourceTree = "<group>";
+		};
+		893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMailSource.swift; sourceTree = "<group>";
+		};
 		94F2F2B501BF4AE3A6B0E444 /* SafariLiveHistorySource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */;
+		};
+		9929C88890B8C7626CEA11BB /* AppleMailMessage.swift in build */ = {
+			isa = PBXBuildFile; fileRef = AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */;
+		};
+		0C1BF84E62BE26A55408D720 /* AppleMailSource.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */;
 		};
 		BF0375F6B0BE46E5839EA401 /* LocalTextSearch.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTextSearch.swift; sourceTree = "<group>";
@@ -321,6 +333,8 @@
 			    DE9AADE845266AD65744CE4C /* MailSource.swift */,
 			    6F975F8386805128CC8EE781 /* SafariHistorySource.swift */,
 			    C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */,
+			    AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */,
+			    893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */,
 			    BF0375F6B0BE46E5839EA401 /* LocalTextSearch.swift */,
 			    F2B64E38C1ED42A0BA738456 /* SpotlightFileSearch.swift */,
 			    2388EDD32EA55FEFA4B3E148 /* ContactSource.swift */,
@@ -379,6 +393,8 @@
 			    C0EA4D8A59387D768B8BC1C9 /* MailSource.swift in build */,
 			    DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */,
 			    94F2F2B501BF4AE3A6B0E444 /* SafariLiveHistorySource.swift in build */,
+			    9929C88890B8C7626CEA11BB /* AppleMailMessage.swift in build */,
+			    0C1BF84E62BE26A55408D720 /* AppleMailSource.swift in build */,
 			    D6E9EEC5055247DCB5DF41D3 /* LocalTextSearch.swift in build */,
 			    C98ACDBAB09D495A843BB1F4 /* SpotlightFileSearch.swift in build */,
 			    BE7D9E8B4477EF88F4131876 /* ContactSource.swift in build */,
@@ -481,7 +497,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "18";
+			    "CURRENT_PROJECT_VERSION" = "19";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -493,7 +509,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.9";
+			    "MARKETING_VERSION" = "0.6.10";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -511,7 +527,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "18";
+			    "CURRENT_PROJECT_VERSION" = "19";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -523,7 +539,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.9";
+			    "MARKETING_VERSION" = "0.6.10";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

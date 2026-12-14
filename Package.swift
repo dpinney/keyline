@@ -24,7 +24,7 @@ let package = Package(
             ],
             sources: [
                 "FolderCatalog.swift", "LauncherFiles.swift", "GoogleClient.swift", "GoogleOAuth.swift", "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift", "ShortcutCatalog.swift",
-                "IMAPProtocol.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",
+                "IMAPProtocol.swift", "AppleMailSource.swift", "AppleMailMessage.swift", "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",
             ]
         ),
         .testTarget(name: "KeylineCoreTests", dependencies: [

@@ -1,7 +1,11 @@
 import SwiftUI
+import EventKit
+import Contacts
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 struct LauncherSettings: View {
@@ -24,6 +28,9 @@ struct LauncherSettings: View {
     @State private var mailPassword = ""
 
     @State private var editingMail = false
+    #if os(macOS)
+    @State private var showMailSignIn = false
+    #endif
     @State private var clientInput = ""
     @State private var changingClient = false
     @State private var importingClient = false
@@ -56,7 +63,11 @@ struct LauncherSettings: View {
             switch self {
             case .files: "Folders & Pins"
             case .drive: "Google Drive"
+            #if os(macOS)
+            case .mail: "Mail"
+            #else
             case .mail: "iCloud Mail"
+            #endif
             case .safari: "Safari History"
             case .personal: "Apple Sources"
             case .apps: "Apps"
@@ -271,28 +282,24 @@ struct LauncherSettings: View {
     }
 
     private var personal: some View {
-        Section("Apple sources") {
-            Button("Allow Calendar access", systemImage: "calendar") {
-                Task { await model.enableCalendar() }
+        let events = model.calendarAccess
+        let people = CNContactStore.authorizationStatus(for: .contacts)
+        let reminders = EKEventStore.authorizationStatus(for: .reminder)
+        return Section("Apple sources") {
+            AppleSourceRow(name: "Calendar", icon: "calendar", pane: "Calendars",
+                           count: events == .fullAccess ? model.calendarCount : nil,
+                           denied: events == .denied || events == .writeOnly, restricted: events == .restricted) {
+                await model.enableCalendar()
             }
-            if model.calendarCount > 0 {
-                Text("\(model.calendarCount.formatted()) events indexed")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            AppleSourceRow(name: "Contacts", icon: "person.crop.circle", pane: "Contacts",
+                           count: model.contactsAllowed ? model.contactsCount : nil,
+                           denied: people == .denied, restricted: people == .restricted) {
+                await model.enableContacts()
             }
-            if model.contactsAllowed {
-                Label("\(model.contactsCount.formatted()) contacts indexed", systemImage: "person.crop.circle")
-            } else {
-                Button("Allow Contacts access", systemImage: "person.crop.circle") {
-                    Task { await model.enableContacts() }
-                }
-            }
-            if model.remindersAllowed {
-                Label("\(model.remindersCount.formatted()) open reminders indexed", systemImage: "checklist")
-            } else {
-                Button("Allow Reminders access", systemImage: "checklist") {
-                    Task { await model.enableReminders() }
-                }
+            AppleSourceRow(name: "Reminders", icon: "checklist", pane: "Reminders",
+                           count: model.remindersAllowed ? model.remindersCount : nil,
+                           denied: reminders == .denied, restricted: reminders == .restricted) {
+                await model.enableReminders()
             }
         }
     }
@@ -446,6 +453,24 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var mail: some View {
+        #if os(macOS)
+        AppleMailSettings(model: model)
+        if model.mailUsername != nil || showMailSignIn || model.mailMessage != nil {
+            cloudMail
+        } else {
+            Section("iCloud Mail · Optional") {
+                Button("Connect iCloud Mail directly…", systemImage: "icloud") { showMailSignIn = true }
+                Text("Only needed for server-side Inbox search. Full Text sends your query to iCloud when connected.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        #else
+        cloudMail
+        #endif
+    }
+
+    @ViewBuilder
+    private var cloudMail: some View {
         Section("iCloud Mail") {
             if let username = model.mailUsername, !editingMail {
                 Label(username, systemImage: "envelope")
@@ -839,6 +864,136 @@ struct LauncherSettings: View {
             case .google: [.propertyList, .json, .plainText]
             case .safari: [.json, .zip]
             }
+        }
+    }
+}
+
+#if os(macOS)
+private struct AppleMailSettings: View {
+    @ObservedObject var model: LauncherModel
+
+    var body: some View {
+        Section("Apple Mail on this Mac") {
+            Toggle("Search local Apple Mail", isOn: Binding(
+                get: { model.useAppleMail },
+                set: { enabled in Task { await model.setAppleMail(enabled) } }
+            ))
+            Text("Search subjects across the accounts synced in Mail. No password needed. Full Text also checks senders and available message previews.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.useAppleMail {
+                if model.appleMailBusy {
+                    ProgressView("Updating local Mail index…").controlSize(.small)
+                } else if model.appleMailCount > 0 || model.appleMailIssue == nil {
+                    Label("\(model.appleMailCount.formatted()) recent messages indexed", systemImage: "envelope")
+                }
+                if model.appleMailOlder {
+                    Text("Type two or more characters to also search older subjects by phrase.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let issue = model.appleMailIssue {
+                    Text(issue.localizedDescription).foregroundStyle(.secondary)
+                }
+                if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable || issue == .unavailable {
+                    if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        Link("Open Full Disk Access settings", destination: settings)
+                    }
+                    Text("Add Keyline.app. If offered, allow just ~/Library/Mail. Otherwise Full Disk Access is a broad permission. Quit and reopen Keyline after changing access.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Refresh Apple Mail", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshAppleMail(force: true) }
+                }.disabled(model.appleMailBusy)
+            } else {
+                Text("Keyline reads Mail’s index in memory. macOS may require Full Disk Access. Choose only the Mail folder when offered.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+#endif
+
+private struct AppleSourceRow: View {
+    let name: String
+    let icon: String
+    let pane: String
+    let count: Int?
+    let denied: Bool
+    let restricted: Bool
+    let request: @MainActor () async -> Void
+    @State private var requesting = false
+
+    private var settingsURL: URL? {
+        #if os(macOS)
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")
+        #else
+        URL(string: UIApplication.openSettingsURLString)
+        #endif
+    }
+
+    var body: some View {
+        LabeledContent {
+            if let count {
+                Text("\(count.formatted()) indexed").foregroundStyle(.secondary).monospacedDigit()
+            } else if restricted {
+                Text("Restricted").foregroundStyle(.secondary)
+            } else if denied, let url = settingsURL {
+                Link("Open Settings", destination: url)
+                    .accessibilityLabel("Open \(name) settings")
+            } else {
+                Button("Allow access") {
+                    requesting = true
+                    Task {
+                        await request()
+                        requesting = false
+                    }
+                }
+                .disabled(requesting)
+                .accessibilityLabel("Allow \(name) access")
+                .accessibilityIdentifier("allow-\(name)")
+            }
+        } label: {
+            Label(name, systemImage: icon)
+        }
+    }
+}
+
+/// The empty Calendar filter also needs a way to refresh an authorized calendar.
+struct CalendarControls: View {
+    @ObservedObject var model: LauncherModel
+    @State private var requesting = false
+
+    var body: some View {
+        if model.calendarAccess == .fullAccess {
+            Button("Refresh Calendar", systemImage: "arrow.clockwise") {
+                Task { await model.reloadCalendar() }
+            }
+            .disabled(model.calendarBusy)
+        } else if model.calendarAccess == .notDetermined {
+            Button("Allow Calendar access", systemImage: "calendar") {
+                requesting = true
+                Task {
+                    await model.enableCalendar()
+                    requesting = false
+                }
+            }
+            .disabled(requesting)
+        } else if model.calendarAccess == .restricted {
+            Label("Calendar access is restricted on this device.", systemImage: "lock")
+        } else {
+            // A denied or write-only grant cannot read event titles.
+            #if os(macOS)
+            Text("In System Settings → Privacy & Security → Calendars, give Keyline Full Access.")
+                .foregroundStyle(.secondary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                Link("Open Calendar privacy settings", destination: url)
+            }
+            #else
+            Text("In Keyline’s settings, open Calendars and choose Full Access.")
+                .foregroundStyle(.secondary)
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("Open Keyline settings", destination: url)
+            }
+            #endif
         }
     }
 }

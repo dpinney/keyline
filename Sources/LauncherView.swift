@@ -1,4 +1,5 @@
 import SwiftUI
+import EventKit
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -495,6 +496,40 @@ struct LauncherView: View {
     }
 
     private var sourcePicker: some View {
+        HStack(spacing: 4) {
+            sourceTabs
+            Menu {
+                Button("All") { selectSource(nil) }
+                ForEach(model.availableSources, id: \.self) { source in
+                    Button(source.title) { selectSource(source) }
+                }
+            } label: {
+                Image(systemName: "chevron.down.circle")
+                    .font(.system(size: 16))
+                    #if os(iOS)
+                    .frame(width: 40, height: compact ? 36 : 44)
+                    #else
+                    .frame(width: 32, height: 32)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("All search filters")
+            .help("All search filters")
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+        }
+    }
+
+    private func selectSource(_ source: SearchSource?) {
+        cancelPending()
+        model.source = source
+        model.refocus()
+    }
+
+    private var sourceTabs: some View {
         ScrollViewReader { scroll in
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
@@ -516,9 +551,7 @@ struct LauncherView: View {
     private func sourceButton(_ source: SearchSource?, label: String) -> some View {
         let selected = source == model.source
         return Button {
-            cancelPending()
-            model.source = source
-            model.refocus()
+            selectSource(source)
         } label: {
             Text(label)
                 .font(.subheadline.weight(selected ? .semibold : .medium))
@@ -725,12 +758,25 @@ struct LauncherView: View {
                     Text(model.folderWarning ?? "These folders are empty.").foregroundStyle(.secondary)
                 }
                 #endif
-            } else if model.source == .mail && model.mailCount == 0 {
+            } else if model.source == .mail && needsMailSetup {
+                #if os(macOS)
+                if model.appleMailBusy || model.mailBusy {
+                    ProgressView("Reading Mail…").controlSize(.small)
+                } else {
+                    Text(model.useAppleMail ? "No local mail available" : "Search Apple Mail").font(.headline)
+                    Text(model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
+                        ? "Open Mail and let it sync, then refresh the index."
+                        : "Search accounts synced to this Mac without signing in again."))
+                        .foregroundStyle(.secondary)
+                    Button("Mail settings") { settings(.mail) }.buttonStyle(.borderedProminent)
+                }
+                #else
                 Text(model.mailBusy ? "Reading iCloud Mail…" : "Search iCloud Mail").font(.headline)
                 if !model.mailBusy {
                     Button("Open settings") { settings() }
                         .buttonStyle(.borderedProminent)
                 }
+                #endif
             } else if model.source == .safari && model.safariCount == 0 {
                 #if os(macOS)
                 if model.liveSafariHistory {
@@ -747,6 +793,21 @@ struct LauncherView: View {
                 if !model.safariBusy {
                     Button("Open settings") { settings() }
                         .buttonStyle(.borderedProminent)
+                }
+            } else if model.source == .calendar {
+                if model.calendarAccess != .fullAccess {
+                    Text("Search Calendar").font(.headline)
+                    Text("Keyline needs Full Access to read event titles. It never edits your events.")
+                        .foregroundStyle(.secondary)
+                    CalendarControls(model: model).buttonStyle(.borderedProminent)
+                } else if model.calendarBusy {
+                    ProgressView("Reading calendar events…")
+                } else {
+                    Text(model.calendarCount == 0 ? "No events in this date range" : "No matching events")
+                        .font(.headline)
+                    Text("Keyline searches the past 90 days and the next year in Apple Calendar.")
+                        .foregroundStyle(.secondary)
+                    CalendarControls(model: model)
                 }
             } else if model.source == .contacts && !model.contactsAllowed {
                 Text("Enable Contacts search").font(.headline)
@@ -805,6 +866,8 @@ struct LauncherView: View {
                 ProgressView("Loading indexed items…").controlSize(.small)
             } else if model.fullTextSearching {
                 ProgressView("Searching contents…").controlSize(.small)
+            } else if searchingMail {
+                ProgressView("Searching Mail…").controlSize(.small)
             } else if searchingFileIndex {
                 ProgressView("Searching Spotlight…").controlSize(.small)
             } else {
@@ -846,6 +909,8 @@ struct LauncherView: View {
                 Text("Apps, folders, and share actions").foregroundStyle(.secondary)
             } else if model.fullTextSearching {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
+            } else if searchingMail {
+                ProgressView().controlSize(.small).accessibilityLabel("Searching Mail")
             } else if searchingFileIndex {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching Spotlight")
             } else if let message = model.fullTextStatus {
@@ -884,6 +949,22 @@ struct LauncherView: View {
         .font(.caption)
     }
 
+    private var needsMailSetup: Bool {
+        #if os(macOS)
+        model.appleMailCount == 0 && model.mailCount == 0 && !model.appleMailSearching && !model.fullTextSearching
+        #else
+        model.mailCount == 0
+        #endif
+    }
+
+    private var searchingMail: Bool {
+        #if os(macOS)
+        model.source == .mail && (model.appleMailSearching || model.appleMailBusy)
+        #else
+        false
+        #endif
+    }
+
     private var searchingFileIndex: Bool {
         #if os(macOS)
         model.spotlightScope != .off && model.spotlightSearching
@@ -894,6 +975,9 @@ struct LauncherView: View {
 
     private var fileIndexStatus: String? {
         #if os(macOS)
+        if model.source == .mail {
+            return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription
+        }
         if model.spotlightScope == .off && model.source == .files && model.searchesFullText && model.isGlobalSearch {
             return "Spotlight is off. Searching titles only."
         }
@@ -1004,7 +1088,7 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
-        if item.source == .files { preparing = (task, context) }
+        if item.source == .files || item.mailRowID != nil { preparing = (task, context) }
     }
 
     private func openInDefaultApp(_ item: SearchItem, context: SearchContext) async throws {
@@ -1032,6 +1116,15 @@ struct LauncherView: View {
         case .calendar, .contacts, .reminders:
             try await PlatformHandoff.openAppleApp(item.source)
         case .mail:
+            #if os(macOS)
+            if item.mailRowID != nil {
+                let url = try await model.appleMailURL(for: item)
+                guard searchContext == context else { throw CancellationError() }
+                preparing = nil
+                try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
+                return
+            }
+            #endif
             if let url = item.url {
                 do {
                     try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))

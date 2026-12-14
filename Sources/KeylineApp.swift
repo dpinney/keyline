@@ -25,6 +25,7 @@ struct KeylineApp: App {
                     model.refocus()
                     Task { await model.refreshLiveSafariHistory() }
                     Task { await model.refreshShortcuts() }
+                    Task { await model.refreshAppleMail() }
                 }
         }
         .defaultSize(width: 600, height: 515)
@@ -195,6 +196,13 @@ private struct LauncherLifecycle: ViewModifier {
                 Task { await model.reloadContacts() }
             }
         #if os(macOS)
+            .task(id: scenePhase == .active && model.useAppleMail) {
+                guard scenePhase == .active, model.useAppleMail else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    await model.refreshAppleMail()
+                }
+            }
             .task(id: scenePhase == .active && model.liveSafariHistory) {
                 guard scenePhase == .active, model.liveSafariHistory else { return }
                 while !Task.isCancelled {
