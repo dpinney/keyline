@@ -2189,14 +2189,16 @@ extension LauncherModel {
     func pairingCode() -> String? { deviceFolder?.key }
 
     func disconnectPairing() async {
-        guard !pairing.busy, let exchange = deviceExchange else { return }
+        guard let exchange = deviceExchange else { return }
+        // An automatic check may start while the disconnect prompt is open.
+        // Detach first, then serialize cleanup behind any file operation.
+        deviceExchange = nil
         pairing.busy = true
         deviceDebounce?.cancel()
         devicePending = false
         do {
             try await exchange.disconnect()
             deviceFolder = nil
-            deviceExchange = nil
             lastDeviceCheck = nil
             deviceIndex = nil
             pendingLearning = nil
@@ -2206,6 +2208,7 @@ extension LauncherModel {
             rebuildShortcutItems()
             await rebuild()
         } catch {
+            deviceExchange = exchange
             pairing.busy = false
             pairing.notice = error.localizedDescription
         }
@@ -2288,10 +2291,12 @@ extension LauncherModel {
         let settings = deviceOptions
         let shared = usage.translatingShortcuts(shortcutAliases)
         let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force)
+        guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pendingLearning = settings.learning ? update.learning : nil
         }
         if let index = update.received { await installIndex(index) }
+        guard deviceExchange === exchange else { return }
         if mergePairedLearning() && isGlobalSearch { rank(keepingSelection: movedSelection) }
         pairing.notice = update.notice
         if update.notice == nil { pairing.lastSync = Date() }

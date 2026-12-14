@@ -177,8 +177,10 @@ enum SimulatorSmoke {
         model.query = "harbor"
         guard model.selected?.shortcutName == "Harbor Planner" else { throw Failure(message: "Shared shortcut") }
         await model.disconnectPairing()
-        guard !model.pairing.connected, model.results.isEmpty, try SyncFolder.restore() == nil,
-              try restored.readCache("index") == nil else { throw Failure(message: "Disconnecting device") }
+        guard !model.pairing.connected else { throw Failure(message: model.pairing.notice ?? "Pairing remained active") }
+        guard model.results.isEmpty else { throw Failure(message: "Stale shared results") }
+        guard try SyncFolder.restore() == nil else { throw Failure(message: "Removing pairing from Keychain") }
+        guard try restored.readCache("index") == nil else { throw Failure(message: "Clearing shared index") }
         model.reset()
     }
 

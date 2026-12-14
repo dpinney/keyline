@@ -4,7 +4,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     private static let fullTextKeyPrefix = "fullText:"
 
     private struct Preference: Codable, Equatable, Sendable {
-        let itemID: String
+        var itemID: String
         let stamp: UInt64
         let deviceID: String
         let explicit: Bool
