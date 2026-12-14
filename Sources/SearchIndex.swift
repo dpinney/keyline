@@ -14,6 +14,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
         var privateDeletion: Bool?
         var desktopDrive: Bool?
         var shortcutLauncher: Bool?
+        var mailRowID: Int64?
 
         var hasTarget: Bool { !itemID.isEmpty }
 
@@ -71,6 +72,15 @@ struct SearchUsage: Codable, Equatable, Sendable {
     func preferredID(for query: String, source: SearchSource? = nil, fullText: Bool = false) -> String? {
         guard let key = preferredKey(for: query, source: source, fullText: fullText) else { return nil }
         return preferences[key]?.itemID
+    }
+
+    // Only a row number and the hashed identity are kept on disk. Verify both
+    // when restoring an older message outside the recent subject index.
+    func learnedMailRow(query: String, source: SearchSource?, fullText: Bool) -> (Int64, String)? {
+        guard let key = learnedKey(for: query, source: source, fullText: fullText),
+              let pref = preferences[key], pref.itemID.hasPrefix("mail:local:"),
+              let row = pref.mailRowID else { return nil }
+        return (row, pref.itemID)
     }
 
     private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
@@ -160,7 +170,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
     private mutating func makePreference(_ item: SearchItem, key: String, explicit: Bool) -> Preference {
         Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit,
                    resetStamp: preferences[key]?.resetStamp, desktopDrive: item.desktopDrive,
-                   shortcutLauncher: item.source == .apps && item.shortcutName != nil ? true : nil)
+                   shortcutLauncher: item.source == .apps && item.shortcutName != nil ? true : nil,
+                   mailRowID: item.mailRowID)
     }
 
     private static func preferenceKey(_ query: String, source: SearchSource?, fullText: Bool) -> String? {
@@ -209,6 +220,8 @@ struct SearchIndex: Sendable {
 
         func precedes(_ other: Self) -> Bool {
             if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
+            // Prefer the later arrival when several messages share a subject.
+            if let lhs = item.mailRowID, let rhs = other.item.mailRowID, lhs != rhs { return lhs > rhs }
             return item.id < other.item.id
         }
     }

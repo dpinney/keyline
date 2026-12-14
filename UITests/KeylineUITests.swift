@@ -76,6 +76,39 @@ final class KeylineUITests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarFilterBeforePermission() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let apps = app.buttons["Apps"]
+        XCTAssertTrue(apps.waitForExistence(timeout: 25), app.debugDescription)
+        let calendar = app.buttons["Calendar"]
+        if !calendar.exists || !calendar.isHittable {
+            // Move just far enough to reveal Calendar on a narrow screen.
+            let start = apps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = app.buttons["Files"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5), app.debugDescription)
+        calendar.tap()
+        // Selecting and searching the tab should never prompt for access.
+        let allow = app.buttons["Allow Calendar access"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 8), app.debugDescription)
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("travel")
+        XCTAssertEqual(field.value as? String, "travel")
+        XCTAssertTrue(calendar.isSelected)
+        XCTAssertTrue(allow.isHittable)
+        capture("Keyline-iPhone-Calendar")
+        #else
+        throw XCTSkip("Use a clean simulator without calendar access.")
+        #endif
+    }
+
+    @MainActor
     func testFileLaunchAndColdSearchLink() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false

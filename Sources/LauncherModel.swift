@@ -38,6 +38,8 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var account: GoogleAuth.Account?
     @Published private(set) var driveBusy = false
     @Published private(set) var driveMessage: String?
+    @Published private(set) var calendarAccess = EKEventStore.authorizationStatus(for: .event)
+    @Published private(set) var calendarBusy = true
     @Published private(set) var calendarCount = 0
     @Published private(set) var contactsAllowed = false
     @Published private(set) var remindersAllowed = false
@@ -120,6 +122,7 @@ final class LauncherModel: ObservableObject {
     private var navigationRevision = 0
     private var loadingPage = false
     private var browseRevision = 0
+    private var calendarRevision = 0
     private var calendarItems: [SearchItem] = []
     private var contactItems: [SearchItem] = []
     private var reminderItems: [SearchItem] = []
@@ -198,6 +201,7 @@ final class LauncherModel: ObservableObject {
         if target.hasPrefix("shortcut:") { return shortcutBusy }
         #endif
         if target.hasPrefix("drive:") { return driveBusy }
+        if target.hasPrefix("calendar:") { return calendarBusy }
         if target.hasPrefix("file:") { return folderBusy }
         if target.hasPrefix("pin:") { return refreshingPins }
         if target.hasPrefix("mail:") { return mailBusy }
@@ -249,8 +253,8 @@ final class LauncherModel: ObservableObject {
     }
 
     var availableSources: [SearchSource] {
-        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .contacts, .mail, .safari, .reminders]
-        if calendarCount > 0 { sources.append(.calendar) }
+        // An empty source still needs a stable way to request access or refresh it.
+        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .calendar, .contacts, .mail, .safari, .reminders]
         if showExamples { sources.append(.sample) }
         return sources
     }
@@ -280,7 +284,10 @@ final class LauncherModel: ObservableObject {
     }
 
     func foregrounded() async {
-        guard ready, !initialLoad else { return }
+        guard ready else { return }
+        // Permission changes must take effect even while a file provider is busy.
+        if calendarAccess != calendar.status { await reloadCalendar() }
+        guard !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
         #if os(macOS)
@@ -633,14 +640,11 @@ final class LauncherModel: ObservableObject {
 
     func enableCalendar() async {
         do {
-            if try await calendar.requestAccess() {
-                await reloadCalendar()
-            } else {
-                actionError = "Allow calendar access in system settings to search your events."
-            }
+            _ = try await calendar.requestAccess()
         } catch {
             actionError = error.localizedDescription
         }
+        await reloadCalendar()
     }
 
     func event(_ item: SearchItem) -> CalendarEventDetail? {
@@ -648,11 +652,15 @@ final class LauncherModel: ObservableObject {
     }
 
     func reloadCalendar(reindex: Bool = true) async {
+        calendarRevision += 1
+        let revision = calendarRevision
+        calendarBusy = true
+        defer { if revision == calendarRevision { calendarBusy = false } }
         let items = await calendar.items()
-        guard !Task.isCancelled else { return }
-        calendarItems = items
+        guard revision == calendarRevision, !Task.isCancelled else { return }
+        calendarAccess = calendar.status
+        calendarItems = calendarAccess == .fullAccess ? items : []
         calendarCount = calendarItems.count
-        if calendarItems.isEmpty && source == .calendar { source = nil }
         if reindex { await rebuild() }
     }
 

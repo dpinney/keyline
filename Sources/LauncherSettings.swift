@@ -1,7 +1,10 @@
 import SwiftUI
+import EventKit
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 struct LauncherSettings: View {
@@ -272,14 +275,10 @@ struct LauncherSettings: View {
 
     private var personal: some View {
         Section("Apple sources") {
-            Button("Allow Calendar access", systemImage: "calendar") {
-                Task { await model.enableCalendar() }
+            if model.calendarAccess == .fullAccess {
+                Label("\(model.calendarCount.formatted()) calendar events indexed", systemImage: "calendar")
             }
-            if model.calendarCount > 0 {
-                Text("\(model.calendarCount.formatted()) events indexed")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            CalendarControls(model: model)
             if model.contactsAllowed {
                 Label("\(model.contactsCount.formatted()) contacts indexed", systemImage: "person.crop.circle")
             } else {
@@ -839,6 +838,47 @@ struct LauncherSettings: View {
             case .google: [.propertyList, .json, .plainText]
             case .safari: [.json, .zip]
             }
+        }
+    }
+}
+
+/// The filter and Settings use the same consent and refresh actions.
+struct CalendarControls: View {
+    @ObservedObject var model: LauncherModel
+    @State private var requesting = false
+
+    var body: some View {
+        if model.calendarAccess == .fullAccess {
+            Button("Refresh Calendar", systemImage: "arrow.clockwise") {
+                Task { await model.reloadCalendar() }
+            }
+            .disabled(model.calendarBusy)
+        } else if model.calendarAccess == .notDetermined {
+            Button("Allow Calendar access", systemImage: "calendar") {
+                requesting = true
+                Task {
+                    await model.enableCalendar()
+                    requesting = false
+                }
+            }
+            .disabled(requesting)
+        } else if model.calendarAccess == .restricted {
+            Label("Calendar access is restricted on this device.", systemImage: "lock")
+        } else {
+            // A denied or write-only grant cannot read event titles.
+            #if os(macOS)
+            Text("In System Settings → Privacy & Security → Calendars, give Keyline Full Access.")
+                .foregroundStyle(.secondary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                Link("Open Calendar privacy settings", destination: url)
+            }
+            #else
+            Text("In Keyline’s settings, open Calendars and choose Full Access.")
+                .foregroundStyle(.secondary)
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("Open Keyline settings", destination: url)
+            }
+            #endif
         }
     }
 }

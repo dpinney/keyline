@@ -1,0 +1,24 @@
+name: Apple Mail and Calendar verification
+on:
+  push:
+    branches: ['diagnostics/applemail-0610']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify local mail with mock mail databases
+        run: swift test -j 2 --filter AppleMail
+  phone:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check Calendar before granting permission
+        run: |
+          sed 's/ONLY_ACTIVE_ARCH=YES test/ONLY_ACTIVE_ARCH=YES -only-testing:KeylineUITests\/KeylineUITests\/testCalendarFilterBeforePermission test/; /grep -q .testAccountSetupAndRelaunch/,$d' script/smoke_ios.sh > "$RUNNER_TEMP/calendar.sh"
+          bash "$RUNNER_TEMP/calendar.sh" "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
+          grep -q 'testCalendarFilterBeforePermission.*passed' "$RUNNER_TEMP/Keyline-iOS"/Phone-*.log

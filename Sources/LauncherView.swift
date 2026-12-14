@@ -1,4 +1,5 @@
 import SwiftUI
+import EventKit
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -747,6 +748,21 @@ struct LauncherView: View {
                 if !model.safariBusy {
                     Button("Open settings") { settings() }
                         .buttonStyle(.borderedProminent)
+                }
+            } else if model.source == .calendar {
+                if model.calendarAccess != .fullAccess {
+                    Text("Search Calendar").font(.headline)
+                    Text("Keyline needs Full Access to read event titles. It never edits your events.")
+                        .foregroundStyle(.secondary)
+                    CalendarControls(model: model).buttonStyle(.borderedProminent)
+                } else if model.calendarBusy {
+                    ProgressView("Reading calendar events…")
+                } else {
+                    Text(model.calendarCount == 0 ? "No events in this date range" : "No matching events")
+                        .font(.headline)
+                    Text("Keyline searches the past 90 days and the next year in Apple Calendar.")
+                        .foregroundStyle(.secondary)
+                    CalendarControls(model: model)
                 }
             } else if model.source == .contacts && !model.contactsAllowed {
                 Text("Enable Contacts search").font(.headline)
