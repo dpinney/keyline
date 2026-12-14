@@ -3,7 +3,8 @@ import EventKit
 import Foundation
 
 struct CalendarEventDetail: Identifiable, Sendable {
-    let id: String
+    let identity: CalendarOccurrence
+    var id: String { identity.searchID }
     let title: String
     let calendar: String
     let start: Date
@@ -103,14 +104,9 @@ private actor CalendarEventReader {
                   event.status != .canceled
             else { return nil }
 
-            // EventKit can return the same identifier for multiple occurrences of a series.
-            let id = if let occurrence = event.occurrenceDate {
-                "calendar:\(identifier):\(occurrence.timeIntervalSinceReferenceDate)"
-            } else {
-                "calendar:\(identifier)"
-            }
             return CalendarEventDetail(
-                id: id,
+                identity: CalendarOccurrence(eventID: identifier, itemID: event.calendarItemIdentifier,
+                                             occurrence: event.occurrenceDate),
                 title: event.title ?? "Untitled event",
                 calendar: event.calendar?.title ?? "Calendar",
                 start: start,

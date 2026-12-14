@@ -18,12 +18,14 @@ let package = Package(
             ],
             path: "Sources",
             exclude: [
+                "FastmailModel.swift", "FastmailSettings.swift", "DeviceSyncSettings.swift",
                 "PinnedFiles.swift", "SimulatorSmoke.swift", "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
                 "LauncherSearchField.swift", "LauncherSettings.swift", "LauncherView.swift", "MacHotKey.swift",
                 "PlatformHandoff.swift", "MailSource.swift", "LocalTextSearch.swift",
             ],
             sources: [
                 "FolderCatalog.swift", "LauncherFiles.swift", "GoogleClient.swift", "GoogleOAuth.swift", "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift", "ShortcutCatalog.swift",
+                "FastmailSource.swift", "RecordHandoff.swift", "SyncFolder.swift", "DeviceExchange.swift",
                 "IMAPProtocol.swift", "AppleMailSource.swift", "AppleMailMessage.swift",
                 "SafariExport.swift", "SafariBookmarkSource.swift", "SafariBookmarkPlist.swift", "SafariBookmarkHTML.swift",
                 "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",

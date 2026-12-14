@@ -55,6 +55,8 @@ final class LauncherModel: ObservableObject {
     private var shortcutCheckedAt: Date?
     private var shortcutRevision = 0
     #endif
+    @Published var fastmail = FastmailModel.Status()
+    let fastmailStore = FastmailModel()
     @Published private(set) var mailUsername: String?
     @Published private(set) var mailCount = 0
     @Published private(set) var mailBusy = false
@@ -107,6 +109,20 @@ final class LauncherModel: ObservableObject {
     private let safari = SafariHistorySource()
     private let bookmarks = SafariBookmarkSource()
     private var bookmarkIndex: SearchIndex?
+    private var localBookmarks: [SearchItem] = []
+    private var deviceExchange: DeviceExchange?
+    private var deviceFolder: SyncFolder?
+    private var deviceIndex: ReceivedIndex?
+    private var deviceRevision = 0
+    private var shortcutAliases: [String: String] = [:]
+    private var pendingLearning: SearchUsage?
+    private var devicePending = false
+    private var deviceDebounce: Task<Void, Never>?
+    private var lastDeviceCheck: ContinuousClock.Instant?
+    @Published private(set) var pairing = DeviceSyncStatus()
+    @Published private(set) var deviceOptions = DeviceSyncOptions.saved
+    var searchableBookmarks: Int { bookmarkCount + pairing.bookmarks }
+    var searchableHistory: Int { safariCount + pairing.history }
     #if os(iOS)
     private let localText = LocalTextSearch()
     #endif
@@ -227,8 +243,10 @@ final class LauncherModel: ObservableObject {
         if target.hasPrefix("calendar:") { return calendarBusy }
         if target.hasPrefix("file:") { return folderBusy }
         if target.hasPrefix("pin:") { return refreshingPins }
+        if target.hasPrefix("fastmail:") { return fastmail.busy || fastmail.searching }
         if target.hasPrefix("mail:") { return mailBusy }
-        if target.hasPrefix("bookmark:") { return bookmarkBusy }
+        if target.hasPrefix("bookmark:") { return bookmarkBusy || pairing.busy }
+        if (target.hasPrefix("safari:") || target.hasPrefix("shortcut:")) && pairing.busy { return true }
         if target.hasPrefix("safari:") { return safariBusy }
         return false
     }
@@ -298,25 +316,42 @@ final class LauncherModel: ObservableObject {
         // the Files provider is resolving its grants.
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
-        async let restoreBookmarks: Void = startSafariBookmarks()
-        async let restoreSafari: Void = startSafariHistory()
+        async let restoreFastmail: Void = refreshFastmail()
+        // Keep provider access off the first keystroke. On Mac publish only
+        // after the two Safari sources have finished their initial read.
+        async let restoreBrowsing: Void = restoreBrowsingSources()
         pinnedFiles = await pins.items()
         await rebuild()
         await refreshAppleSources(restoreCache: true)
         initialLoad = false
         await restore
         await restoreMail
-        await restoreSafari
-        await restoreBookmarks
+        await restoreFastmail
+        await restoreBrowsing
+    }
+
+    private func restoreBrowsingSources() async {
+        async let bookmarksReady: Void = startSafariBookmarks()
+        async let historyReady: Void = startSafariHistory()
+        #if os(iOS)
+        await restorePairing()
+        #endif
+        await bookmarksReady
+        await historyReady
+        #if os(macOS)
+        await restorePairing()
+        #endif
     }
 
     func foregrounded() async {
         guard ready else { return }
+        Task { await refreshPairing() }
         // Permission changes must take effect even while a file provider is busy.
         if calendarAccess != calendar.status { await reloadCalendar() }
         guard !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
+        async let updateFastmail: Void = refreshFastmail()
         #if os(macOS)
         Task { await refreshShortcuts() }
         Task { await refreshAppleMail() }
@@ -334,6 +369,7 @@ final class LauncherModel: ObservableObject {
         }
         await updateDrive
         await updateMail
+        await updateFastmail
     }
 
     func refocus() {
@@ -757,7 +793,9 @@ final class LauncherModel: ObservableObject {
         bookmarkIndex = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
             SearchIndex(items: items)
         }.value
+        localBookmarks = items
         bookmarkCount = items.count
+        indexChangedForPairing()
         await rebuild()
     }
 
@@ -857,6 +895,7 @@ final class LauncherModel: ObservableObject {
             SearchIndex(items: items)
         }
         safariCount = items.count
+        indexChangedForPairing()
         await rebuild()
     }
 
@@ -991,13 +1030,18 @@ final class LauncherModel: ObservableObject {
     }
 
     private func rebuildShortcutItems() {
+        shortcutAliases = deviceIndex?.shortcutAliases(local: shortcutCatalog.saved) ?? [:]
         shortcutItems = shortcutCatalog.items(alongside: appItems)
+        if let deviceIndex {
+            shortcutItems += deviceIndex.shortcutItems(excluding: shortcutItems + appItems)
+        }
         shortcutCount = shortcutItems.count + appItems.filter { $0.shortcutName != nil }.count
     }
 
     private func storeShortcuts(_ next: ShortcutCatalog) async throws {
         try next.save()
         shortcutCatalog = next
+        indexChangedForPairing()
         rebuildShortcutItems()
         await rebuild()
     }
@@ -1285,6 +1329,7 @@ final class LauncherModel: ObservableObject {
             scheduleSpotlight()
             scheduleAppleMailSearch()
             #endif
+            scheduleFastmailSearch()
             scheduleFullText(keepingSelection: true)
         }
         movedSelection = previous.movedSelection
@@ -1470,6 +1515,7 @@ final class LauncherModel: ObservableObject {
         history.append(LauncherPosition(page: page, query: query, selectedID: selectedID,
                                         movedSelection: movedSelection))
         cancelFullText()
+        cancelFastmailSearch()
         #if os(macOS)
         cancelSpotlight()
         cancelAppleMailSearch()
@@ -1753,7 +1799,24 @@ final class LauncherModel: ObservableObject {
         scheduleSpotlight()
         scheduleAppleMailSearch()
         #endif
+        scheduleFastmailSearch()
         scheduleFullText(keepingSelection: false)
+    }
+
+    private func scheduleFastmailSearch() {
+        guard fastmail.username != nil else { return }
+        searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText))
+    }
+
+    func rankFastmailResults() {
+        if isGlobalSearch { rank(keepingSelection: movedSelection) }
+    }
+
+    func updateFastmailResults(rebuildIndex: Bool) async {
+        scheduleFastmailSearch()
+        // Immediately hide removed headers while other indexes are rebuilding.
+        rankFastmailResults()
+        if rebuildIndex { await rebuild() }
     }
 
     #if os(macOS)
@@ -1946,8 +2009,10 @@ final class LauncherModel: ObservableObject {
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
+        if let shared = deviceIndex?.index { reusable.append(shared) }
         if let history = await currentSafari?.value { reusable.append(history) }
         if let bookmarkIndex { reusable.append(bookmarkIndex) }
+        if let mailIndex = fastmailStore.index { reusable.append(mailIndex) }
         if let files = await currentFiles?.value { reusable.append(files) }
         #if os(macOS)
         if let appleMailIndex { reusable.append(appleMailIndex) }
@@ -1958,6 +2023,9 @@ final class LauncherModel: ObservableObject {
         }.value
         guard revision == buildRevision else { return }
         ranking.index = rebuilt
+        // The Drive and mail indexes may finish after the first pairing
+        // refresh. Resolve newly available targets before the next keystroke.
+        mergePairedLearning()
         driveBrowser = prepared?.1
         if isGlobalSearch {
             rank(keepingSelection: movedSelection)
@@ -1979,28 +2047,31 @@ final class LauncherModel: ObservableObject {
                 guard !learnedURLs.isEmpty, let url = item.url else { return true }
                 return !learnedURLs.contains(url.standardizedFileURL)
             }
-            let titleMatches = searchesFullText ? [] : matches + appleMailMatches
-            let contents = searchesFullText ? contentMatches + matches + appleMailMatches : []
+            let external = matches + appleMailMatches + fastmailStore.matches
             #else
-            let titleMatches: [SearchItem] = []
-            let contents = contentMatches
+            let external = fastmailStore.matches
             #endif
+            let titleMatches = searchesFullText ? [] : external
+            let contents = searchesFullText ? contentMatches + external : []
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches)
-            if bookmarkCount > 0 && (source == nil || source == .bookmark) {
+            if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
                 rows = SafariBookmarkSource.uniquePages(in: rows)
             }
-            #if os(macOS)
-            // When IMAP and local Mail return the same Message-ID, the
-            // highest-ranked copy wins, including an existing saved shortcut.
-            var messages = Set<URL>()
-            rows = rows.filter { row in
-                guard row.source == .mail else { return true }
-                if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
-                guard let link = row.url else { return true }
-                return messages.insert(link).inserted
+            // The best ranked copy of a message wins across JMAP, IMAP and
+            // local Mail, including any existing abbreviation.
+            if source == nil || source == .mail {
+                var messages = Set<URL>()
+                rows = rows.filter { row in
+                    guard row.source == .mail else { return true }
+                    #if os(macOS)
+                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
+                    #endif
+                    if row.id.hasPrefix("fastmail:"), !fastmailStore.contains(row.id) { return false }
+                    guard let link = row.mailMessageURL ?? row.url else { return true }
+                    return messages.insert(link).inserted
+                }
             }
-            #endif
             if rows != results { results = rows }
         case .folders(_, let contents, let browserIndex, _, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
@@ -2030,6 +2101,21 @@ final class LauncherModel: ObservableObject {
             actionError = "Keyline could not save your learned shortcuts."
         }
         if syncLearning { publishLearning() }
+        sendLearningChanges()
+    }
+
+    private func sendLearningChanges() {
+        guard deviceOptions.learning, let exchange = deviceExchange else { return }
+        let current = usage.translatingShortcuts(shortcutAliases)
+        let options = deviceOptions
+        Task {
+            guard deviceExchange === exchange, deviceOptions == options else { return }
+            do { try await exchange.sendLearning(current, options: options) }
+            catch {
+                guard deviceExchange === exchange else { return }
+                pairing.notice = "Learning sync paused. Keyline will retry on the next check."
+            }
+        }
     }
 
     private func publishLearning() {
@@ -2044,7 +2130,176 @@ final class LauncherModel: ObservableObject {
         ranking.usage.merge(remote.forCloudSync())
         try? storage.write(usage, name: "learning.json")
         if !usage.forCloudSync().hasSameRecords(as: remote) { publishLearning() }
+        sendLearningChanges()
         rank(keepingSelection: movedSelection)
+    }
+}
+
+extension LauncherModel {
+    private static var publishesIndex: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    func restorePairing() async {
+        guard !pairing.busy, !pairing.connected else { return }
+        pairing.busy = true
+        do {
+            let folder = try await Task.detached { try SyncFolder.restore() }.value
+            guard let folder else { pairing.busy = false; return }
+            await attach(folder)
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    func pairDevices(folder url: URL, code: String) async {
+        guard !pairing.busy, !pairing.connected else { return }
+        pairing.busy = true
+        pairing.notice = nil
+        let isMac = Self.publishesIndex
+        do {
+            let folder = try await Task.detached(priority: .userInitiated) {
+                let key = try code.isEmpty && isMac ? SyncFolder.makeKey() : code
+                return try SyncFolder.connect(url: url, key: key, createIfMissing: isMac && code.isEmpty)
+            }.value
+            await attach(folder)
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    private func attach(_ folder: SyncFolder) async {
+        let exchange = DeviceExchange(folder: folder, mac: Self.publishesIndex)
+        deviceFolder = folder
+        deviceExchange = exchange
+        pairing.folder = folder.name
+        if let cached = try? await exchange.cachedIndex() {
+            await installIndex(cached)
+        }
+        pairing.busy = false
+        await refreshPairing(immediate: true)
+    }
+
+    func pairingCode() -> String? { deviceFolder?.key }
+
+    func disconnectPairing() async {
+        guard !pairing.busy, let exchange = deviceExchange else { return }
+        pairing.busy = true
+        deviceDebounce?.cancel()
+        devicePending = false
+        do {
+            try await exchange.disconnect()
+            deviceFolder = nil
+            deviceExchange = nil
+            lastDeviceCheck = nil
+            deviceIndex = nil
+            pendingLearning = nil
+            pairing = DeviceSyncStatus()
+            deviceOptions = DeviceSyncOptions()
+            deviceOptions.save()
+            rebuildShortcutItems()
+            await rebuild()
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    func setDeviceOptions(_ options: DeviceSyncOptions) {
+        guard deviceOptions != options else { return }
+        deviceOptions = options
+        if !options.learning { pendingLearning = nil }
+        options.save()
+        if deviceExchange != nil {
+            Task { await refreshPairing(immediate: true) }
+        }
+    }
+
+    private func indexChangedForPairing() {
+        guard Self.publishesIndex else { return }
+        deviceRevision += 1
+        guard deviceExchange != nil else { return }
+        // A single change notification can update multiple sources together.
+        deviceDebounce?.cancel()
+        deviceDebounce = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            await self?.refreshPairing(immediate: true)
+        }
+    }
+
+    private func installIndex(_ index: ReceivedIndex) async {
+        deviceIndex = index
+        pairing.bookmarks = index.bookmarkCount
+        pairing.history = index.historyCount
+        pairing.shortcuts = index.shortcuts.count
+        pairing.indexDate = index.updated
+        pairing.macLearning = index.options.learning
+        rebuildShortcutItems()
+        await rebuild()
+    }
+
+    @discardableResult
+    private func mergePairedLearning() -> Bool {
+        guard deviceOptions.learning, let incoming = pendingLearning else { return false }
+        let index = ranking.index
+        var merged = usage
+        let localIDs = Dictionary(shortcutAliases.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        merged.mergePaired(incoming.translatingShortcuts(localIDs)) { id in
+            index.contains(id: id) || fastmailStore.canResolve(id)
+        }
+        guard !merged.hasSameRecords(as: usage) else { return false }
+        ranking.usage = merged
+        do { try storage.write(usage, name: "learning.json") }
+        catch { actionError = "Keyline couldn’t save the shared abbreviations." }
+        if syncLearning { publishLearning() }
+        if isGlobalSearch, hasQuery { scheduleFastmailSearch() }
+        return true
+    }
+
+    func periodicPairing(force: Bool = false) async {
+        #if os(macOS)
+        if deviceOptions.bookmarks { await refreshSafariBookmarks(force: force) }
+        if deviceOptions.history { await refreshLiveSafariHistory(force: force) }
+        if deviceOptions.shortcuts { await refreshShortcuts(force: force) }
+        #endif
+        await refreshPairing(immediate: true, force: force)
+    }
+
+    func refreshPairing(immediate: Bool = false, force: Bool = false) async {
+        guard let exchange = deviceExchange else { return }
+        if pairing.busy {
+            if immediate || force { devicePending = true }
+            return
+        }
+        let now = ContinuousClock.now
+        if !immediate && !force, let lastDeviceCheck, now - lastDeviceCheck < .seconds(5) { return }
+        lastDeviceCheck = now
+        pairing.busy = true
+        let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
+            revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
+            shortcuts: shortcutCatalog.entries
+        ) : nil
+        let settings = deviceOptions
+        let shared = usage.translatingShortcuts(shortcutAliases)
+        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force)
+        if settings == deviceOptions {
+            pendingLearning = settings.learning ? update.learning : nil
+        }
+        if let index = update.received { await installIndex(index) }
+        if mergePairedLearning() && isGlobalSearch { rank(keepingSelection: movedSelection) }
+        pairing.notice = update.notice
+        if update.notice == nil { pairing.lastSync = Date() }
+        pairing.busy = false
+        if devicePending {
+            devicePending = false
+            Task { await refreshPairing(immediate: true) }
+        }
     }
 }
 

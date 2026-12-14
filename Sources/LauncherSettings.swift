@@ -18,6 +18,7 @@ struct LauncherSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var importType: ImportType = .folder
     @State private var showingImporter = false
+    @State private var pairingCode = ""
     @State private var exporting = false
     @State private var learningDocument: LearningDocument?
     @State private var errorMessage: String?
@@ -41,7 +42,7 @@ struct LauncherSettings: View {
 
     private enum Entry { case client, username, password }
     private enum Pane: String {
-        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, general
+        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, sync, general
         #if os(macOS)
         case spotlight
         #endif
@@ -65,16 +66,13 @@ struct LauncherSettings: View {
             switch self {
             case .files: "Folders & Pins"
             case .drive: "Google Drive"
-            #if os(macOS)
             case .mail: "Mail"
-            #else
-            case .mail: "iCloud Mail"
-            #endif
             case .bookmarks: "Safari Bookmarks"
             case .safari: "Safari History"
             case .personal: "Apple Sources"
             case .apps: "Apps"
             case .shortcuts: "Shortcuts"
+            case .sync: "Device Sync"
             case .general: "General"
             #if os(macOS)
             case .spotlight: "Search Scope"
@@ -92,6 +90,7 @@ struct LauncherSettings: View {
             case .personal: "person.crop.circle"
             case .apps: "square.grid.2x2"
             case .shortcuts: "square.stack.3d.up"
+            case .sync: "lock.icloud"
             case .general: "slider.horizontal.3"
             #if os(macOS)
             case .spotlight: "magnifyingglass"
@@ -116,6 +115,7 @@ struct LauncherSettings: View {
     private func select(_ next: Pane?) {
         focused = nil
         if next != .mail { mailPassword = "" }
+        if next != .sync { pairingCode = "" }
         selection = next
     }
 
@@ -220,7 +220,10 @@ struct LauncherSettings: View {
         #else
         Section("Files") { row(.files) }
         #endif
-        Section("Other") { row(.general) }
+        Section("Other") {
+            row(.sync)
+            row(.general)
+        }
     }
 
     @ViewBuilder
@@ -253,12 +256,14 @@ struct LauncherSettings: View {
         switch pane {
         case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
         case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
-        case .mail: model.mailUsername == nil ? "Not connected" : "\(model.mailCount.formatted()) messages"
-        case .bookmarks: model.bookmarkCount > 0 ? "\(model.bookmarkCount.formatted()) indexed" : "Import bookmarks and Favorites"
-        case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
+        case .mail: model.mailUsername == nil && model.fastmail.username == nil
+            ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
+        case .bookmarks: model.searchableBookmarks > 0 ? "\(model.searchableBookmarks.formatted()) indexed" : "Import bookmarks and Favorites"
+        case .safari: model.searchableHistory > 0 ? "\(model.searchableHistory.formatted()) pages" : "Import browsing history"
         case .personal: "Calendar, Contacts and Reminders"
         case .apps: "App links and custom launchers"
         case .shortcuts: model.shortcutCount > 0 ? "\(model.shortcutCount.formatted()) indexed" : "Search and run Apple Shortcuts"
+        case .sync: model.pairing.connected ? "Paired with Mac" : "Mac index and learned abbreviations"
         case .general: "Learned abbreviations and examples"
         }
     }
@@ -275,6 +280,11 @@ struct LauncherSettings: View {
             case .personal: personal
             case .apps: apps
             case .shortcuts: ShortcutSettings(model: model)
+            case .sync:
+                DeviceSyncSettings(model: model, pairingCode: $pairingCode) {
+                    importType = .deviceFolder
+                    showingImporter = true
+                }
             case .general: otherSettings
             #if os(macOS)
             case .spotlight: SpotlightSettings(model: model, addFolder: addFolder)
@@ -320,6 +330,7 @@ struct LauncherSettings: View {
             ))
         }
         Section("Learned abbreviations") {
+            Button("Device Sync", systemImage: "lock.icloud") { select(.sync) }
             if cloudAvailable {
                 Toggle("Sync learning with iCloud", isOn: Binding(
                     get: { model.syncLearning },
@@ -460,6 +471,7 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var mail: some View {
+        FastmailSettings(model: model)
         #if os(macOS)
         AppleMailSettings(model: model)
         if model.mailUsername != nil || showMailSignIn || model.mailMessage != nil {
@@ -494,7 +506,7 @@ struct LauncherSettings: View {
                     focused = .password
                 }
                 .disabled(model.mailBusy)
-                Button("Disconnect Mail", role: .destructive) {
+                Button("Disconnect iCloud Mail", role: .destructive) {
                     Task { await model.disconnectMail() }
                 }
                 .disabled(model.mailBusy)
@@ -620,6 +632,9 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var bookmarkImport: some View {
+        if model.pairing.bookmarks > 0 {
+            Label("\(model.pairing.bookmarks.formatted()) from Mac", systemImage: "lock.icloud")
+        }
         if model.bookmarkCount > 0 || model.bookmarkBusy { bookmarkStatus }
         #if os(iOS)
         Text("In Settings → Apps → Safari → Export, select only Bookmarks. Save the ZIP to Files, then import it here.")
@@ -695,6 +710,9 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var safariImport: some View {
+        if model.pairing.history > 0 {
+            Label("\(model.pairing.history.formatted()) from Mac", systemImage: "lock.icloud")
+        }
         if model.safariCount > 0 {
             Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
         }
@@ -922,7 +940,10 @@ struct LauncherSettings: View {
         do {
             let urls = try result.get()
             guard let url = urls.first else { return }
-            if importType == .google {
+            if importType == .deviceFolder {
+                let code = pairingCode
+                Task { await model.pairDevices(folder: url, code: code) }
+            } else if importType == .google {
                 importClient(url)
             } else if importType == .documents {
                 Task { await model.addFiles(urls) }
@@ -947,11 +968,11 @@ struct LauncherSettings: View {
     }
 
     private enum ImportType {
-        case folder, copyFolder, documents, learning, bookmarks, safari, google
+        case folder, copyFolder, deviceFolder, documents, learning, bookmarks, safari, google
 
         var contentTypes: [UTType] {
             switch self {
-            case .folder, .copyFolder: [.folder]
+            case .folder, .copyFolder, .deviceFolder: [.folder]
             case .documents: [.data, .package]
             case .learning: [.json]
             case .google: [.propertyList, .json, .plainText]
@@ -1132,18 +1153,21 @@ private struct ShortcutSettings: View {
                     copied = NSPasteboard.general.setString(names, forType: .string)
                 }
                 .onChange(of: model.shortcutCatalog.entries) { _, _ in copied = false }
-                Text("Paste these names into Shortcuts settings in Keyline on your iPhone.")
+                Text("Use Device Sync for automatic updates, or paste the names into Shortcuts settings on iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             #else
-            Text("Tap a result to run it in Shortcuts. You can paste a list from Keyline on your Mac or add names below.")
+            if model.pairing.shortcuts > 0 {
+                Label("\(model.pairing.shortcuts.formatted()) from Mac", systemImage: "lock.icloud")
+            }
+            Text("Use Device Sync to get names from your Mac, or add names here. A shortcut must exist on this iPhone to run.")
                 .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("Import from the Shortcuts app") {
                 Text("Create a shortcut with these three actions, then run it whenever you add new shortcuts.")
                 Text("1. Get My Shortcuts")
                 Text("2. Get Name")
                 Text("3. Add Shortcut Names to Keyline")
-                Text("Pass the output of each action to the next. Keyline keeps the names on this device.")
+                Text("Pass the output of each action to the next. Locally added names stay on this iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             #endif

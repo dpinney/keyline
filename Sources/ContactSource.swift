@@ -9,6 +9,7 @@ struct ContactField: Identifiable, Sendable {
 
 struct ContactDetail: Identifiable, Sendable {
     let id: String
+    let identifier: String
     let name: String
     let organization: String?
     let phones: [ContactField]
@@ -160,6 +161,7 @@ private struct ContactFormatter {
 
         let detail = ContactDetail(
             id: id,
+            identifier: contact.identifier,
             name: name,
             organization: organization,
             phones: phones,

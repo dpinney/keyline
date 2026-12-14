@@ -34,6 +34,7 @@ enum SimulatorSmoke {
             model.reset()
 
             try await verifySafariBookmarks(model)
+            try await verifyDevicePairing(model)
 
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Project files", isDirectory: true)
@@ -136,6 +137,49 @@ enum SimulatorSmoke {
         } catch {
             model.smokeStatus = error.localizedDescription
         }
+    }
+
+    // Pair with a synthetic Mac in a disposable simulator. Exercise the
+    // Keychain, folder bookmark, encrypted exchange, index and local ranking.
+    private static func verifyDevicePairing(_ model: LauncherModel) async throws {
+        guard !model.pairing.connected, try SyncFolder.restore() == nil else {
+            throw Failure(message: "Expected an unpaired simulator")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = try SyncFolder.makeKey()
+        let storage = try SyncFolder.ephemeral(url: root, key: key, cacheDirectory: root.appendingPathComponent("Cache"))
+        let desktop = DeviceExchange(folder: storage, mac: true)
+        let bookmarks = try SafariBookmarkSource.items([
+            .init(title: "Boston Atlas", url: "https://atlas.example/map", folders: ["Favorites"])
+        ])
+        let offer = DeviceOffer(revision: 1, bookmarks: bookmarks, history: [],
+                                shortcuts: [.init(id: UUID(), name: "Harbor Planner")])
+        var learning = SearchUsage()
+        learning.setPreferred(bookmarks[0], for: "geog")
+        let published = await desktop.refresh(offer: offer, options: .init(), usage: learning)
+        guard published.notice == nil else { throw Failure(message: "Publishing shared index") }
+        await model.pairDevices(folder: root, code: key)
+        guard model.pairing.bookmarks == 1, model.pairing.shortcuts == 1,
+              let restored = try SyncFolder.restore(), try restored.readCache("index") != nil
+        else { throw Failure(message: model.pairing.notice ?? "Pairing device") }
+        model.query = "geog"
+        guard model.selected?.id == bookmarks[0].id else { throw Failure(message: "Shared abbreviation") }
+        model.prefer(bookmarks[0], abbreviation: "myatlas")
+        await model.refreshPairing(immediate: true)
+        try await waitUntil { !model.pairing.busy }
+        let synced = await desktop.refresh(offer: offer, options: .init(), usage: learning)
+        guard synced.learning?.preferredID(for: "myatlas") == bookmarks[0].id else {
+            throw Failure(message: "Publishing iPhone abbreviation")
+        }
+        model.source = .shortcuts
+        model.query = "harbor"
+        guard model.selected?.shortcutName == "Harbor Planner" else { throw Failure(message: "Shared shortcut") }
+        await model.disconnectPairing()
+        guard !model.pairing.connected, model.results.isEmpty, try SyncFolder.restore() == nil,
+              try restored.readCache("index") == nil else { throw Failure(message: "Disconnecting device") }
+        model.reset()
     }
 
     private static func verifySafariBookmarks(_ model: LauncherModel) async throws {

@@ -71,6 +71,17 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
         capture("Keyline-iPhone-Mail")
+        tapSettingsButton("Connect Fastmail…")
+        XCTAssertTrue(app.secureTextFields["Fastmail API token"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
+        capture("Keyline-iPhone-Fastmail")
+        tapSettingsButton("settings-back")
+        let sync = app.buttons["settings-sync"]
+        if !sync.exists || !sync.isHittable { app.swipeUp() }
+        tapSettingsButton("settings-sync")
+        XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
+        capture("Keyline-iPhone-Sync")
         tapSettingsButton("Done")
         // Exercise the launcher entry point on the unconfigured distribution.
         if !preconfigured {
