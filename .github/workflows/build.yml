@@ -21,3 +21,11 @@ jobs:
         run: |
           swiftc -parse-as-library Sources/LauncherSearchField.swift script/tests/keyboard.swift -o "$RUNNER_TEMP/KeylineKeyboard"
           "$RUNNER_TEMP/KeylineKeyboard"
+      - name: Test search and source parsers
+        run: swift test -j 2
+      - name: Measure title search on 50,000 items
+        run: |
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/KeylineBenchmark"
+          "$RUNNER_TEMP/KeylineBenchmark" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test Google client configuration
+        run: bash script/tests/configure_google.sh

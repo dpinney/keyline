@@ -1,13 +1,13 @@
 import Foundation
 
 enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
-    case drive, files, calendar, contacts, reminders, apps, mail, safari, bookmark, sample
+    case drive, files, calendar, contacts, reminders, apps, shortcuts, mail, safari, bookmark, sample
 
-    // Keep the provider identity for opening and learning. Files covers
-    // both kinds of documents, Drive covers only Google-backed documents.
-    func includes(_ candidate: SearchSource, desktopDrive: Bool) -> Bool {
+    // Cross-listed results retain their original IDs, actions and learned abbreviations.
+    func includes(_ candidate: SearchSource, desktopDrive: Bool, shortcutLauncher: Bool) -> Bool {
         self == candidate || (self == .files && candidate == .drive) ||
-            (self == .drive && candidate == .files && desktopDrive)
+            (self == .drive && candidate == .files && desktopDrive) ||
+            (self == .shortcuts && candidate == .apps && shortcutLauncher)
     }
 
     var title: String {
@@ -18,6 +18,7 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .contacts: "Contacts"
         case .reminders: "Reminders"
         case .apps: "Apps"
+        case .shortcuts: "Shortcuts"
         case .mail: "Mail"
         case .safari: "Safari History"
         case .bookmark: "Bookmarks"
@@ -37,4 +38,20 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
     var desktopDrive: Bool? = nil
 
     var isFolder: Bool { icon == "folder" }
+
+    // A custom app launcher can have a display name unrelated to its target.
+    // Only plain named runs belong in Shortcuts. Links with input, callbacks,
+    // or another action remain ordinary launch links under Apps.
+    var shortcutName: String? {
+        guard source == .shortcuts || (source == .apps && id.hasPrefix("app:link:")),
+              let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "shortcuts", parts.host?.lowercased() == "run-shortcut",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.path.isEmpty, parts.fragment == nil,
+              let fields = parts.queryItems, fields.count == 1, fields[0].name == "name",
+              let name = fields[0].value, !name.isEmpty,
+              name == name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+        return name
+    }
 }
