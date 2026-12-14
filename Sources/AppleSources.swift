@@ -423,6 +423,20 @@ actor AppleFolderSource {
         return item(for: entry, in: folder)
     }
 
+    // A folder grant may have been added after this abbreviation was learned.
+    // Check access through the grant, retaining the original learned ID for ranking.
+    func learnedSpotlightItem(at url: URL) -> SearchItem? {
+        guard url.isFileURL else { return nil }
+        let candidate = SpotlightFileSearch.item(for: url, isFolder: false)
+        if let match = matchSpotlightItems([candidate]).first, match.id != candidate.id {
+            guard let current = try? itemAtFileID(match.id) else { return nil }
+            return SpotlightFileSearch.item(for: url, isFolder: current.isFolder)
+        }
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else { return nil }
+        return SpotlightFileSearch.item(for: url, isFolder: directory.boolValue)
+    }
+
     func matchSpotlightItems(_ items: [SearchItem]) -> [SearchItem] {
         guard !items.isEmpty else { return items }
         var matched = items

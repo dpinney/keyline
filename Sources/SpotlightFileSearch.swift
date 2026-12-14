@@ -21,9 +21,11 @@ final class SpotlightFileSearch {
     }
 
     func search(_ query: String, fullText: Bool) async throws -> Result {
+        try Task.checkCancellation()
+        guard query.utf8.count <= 1_024 else { throw SearchError.queryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty else { return Result(items: [], partial: false) }
-        guard terms.count <= 24, query.utf8.count <= 1_024 else { throw SearchError.queryTooLong }
+        guard terms.count <= 24 else { throw SearchError.queryTooLong }
 
         // Give titles their own quota. A common word in document bodies must never
         // consume all the available filename candidates, even in Full Text mode.
@@ -43,8 +45,8 @@ final class SpotlightFileSearch {
     }
 
     private func gather(_ terms: [String], body: Bool) async throws -> Batch {
-        let predicate = body ? Self.predicate(matching: terms, attribute: "kMDItemTextContent")
-                             : Self.filenamePredicate(terms)
+        try Task.checkCancellation()
+        let predicate = body ? Self.contentPredicate(terms) : Self.filenamePredicate(terms)
         let request = Request(predicate: predicate)
         let results = try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -114,10 +116,17 @@ final class SpotlightFileSearch {
         return NSCompoundPredicate(orPredicateWithSubpredicates: [literal] + initials)
     }
 
+    static func contentPredicate(_ terms: [String]) -> NSPredicate {
+        predicate(matching: terms, attribute: "kMDItemTextContent")
+    }
+
     private static func predicate(matching terms: [String], attribute: String) -> NSPredicate {
-        NSCompoundPredicate(andPredicateWithSubpredicates: terms.map {
-            NSPredicate(format: "%K CONTAINS[cd] %@", attribute, $0)
-        })
+        let clauses = terms.map { NSPredicate(format: "%K CONTAINS[cd] %@", attribute, $0) }
+        // NSMetadataQuery raises an Objective-C exception for a one-child AND,
+        // even nested inside the initials OR. In-memory NSPredicate accepts it.
+        guard let first = clauses.first else { return NSPredicate(value: false) }
+        if clauses.count == 1 { return first }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: clauses)
     }
 
     private enum SearchError: LocalizedError {
@@ -142,6 +151,7 @@ final class SpotlightFileSearch {
         private var continuation: CheckedContinuation<Batch, Error>?
 
         init(predicate: NSPredicate) {
+            query.operationQueue = .main
             query.predicate = predicate
             query.searchScopes = [NSMetadataQueryLocalComputerScope]
             query.notificationBatchingInterval = 0.075
@@ -153,13 +163,15 @@ final class SpotlightFileSearch {
             observers.append(notifications.addObserver(
                 forName: .NSMetadataQueryDidFinishGathering, object: query, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.finish() }
+                // Let Spotlight return from its callback before stopping the query.
+                Task { @MainActor [weak self] in self?.finish() }
             })
             observers.append(notifications.addObserver(
                 forName: .NSMetadataQueryGatheringProgress, object: query, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.query.resultCount >= Self.maximumCandidates else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.continuation != nil,
+                          self.query.resultCount >= Self.maximumCandidates else { return }
                     self.finish(partial: true)
                 }
             })

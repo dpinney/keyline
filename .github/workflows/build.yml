@@ -52,19 +52,24 @@ jobs:
           bash script/configure_google.sh --verify "$unpacked/Keyline.app/Contents/Info.plist"
           codesign --verify --deep --strict "$unpacked/Keyline.app"
           shasum -a 256 "$archive"
-      - name: Launch the packaged Mac app
+          echo "UNPACKED_APP=$unpacked/Keyline.app" >> "$GITHUB_ENV"
+      - name: Exercise Spotlight in the packaged Mac app
         run: |
-          app="$RUNNER_TEMP/Keyline/Build/Products/Release/Keyline.app"
-          "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/keyline-start.log" 2>&1 &
+          log="$RUNNER_TEMP/keyline-start.log"
+          KEYLINE_VERIFY_SPOTLIGHT=1 "$UNPACKED_APP/Contents/MacOS/Keyline" > "$log" 2>&1 &
           pid=$!
-          sleep 5
-          if ! kill -0 "$pid" 2>/dev/null; then
-            cat "$RUNNER_TEMP/keyline-start.log"
-            exit 1
-          fi
-          echo "Keyline launched and remained running on macOS."
-          kill "$pid"
-          wait "$pid" || true
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || break
+            if grep -q "Keyline Spotlight checks passed" "$log"; then
+              echo "Keyline Spotlight checks passed in the unpacked Mac app."
+              exit 0
+            fi
+          done
+          cat "$log"
+          echo "::error::Keyline quit or failed to complete its Spotlight searches."
+          exit 1
       - name: Upload the Mac download
         uses: actions/upload-artifact@v7
         with:

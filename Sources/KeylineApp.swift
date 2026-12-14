@@ -73,10 +73,36 @@ private struct LauncherLifecycle: ViewModifier {
     let scenePhase: ScenePhase
     let show: () -> Void
 
+    #if os(macOS)
+    // CI drives the actual launcher in the unzipped release, without UI scripting
+    // permissions. Only report completion, never log matches or user paths.
+    @MainActor
+    private func verifySpotlight() async {
+        model.source = .files
+        for (text, fullText) in [("k", false), ("mr", false), ("monthly report", false), ("#maybee", true)] {
+            model.query = text
+            if model.searchesFullText != fullText { model.toggleFullText() }
+            guard model.spotlightSearching else { return }
+            for _ in 0..<100 {
+                if !model.spotlightSearching { break }
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            }
+            guard !model.spotlightSearching, model.query == text,
+                  model.spotlightStatus?.contains("partial") != false else { return }
+        }
+        FileHandle.standardOutput.write(Data("Keyline Spotlight checks passed\n".utf8))
+    }
+    #endif
+
     func body(content: Content) -> some View {
         content
             .task {
                 await model.start()
+                #if os(macOS)
+                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
+                    await verifySpotlight()
+                }
+                #endif
                 #if DEBUG && targetEnvironment(simulator) && os(iOS)
                 if CommandLine.arguments.contains("--keyline-smoke-test") {
                     await SimulatorSmoke.run(model)

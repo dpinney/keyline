@@ -813,6 +813,9 @@ final class LauncherModel: ObservableObject {
     private func fileChildren(_ item: SearchItem) async throws -> [SearchItem] {
         #if os(macOS)
         if item.id.hasPrefix("spotlight:"), let url = item.url {
+            if let match = await folders.matchSpotlightItems([item]).first, match.id != item.id {
+                return try await folders.children(of: match.id)
+            }
             return try await folders.children(at: url)
         }
         #endif
@@ -1379,14 +1382,11 @@ final class LauncherModel: ObservableObject {
         // finishes. Resolve only its previously granted file, off the UI thread.
         if !paths.isEmpty || !bookmarkIDs.isEmpty {
             learnedFileTask = Task { [weak self, folders] in
-                var saved = await Task.detached(priority: .userInitiated) {
-                    paths.compactMap { url -> SearchItem? in
-                        var directory: ObjCBool = false
-                        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path, isDirectory: &directory)
-                        else { return nil }
-                        return SpotlightFileSearch.item(for: url, isFolder: directory.boolValue)
-                    }
-                }.value
+                var saved: [SearchItem] = []
+                for url in paths {
+                    guard !Task.isCancelled else { return }
+                    if let item = await folders.learnedSpotlightItem(at: url) { saved.append(item) }
+                }
                 for id in bookmarkIDs.sorted() {
                     guard !Task.isCancelled else { return }
                     if let item = try? await folders.itemAtFileID(id) { saved.append(item) }
