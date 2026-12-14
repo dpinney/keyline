@@ -25,11 +25,10 @@ final class FastmailModel {
 
     func replace(_ items: [SearchItem]) async -> Bool {
         guard items != recent else { return false }
-        let prepared = await Task.detached(priority: .userInitiated) {
-            items.isEmpty ? nil : SearchIndex(items: items)
+        index = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
+            SearchIndex(items: items)
         }.value
         recent = items
-        index = prepared
         ids = Set(items.map(\.id))
         return true
     }
@@ -87,10 +86,15 @@ extension LauncherModel {
     }
 
     private func applyFastmail(_ snapshot: FastmailSource.Snapshot?) async {
-        cancelFastmailSearch()
         let rows = snapshot?.items ?? []
         let changed = await fastmailStore.replace(rows)
-        fastmailStore.checkedAt = .now
+        fastmailStore.checkedAt = ContinuousClock.now
+        // A periodic refresh with unchanged headers should not dislodge a
+        // selected archive hit. In-flight searches need a new session.
+        if let snapshot, snapshot.username == fastmail.username, !changed,
+           !fastmail.searching, fastmail.message == nil, fastmail.searchMessage == nil,
+           !fastmailStore.needsToken { return }
+        cancelFastmailSearch()
         fastmailStore.needsToken = false
         fastmail.username = snapshot?.username
         fastmail.count = rows.count
@@ -100,7 +104,7 @@ extension LauncherModel {
 
     private func fastmailFailure(_ error: Error) async {
         fastmail.message = error.localizedDescription
-        guard case FastmailSource.Failure.unauthorized = error else { return }
+        guard (error as? FastmailSource.Failure) == .unauthorized else { return }
         fastmailStore.needsToken = true
         cancelFastmailSearch()
         let changed = await fastmailStore.replace([])
@@ -123,12 +127,9 @@ extension LauncherModel {
         guard fastmail.username != nil, !fastmailStore.needsToken, isGlobalSearch,
               source == .mail || source == nil, hasQuery else { return }
         let fullText = searchesFullText
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let remote = (source == .mail || fullText) && text.count >= 2
-        let target = learnedID.flatMap { id in
-            id.hasPrefix("fastmail:") && !fastmailStore.contains(id) ? id : nil
-        }
-        guard remote || target != nil else { return }
+        let uncached = learnedID.flatMap { fastmailStore.contains($0) ? nil : $0 }
+        guard let request = FastmailSource.searchRequest(query: query, source: source,
+            fullText: fullText, learnedID: uncached) else { return }
         fastmail.searching = true
         fastmailStore.task = Task { [weak self, service = fastmailStore.service] in
             defer {
@@ -138,14 +139,16 @@ extension LauncherModel {
                 }
             }
             do {
-                try await Task.sleep(for: .milliseconds(target == nil ? 350 : 100))
-                let hits = try await service.search(remote ? text : "", fullText: fullText, learnedID: target)
+                try await Task.sleep(for: .milliseconds(request.learnedID == nil ? 350 : 100))
+                let hits = try await service.search(request.text, fullText: fullText, learnedID: request.learnedID)
                 guard !Task.isCancelled, let self else { return }
                 fastmailStore.matches = hits
                 if !hits.isEmpty { rankFastmailResults() }
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled, let self else { return }
-                if case FastmailSource.Failure.unauthorized = error {
+                if (error as? FastmailSource.Failure) == .unauthorized {
                     await fastmailFailure(error)
                 } else {
                     fastmail.searchMessage = error.localizedDescription

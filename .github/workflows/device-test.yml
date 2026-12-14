@@ -11,3 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: swift test -j 3
+  app:
+    runs-on: macos-26
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ['platform=macOS,arch=arm64','generic/platform=iOS']
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate the two device targets
+        run: xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination '${{ matrix.platform }}' -derivedDataPath "$RUNNER_TEMP/Keyline" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build

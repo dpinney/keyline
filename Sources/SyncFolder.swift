@@ -33,19 +33,17 @@ struct SyncFolder: Sendable {
     }
 
     static func connect(url: URL, key: String, createIfMissing: Bool = true) throws -> SyncFolder {
-        let folder = try pairFolder(url, key: key, create: createIfMissing, cache: nil)
-        try Task.checkCancellation()
-        try save(folder.pair)
-        return folder
+        try pairFolder(url, key: key, create: createIfMissing, cache: nil, persist: save)
     }
 
     // Tests use the real provider/crypto code without touching the user's credentials.
     static func ephemeral(url: URL, key: String, cacheDirectory: URL,
-                          createIfMissing: Bool = true) throws -> SyncFolder {
-        try pairFolder(url, key: key, create: createIfMissing, cache: cacheDirectory)
+                          createIfMissing: Bool = true, finalize: () throws -> Void = {}) throws -> SyncFolder {
+        try pairFolder(url, key: key, create: createIfMissing, cache: cacheDirectory) { _ in try finalize() }
     }
 
-    private static func pairFolder(_ root: URL, key: String, create: Bool, cache: URL?) throws -> SyncFolder {
+    private static func pairFolder(_ root: URL, key: String, create: Bool, cache: URL?,
+                                   persist: (Pair) throws -> Void) throws -> SyncFolder {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.count == 43,
               let secret = Data(base64Encoded: trimmed.replacingOccurrences(of: "-", with: "+")
@@ -55,17 +53,24 @@ struct SyncFolder: Sendable {
         let access = root.startAccessingSecurityScopedResource()
         defer { if access { root.stopAccessingSecurityScopedResource() } }
         let bookmark = try cache == nil ? makeBookmark(root) : Data()
-        let id = try Directory.access(root: root, child: directory, create: create) { dir, created in
+        return try Directory.access(root: root, child: directory, create: create) { dir, created in
             // Only the device that created the subdirectory can establish a new pairing.
             // Never treat a missing or undownloaded marker in an existing directory as blank.
-            if created {
-                let markerData = try seal(Data(UUID().uuidString.utf8), secret: secret, context: marker)
-                try dir.write(markerData, to: marker)
+            let markerData = try created ? seal(Data(UUID().uuidString.utf8), secret: secret, context: marker) : nil
+            do {
+                if let markerData { try dir.write(markerData, to: marker) }
+                let id = try checkMarker(in: dir, secret: secret)
+                let pair = Pair(id: id, secret: secret, name: root.lastPathComponent, bookmark: bookmark)
+                try Task.checkCancellation()
+                try persist(pair)
+                return SyncFolder(pair: pair, fixture: cache.map { (root, $0) })
+            } catch {
+                // Denied Keychain access must not leave an unusable pairing behind.
+                // Roll back only this attempt's marker, never an existing or replaced one.
+                if let markerData { try? dir.rollback(marker, matching: markerData) }
+                throw error
             }
-            return try checkMarker(in: dir, secret: secret)
         }
-        let pair = Pair(id: id, secret: secret, name: root.lastPathComponent, bookmark: bookmark)
-        return SyncFolder(pair: pair, fixture: cache.map { (root, $0) })
     }
 
     private static func checkMarker(in dir: Directory, secret: Data) throws -> UUID {
@@ -134,9 +139,14 @@ struct SyncFolder: Sendable {
         try Task.checkCancellation()
         if local {
             let files = FileManager.default
-            var cache = try fixture?.cache ?? files.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                        appropriateFor: nil, create: true)
-                .appendingPathComponent("Keyline/Device Sync", isDirectory: true)
+            var cache: URL
+            if let fixture {
+                cache = fixture.cache
+            } else {
+                cache = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                      appropriateFor: nil, create: true)
+                    .appendingPathComponent("Keyline/Device Sync", isDirectory: true)
+            }
             try files.createDirectory(at: cache, withIntermediateDirectories: true)
             #if os(iOS)
             var values = URLResourceValues()
@@ -232,7 +242,9 @@ struct SyncFolder: Sendable {
             defer { Darwin.close(parent) }
             let url = root.appendingPathComponent(child, isDirectory: true)
             var created = false
-            if create && faccessat(parent, child, F_OK, AT_SYMLINK_NOFOLLOW) != 0 {
+            var info = stat()
+            if create && fstatat(parent, child, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                guard errno == ENOENT else { throw Failure.folder }
                 created = try coordinate(url, writing: true) {
                     if mkdirat(parent, child, 0o700) == 0 { return true }
                     guard errno == EEXIST else { throw Failure.folder }
@@ -263,7 +275,11 @@ struct SyncFolder: Sendable {
             let item = url.appendingPathComponent(name)
             let present = try exists(name)
             // Older iCloud Drive providers expose .<name>.icloud before download.
-            if !present, try !exists("." + name + ".icloud") { return nil }
+            if !present {
+                guard try exists("." + name + ".icloud") else { return nil }
+                try FileManager.default.startDownloadingUbiquitousItem(at: item)
+                throw Failure.downloading
+            }
             let files = FileManager.default
             if files.isUbiquitousItem(at: item),
                try item.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
@@ -271,22 +287,29 @@ struct SyncFolder: Sendable {
                 try files.startDownloadingUbiquitousItem(at: item)
                 throw Failure.downloading
             }
-            if !present {
-                try files.startDownloadingUbiquitousItem(at: item)
-                throw Failure.downloading
-            }
             return try Self.coordinate(item, writing: false) {
-                let input = Darwin.openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-                guard input >= 0 else { throw Failure.folder }
-                let file = FileHandle(fileDescriptor: input, closeOnDealloc: true)
-                defer { try? file.close() }
-                var info = stat()
-                guard fstat(input, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-                      info.st_nlink == 1 else { throw Failure.folder }
-                guard info.st_size >= 0, info.st_size <= maximum else { throw Failure.tooLarge }
-                guard let data = try file.read(upToCount: maximum + 1),
-                      data.count == info.st_size else { throw Failure.invalidData }
-                return data
+                try Task.checkCancellation()
+                return try bytes(name, maximum: maximum)
+            }
+        }
+
+        private func bytes(_ name: String, maximum: Int) throws -> Data {
+            let input = Darwin.openat(fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard input >= 0 else { throw Failure.folder }
+            let file = FileHandle(fileDescriptor: input, closeOnDealloc: true)
+            defer { try? file.close() }
+            var info = stat()
+            guard fstat(input, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                  info.st_nlink == 1 else { throw Failure.folder }
+            guard info.st_size >= 0, info.st_size <= maximum else { throw Failure.tooLarge }
+            guard let data = try file.read(upToCount: Int(info.st_size) + 1),
+                  data.count == info.st_size else { throw Failure.invalidData }
+            return data
+        }
+
+        func rollback(_ name: String, matching expected: Data) throws {
+            try Self.coordinate(url.appendingPathComponent(name), writing: true) {
+                if try bytes(name, maximum: expected.count) == expected { try remove(name) }
             }
         }
 
@@ -318,8 +341,9 @@ struct SyncFolder: Sendable {
             var outcome: Result<T, Error>?
             func access(_ actual: URL) {
                 outcome = Result {
-                    guard actual.standardizedFileURL.path == url.standardizedFileURL.path else { throw Failure.folder }
-                    try Task.checkCancellation()
+                    guard actual.lastPathComponent == url.lastPathComponent,
+                          actual.deletingLastPathComponent().resolvingSymlinksInPath().path ==
+                            url.deletingLastPathComponent().resolvingSymlinksInPath().path else { throw Failure.folder }
                     return try perform()
                 }
             }

@@ -1,3 +1,4 @@
+#if os(iOS) || os(macOS)
 import Foundation
 import CryptoKit
 
@@ -229,3 +230,4 @@ actor DeviceExchange {
         if !mac { try? folder.clearCache("index") }
     }
 }
+#endif

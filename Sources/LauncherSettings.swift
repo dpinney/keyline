@@ -18,6 +18,7 @@ struct LauncherSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var importType: ImportType = .folder
     @State private var showingImporter = false
+    @State private var pairingCode = ""
     @State private var exporting = false
     @State private var learningDocument: LearningDocument?
     @State private var errorMessage: String?
@@ -41,7 +42,7 @@ struct LauncherSettings: View {
 
     private enum Entry { case client, username, password }
     private enum Pane: String {
-        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, general
+        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, sync, general
         #if os(macOS)
         case spotlight
         #endif
@@ -71,6 +72,7 @@ struct LauncherSettings: View {
             case .personal: "Apple Sources"
             case .apps: "Apps"
             case .shortcuts: "Shortcuts"
+            case .sync: "Device Sync"
             case .general: "General"
             #if os(macOS)
             case .spotlight: "Search Scope"
@@ -88,6 +90,7 @@ struct LauncherSettings: View {
             case .personal: "person.crop.circle"
             case .apps: "square.grid.2x2"
             case .shortcuts: "square.stack.3d.up"
+            case .sync: "lock.icloud"
             case .general: "slider.horizontal.3"
             #if os(macOS)
             case .spotlight: "magnifyingglass"
@@ -112,6 +115,7 @@ struct LauncherSettings: View {
     private func select(_ next: Pane?) {
         focused = nil
         if next != .mail { mailPassword = "" }
+        if next != .sync { pairingCode = "" }
         selection = next
     }
 
@@ -216,7 +220,10 @@ struct LauncherSettings: View {
         #else
         Section("Files") { row(.files) }
         #endif
-        Section("Other") { row(.general) }
+        Section("Other") {
+            row(.sync)
+            row(.general)
+        }
     }
 
     @ViewBuilder
@@ -251,11 +258,12 @@ struct LauncherSettings: View {
         case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
         case .mail: model.mailUsername == nil && model.fastmail.username == nil
             ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
-        case .bookmarks: model.bookmarkCount > 0 ? "\(model.bookmarkCount.formatted()) indexed" : "Import bookmarks and Favorites"
-        case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
+        case .bookmarks: model.searchableBookmarks > 0 ? "\(model.searchableBookmarks.formatted()) indexed" : "Import bookmarks and Favorites"
+        case .safari: model.searchableHistory > 0 ? "\(model.searchableHistory.formatted()) pages" : "Import browsing history"
         case .personal: "Calendar, Contacts and Reminders"
         case .apps: "App links and custom launchers"
         case .shortcuts: model.shortcutCount > 0 ? "\(model.shortcutCount.formatted()) indexed" : "Search and run Apple Shortcuts"
+        case .sync: model.pairing.connected ? "Paired with Mac" : "Mac index and learned abbreviations"
         case .general: "Learned abbreviations and examples"
         }
     }
@@ -272,6 +280,11 @@ struct LauncherSettings: View {
             case .personal: personal
             case .apps: apps
             case .shortcuts: ShortcutSettings(model: model)
+            case .sync:
+                DeviceSyncSettings(model: model, pairingCode: $pairingCode) {
+                    importType = .deviceFolder
+                    showingImporter = true
+                }
             case .general: otherSettings
             #if os(macOS)
             case .spotlight: SpotlightSettings(model: model, addFolder: addFolder)
@@ -618,6 +631,9 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var bookmarkImport: some View {
+        if model.pairing.bookmarks > 0 {
+            Label("\(model.pairing.bookmarks.formatted()) from Mac", systemImage: "lock.icloud")
+        }
         if model.bookmarkCount > 0 || model.bookmarkBusy { bookmarkStatus }
         #if os(iOS)
         Text("In Settings → Apps → Safari → Export, select only Bookmarks. Save the ZIP to Files, then import it here.")
@@ -693,6 +709,9 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var safariImport: some View {
+        if model.pairing.history > 0 {
+            Label("\(model.pairing.history.formatted()) from Mac", systemImage: "lock.icloud")
+        }
         if model.safariCount > 0 {
             Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
         }
@@ -920,7 +939,10 @@ struct LauncherSettings: View {
         do {
             let urls = try result.get()
             guard let url = urls.first else { return }
-            if importType == .google {
+            if importType == .deviceFolder {
+                let code = pairingCode
+                Task { await model.pairDevices(folder: url, code: code) }
+            } else if importType == .google {
                 importClient(url)
             } else if importType == .documents {
                 Task { await model.addFiles(urls) }
@@ -945,11 +967,11 @@ struct LauncherSettings: View {
     }
 
     private enum ImportType {
-        case folder, copyFolder, documents, learning, bookmarks, safari, google
+        case folder, copyFolder, deviceFolder, documents, learning, bookmarks, safari, google
 
         var contentTypes: [UTType] {
             switch self {
-            case .folder, .copyFolder: [.folder]
+            case .folder, .copyFolder, .deviceFolder: [.folder]
             case .documents: [.data, .package]
             case .learning: [.json]
             case .google: [.propertyList, .json, .plainText]

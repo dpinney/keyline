@@ -23,6 +23,7 @@ struct KeylineApp: App {
                 .background(MacLauncherWindow(launcher: launcher, id: "launcher"))
                 .onReceive(NotificationCenter.default.publisher(for: .keylineLauncherDidShow)) { _ in
                     model.refocus()
+                    Task { await model.refreshPairing() }
                     Task { await model.refreshSafariBookmarks() }
                     Task { await model.refreshLiveSafariHistory() }
                     Task { await model.refreshShortcuts() }
@@ -157,6 +158,14 @@ private struct LauncherLifecycle: ViewModifier {
     }
     #endif
 
+    private var syncActive: Bool {
+        #if os(macOS)
+        model.pairing.connected
+        #else
+        scenePhase == .active && model.pairing.connected
+        #endif
+    }
+
     func body(content: Content) -> some View {
         content
             .task {
@@ -179,6 +188,20 @@ private struct LauncherLifecycle: ViewModifier {
                     await SimulatorSmoke.run(model)
                 }
                 #endif
+            }
+            .task(id: scenePhase == .active && model.fastmail.username != nil) {
+                guard scenePhase == .active, model.fastmail.username != nil else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    await model.refreshFastmail()
+                }
+            }
+            .task(id: syncActive) {
+                guard syncActive else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    await model.periodicPairing()
+                }
             }
             .onOpenURL { url in
                 if let request = LauncherRequest(url: url) {

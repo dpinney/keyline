@@ -21,6 +21,7 @@ struct LauncherView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var recordCard: RecordCard?
     #endif
     @State private var settingsRequest: SettingsRequest?
     @State private var previewURL: URL?
@@ -156,6 +157,9 @@ struct LauncherView: View {
             settingsRequest = nil
             abbreviationItem = nil
             previewURL = nil
+            #if os(iOS)
+            recordCard = nil
+            #endif
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
             #if os(macOS)
@@ -185,6 +189,7 @@ struct LauncherView: View {
             }
         }
         #else
+        .sheet(item: $recordCard, onDismiss: model.refocus) { card in card }
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { _, url in
             if url == nil { finishPreview() }
@@ -703,6 +708,9 @@ struct LauncherView: View {
         .contextMenu {
             if model.sendTitle == nil {
                 Button("Quick Look", systemImage: "eye") { _ = preview(item) }
+                if item.id.hasPrefix("fastmail:"), let url = item.mailMessageURL, MailMessageLink.isValid(url) {
+                    Link("Open in Apple Mail", destination: url)
+                }
                 if let name = item.shortcutName, let editor = ShortcutCatalog.editorURL(for: name) {
                     Link("Show in Shortcuts", destination: editor)
                 }
@@ -786,27 +794,10 @@ struct LauncherView: View {
                 }
                 #endif
             } else if model.source == .mail && needsMailSetup {
-                #if os(macOS)
-                if model.appleMailBusy || model.mailBusy {
-                    ProgressView("Reading Mail…").controlSize(.small)
-                } else {
-                    Text(model.useAppleMail ? "No local mail available" : "Search Apple Mail").font(.headline)
-                    Text(model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
-                        ? "Open Mail and let it sync, then refresh the index."
-                        : "Search accounts synced to this Mac without signing in again."))
-                        .foregroundStyle(.secondary)
-                    Button("Mail settings") { settings(.mail) }.buttonStyle(.borderedProminent)
-                }
-                #else
-                Text(model.mailBusy ? "Reading iCloud Mail…" : "Search iCloud Mail").font(.headline)
-                if !model.mailBusy {
-                    Button("Open settings") { settings() }
-                        .buttonStyle(.borderedProminent)
-                }
-                #endif
-            } else if model.source == .bookmark && model.bookmarkCount == 0 {
+                mailSetup
+            } else if model.source == .bookmark && model.searchableBookmarks == 0 {
                 bookmarkSetup
-            } else if model.source == .safari && model.safariCount == 0 {
+            } else if model.source == .safari && model.searchableHistory == 0 {
                 #if os(macOS)
                 if model.liveSafariHistory {
                     Text(model.safariBusy ? "Reading Safari history…" : "No Safari history available").font(.headline)
@@ -978,20 +969,40 @@ struct LauncherView: View {
         .font(.caption)
     }
 
+    @ViewBuilder
+    private var mailSetup: some View {
+        if searchingMail {
+            ProgressView("Reading Mail…").controlSize(.small)
+        } else {
+            Text("Search Mail").font(.headline)
+            #if os(macOS)
+            Text(model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
+                 ? "Open Mail and let it sync, then refresh the index."
+                 : "Search Apple Mail on this Mac or connect Fastmail or iCloud Mail directly."))
+                .foregroundStyle(.secondary)
+            #else
+            Text("Connect Fastmail or iCloud Mail to search your messages.").foregroundStyle(.secondary)
+            #endif
+            Button("Mail settings") { settings(.mail) }.buttonStyle(.borderedProminent)
+        }
+    }
+
     private var needsMailSetup: Bool {
+        guard model.fastmail.username == nil, model.mailUsername == nil, !model.fullTextSearching else { return false }
         #if os(macOS)
-        model.appleMailCount == 0 && model.mailCount == 0 && !model.appleMailSearching && !model.fullTextSearching
+        return model.appleMailCount == 0 && !model.appleMailSearching
         #else
-        model.mailCount == 0
+        return true
         #endif
     }
 
     private var searchingMail: Bool {
+        if model.fastmail.searching { return true }
+        guard model.source == .mail else { return false }
         #if os(macOS)
-        model.source == .mail && (model.appleMailSearching || model.appleMailBusy)
-        #else
-        false
+        if model.appleMailSearching || model.appleMailBusy { return true }
         #endif
+        return model.mailBusy || model.fastmail.busy
     }
 
     private var searchingFileIndex: Bool {
@@ -1003,6 +1014,8 @@ struct LauncherView: View {
     }
 
     private var fileIndexStatus: String? {
+        if let message = model.fastmail.searchMessage { return message }
+        if model.source == .mail, let message = model.fastmail.message { return message }
         #if os(macOS)
         if model.source == .mail {
             return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription
@@ -1110,6 +1123,10 @@ struct LauncherView: View {
                     if model.isGlobalSearch { model.reset(refocusSearch: false) }
                     dismiss()
                 }
+            } catch RecordHandoff.Failure.preview {
+                guard !Task.isCancelled, activeOperation == operation, searchContext == context else { return }
+                finishOperation(operation)
+                _ = preview(item)
             } catch is CancellationError {
                 return
             } catch {
@@ -1117,7 +1134,9 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
-        if item.source == .files || item.mailRowID != nil { preparing = (task, context) }
+        if item.source == .files || item.mailRowID != nil || [.contacts, .calendar, .reminders].contains(item.source) {
+            preparing = (task, context)
+        }
     }
 
     private func openInDefaultApp(_ item: SearchItem, context: SearchContext) async throws {
@@ -1143,8 +1162,24 @@ struct LauncherView: View {
                 throw OpenResultError.applicationUnavailable(item.title)
             }
         case .calendar, .contacts, .reminders:
-            try await PlatformHandoff.openAppleApp(item.source)
+            let record = try await RecordHandoff.resolve(item, model: model)
+            try Task.checkCancellation()
+            guard searchContext == context else { throw CancellationError() }
+            preparing = nil
+            switch record {
+            case .link(let url, let bundleID):
+                try await RecordHandoff.open(url, bundleID: bundleID)
+            #if os(iOS)
+            case .card(let card):
+                recordCard = card
+            #endif
+            }
         case .mail:
+            if item.id.hasPrefix("fastmail:") {
+                guard let url = item.url, model.fastmailStore.contains(item.id) else { throw OpenResultError.noTarget(item.title) }
+                try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
+                return
+            }
             #if os(macOS)
             if item.mailRowID != nil {
                 let url = try await model.appleMailURL(for: item)
@@ -1198,7 +1233,7 @@ struct LauncherView: View {
                     }
                     if access { scopedRoot = file.rootURL }
                     previewURL = file.fileURL
-                } else if let url = item.url, url.isFileURL {
+                } else if item.source != .reminders, let url = item.url, url.isFileURL {
                     previewURL = url
                 } else {
                     previewURL = try makeMetadataPreview(item)

@@ -109,6 +109,18 @@ final class LauncherModel: ObservableObject {
     private let safari = SafariHistorySource()
     private let bookmarks = SafariBookmarkSource()
     private var bookmarkIndex: SearchIndex?
+    private var localBookmarks: [SearchItem] = []
+    private var deviceExchange: DeviceExchange?
+    private var deviceFolder: SyncFolder?
+    private var deviceIndex: ReceivedIndex?
+    private var deviceRevision = 0
+    private var devicePending = false
+    private var deviceDebounce: Task<Void, Never>?
+    private var lastDeviceCheck: ContinuousClock.Instant?
+    @Published private(set) var pairing = DeviceSyncStatus()
+    @Published private(set) var deviceOptions = DeviceSyncOptions.saved
+    var searchableBookmarks: Int { bookmarkCount + pairing.bookmarks }
+    var searchableHistory: Int { safariCount + pairing.history }
     #if os(iOS)
     private let localText = LocalTextSearch()
     #endif
@@ -231,7 +243,8 @@ final class LauncherModel: ObservableObject {
         if target.hasPrefix("pin:") { return refreshingPins }
         if target.hasPrefix("fastmail:") { return fastmail.busy || fastmail.searching }
         if target.hasPrefix("mail:") { return mailBusy }
-        if target.hasPrefix("bookmark:") { return bookmarkBusy }
+        if target.hasPrefix("bookmark:") { return bookmarkBusy || pairing.busy }
+        if (target.hasPrefix("safari:") || target.hasPrefix("shortcut:")) && pairing.busy { return true }
         if target.hasPrefix("safari:") { return safariBusy }
         return false
     }
@@ -302,8 +315,9 @@ final class LauncherModel: ObservableObject {
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
         async let restoreFastmail: Void = refreshFastmail()
-        async let restoreBookmarks: Void = startSafariBookmarks()
-        async let restoreSafari: Void = startSafariHistory()
+        // Keep provider access off the first keystroke. On Mac publish only
+        // after the two Safari sources have finished their initial read.
+        async let restoreBrowsing: Void = restoreBrowsingSources()
         pinnedFiles = await pins.items()
         await rebuild()
         await refreshAppleSources(restoreCache: true)
@@ -311,12 +325,25 @@ final class LauncherModel: ObservableObject {
         await restore
         await restoreMail
         await restoreFastmail
-        await restoreSafari
-        await restoreBookmarks
+        await restoreBrowsing
+    }
+
+    private func restoreBrowsingSources() async {
+        async let bookmarksReady: Void = startSafariBookmarks()
+        async let historyReady: Void = startSafariHistory()
+        #if os(iOS)
+        await restorePairing()
+        #endif
+        await bookmarksReady
+        await historyReady
+        #if os(macOS)
+        await restorePairing()
+        #endif
     }
 
     func foregrounded() async {
         guard ready else { return }
+        Task { await refreshPairing() }
         // Permission changes must take effect even while a file provider is busy.
         if calendarAccess != calendar.status { await reloadCalendar() }
         guard !initialLoad else { return }
@@ -764,7 +791,9 @@ final class LauncherModel: ObservableObject {
         bookmarkIndex = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
             SearchIndex(items: items)
         }.value
+        localBookmarks = items
         bookmarkCount = items.count
+        indexChangedForPairing()
         await rebuild()
     }
 
@@ -864,6 +893,7 @@ final class LauncherModel: ObservableObject {
             SearchIndex(items: items)
         }
         safariCount = items.count
+        indexChangedForPairing()
         await rebuild()
     }
 
@@ -999,12 +1029,16 @@ final class LauncherModel: ObservableObject {
 
     private func rebuildShortcutItems() {
         shortcutItems = shortcutCatalog.items(alongside: appItems)
+        if let deviceIndex {
+            shortcutItems += deviceIndex.shortcutItems(excluding: shortcutItems + appItems)
+        }
         shortcutCount = shortcutItems.count + appItems.filter { $0.shortcutName != nil }.count
     }
 
     private func storeShortcuts(_ next: ShortcutCatalog) async throws {
         try next.save()
         shortcutCatalog = next
+        indexChangedForPairing()
         rebuildShortcutItems()
         await rebuild()
     }
@@ -1972,6 +2006,7 @@ final class LauncherModel: ObservableObject {
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
+        if let shared = deviceIndex?.index { reusable.append(shared) }
         if let history = await currentSafari?.value { reusable.append(history) }
         if let bookmarkIndex { reusable.append(bookmarkIndex) }
         if let mailIndex = fastmailStore.index { reusable.append(mailIndex) }
@@ -2014,7 +2049,7 @@ final class LauncherModel: ObservableObject {
             let contents = searchesFullText ? contentMatches + external : []
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches)
-            if bookmarkCount > 0 && (source == nil || source == .bookmark) {
+            if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
                 rows = SafariBookmarkSource.uniquePages(in: rows)
             }
             // The best ranked copy of a message wins across JMAP, IMAP and
@@ -2060,6 +2095,9 @@ final class LauncherModel: ObservableObject {
             actionError = "Keyline could not save your learned shortcuts."
         }
         if syncLearning { publishLearning() }
+        if deviceOptions.learning, deviceExchange != nil {
+            Task { await refreshPairing(immediate: true) }
+        }
     }
 
     private func publishLearning() {
@@ -2074,7 +2112,166 @@ final class LauncherModel: ObservableObject {
         ranking.usage.merge(remote.forCloudSync())
         try? storage.write(usage, name: "learning.json")
         if !usage.forCloudSync().hasSameRecords(as: remote) { publishLearning() }
+        if deviceOptions.learning, deviceExchange != nil {
+            Task { await refreshPairing(immediate: true) }
+        }
         rank(keepingSelection: movedSelection)
+    }
+}
+
+extension LauncherModel {
+    private static var publishesIndex: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    func restorePairing() async {
+        guard !pairing.busy, !pairing.connected else { return }
+        pairing.busy = true
+        do {
+            let folder = try await Task.detached { try SyncFolder.restore() }.value
+            guard let folder else { pairing.busy = false; return }
+            await attach(folder)
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    func pairDevices(folder url: URL, code: String) async {
+        guard !pairing.busy, !pairing.connected else { return }
+        pairing.busy = true
+        pairing.notice = nil
+        let isMac = Self.publishesIndex
+        do {
+            let folder = try await Task.detached(priority: .userInitiated) {
+                let key = try code.isEmpty && isMac ? SyncFolder.makeKey() : code
+                return try SyncFolder.connect(url: url, key: key, createIfMissing: isMac && code.isEmpty)
+            }.value
+            await attach(folder)
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    private func attach(_ folder: SyncFolder) async {
+        let exchange = DeviceExchange(folder: folder, mac: Self.publishesIndex)
+        deviceFolder = folder
+        deviceExchange = exchange
+        pairing.folder = folder.name
+        if let cached = try? await exchange.cachedIndex() {
+            await installIndex(cached)
+        }
+        pairing.busy = false
+        await refreshPairing(immediate: true)
+    }
+
+    func pairingCode() -> String? { deviceFolder?.key }
+
+    func disconnectPairing() async {
+        guard !pairing.busy, let exchange = deviceExchange else { return }
+        pairing.busy = true
+        deviceDebounce?.cancel()
+        devicePending = false
+        do {
+            try await exchange.disconnect()
+            deviceFolder = nil
+            deviceExchange = nil
+            lastDeviceCheck = nil
+            deviceIndex = nil
+            pairing = DeviceSyncStatus()
+            deviceOptions = DeviceSyncOptions()
+            deviceOptions.save()
+            rebuildShortcutItems()
+            await rebuild()
+        } catch {
+            pairing.busy = false
+            pairing.notice = error.localizedDescription
+        }
+    }
+
+    func setDeviceOptions(_ options: DeviceSyncOptions) {
+        guard deviceOptions != options else { return }
+        deviceOptions = options
+        options.save()
+        if deviceExchange != nil {
+            Task { await refreshPairing(immediate: true) }
+        }
+    }
+
+    private func indexChangedForPairing() {
+        guard Self.publishesIndex else { return }
+        deviceRevision += 1
+        guard deviceExchange != nil else { return }
+        // A single change notification can update multiple sources together.
+        deviceDebounce?.cancel()
+        deviceDebounce = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            await self?.refreshPairing(immediate: true)
+        }
+    }
+
+    private func installIndex(_ index: ReceivedIndex) async {
+        deviceIndex = index
+        pairing.bookmarks = index.bookmarkCount
+        pairing.history = index.historyCount
+        pairing.shortcuts = index.shortcuts.count
+        pairing.indexDate = index.updated
+        pairing.macLearning = index.options.learning
+        rebuildShortcutItems()
+        await rebuild()
+    }
+
+    func periodicPairing(force: Bool = false) async {
+        #if os(macOS)
+        if deviceOptions.bookmarks { await refreshSafariBookmarks() }
+        if deviceOptions.history { await refreshLiveSafariHistory() }
+        if deviceOptions.shortcuts { await refreshShortcuts() }
+        #endif
+        await refreshPairing(immediate: true, force: force)
+    }
+
+    func refreshPairing(immediate: Bool = false, force: Bool = false) async {
+        guard let exchange = deviceExchange else { return }
+        if pairing.busy {
+            if immediate || force { devicePending = true }
+            return
+        }
+        let now = ContinuousClock.now
+        if !immediate && !force, let lastDeviceCheck, now - lastDeviceCheck < .seconds(5) { return }
+        lastDeviceCheck = now
+        pairing.busy = true
+        let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
+            revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
+            shortcuts: shortcutCatalog.entries
+        ) : nil
+        let settings = deviceOptions
+        let update = await exchange.refresh(offer: offer, options: settings, usage: usage, force: force)
+        if let index = update.received { await installIndex(index) }
+        if let incoming = update.learning, deviceOptions.learning {
+            let current = usage
+            let index = ranking.index
+            ranking.usage.mergePaired(incoming) { id in
+                index.contains(id: id)
+            }
+            if !current.hasSameRecords(as: usage) {
+                do { try storage.write(usage, name: "learning.json") }
+                catch { actionError = "Keyline couldn’t save the shared abbreviations." }
+                if syncLearning { publishLearning() }
+                rank(keepingSelection: movedSelection)
+            }
+        }
+        pairing.notice = update.notice
+        if update.notice == nil { pairing.lastSync = Date() }
+        pairing.busy = false
+        if devicePending {
+            devicePending = false
+            Task { await refreshPairing(immediate: true) }
+        }
     }
 }
 

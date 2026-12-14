@@ -125,6 +125,7 @@ actor FastmailSource {
     }
 
     func disconnect() throws {
+        guard !busy else { throw Failure.busy }
         try store.delete()
         revision &+= 1
         denied = false
@@ -144,9 +145,22 @@ actor FastmailSource {
             recent.removeAll()
             revision &+= 1
         case .rateLimited:
-            retryAfter = .now + .seconds(60)
+            retryAfter = ContinuousClock.now + .seconds(60)
         default: break
         }
+    }
+
+    /// Keep ordinary launcher input local. A previously learned remote
+    /// message can be resolved from All using its opaque identifier alone.
+    static func searchRequest(query: String, source: SearchSource?, fullText: Bool,
+                              learnedID: String?) -> (text: String, learnedID: String?)? {
+        guard source == nil || source == .mail else { return nil }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let target = learnedID.flatMap { $0.hasPrefix("fastmail:") ? $0 : nil }
+        if (source == .mail || fullText) && text.count >= 2 { return (text, target) }
+        guard let target else { return nil }
+        return ("", target)
     }
 
     /// An empty query retrieves a saved target by ID without sending the
@@ -291,7 +305,7 @@ actor FastmailSource {
                     "accountId": credentials.account, "limit": count, "collapseThreads": false,
                     "sort": [["property": "receivedAt", "isAscending": false] as [String: Any]]
                 ]
-                if let query { args["filter"] = [fullText ? "text" : "subject": query] }
+                if let query { args["filter"] = [(fullText ? "text" : "subject"): query] }
                 var calls: [[Any]] = [["Email/query", args, "q"]]
                 if query != nil {
                     let ref = ["resultOf": "q", "name": "Email/query", "path": "/ids"]
@@ -382,9 +396,8 @@ actor FastmailSource {
 
         private func clean(_ raw: Any?, limit: Int) -> String {
             guard let value = raw as? String else { return "" }
-            return value.unicodeScalars.prefix(limit).split(whereSeparator: {
-                CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
-            }).map(String.init).joined(separator: " ")
+            let text = String(value.unicodeScalars.prefix(limit))
+            return text.split(whereSeparator: { $0.isWhitespace || $0.isNewline || $0 == "\0" }).joined(separator: " ")
         }
     }
 }
