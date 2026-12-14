@@ -131,6 +131,21 @@ final class LauncherModel: ObservableObject {
     private var safariItems: [SearchItem] = []
     private var safariIndex: Task<SearchIndex, Never>?
     #if os(macOS)
+    @Published private(set) var useAppleMail = UserDefaults.standard.bool(forKey: "useAppleMail")
+    @Published private(set) var appleMailCount = 0
+    @Published private(set) var appleMailOlder = false
+    @Published private(set) var appleMailBusy = false
+    @Published private(set) var appleMailSearching = false
+    @Published private(set) var appleMailIssue: AppleMailSource.Failure?
+    @Published private(set) var appleMailSearchMessage: String?
+    private let appleMail = AppleMailSource()
+    private var appleMailLoading: Task<MailIndex?, Error>?
+    private var appleMailRevision = 0
+    private var appleMailIndex: SearchIndex?
+    private var appleMailStamp: AppleMailSource.Stamp?
+    private var appleMailChecked: ContinuousClock.Instant?
+    private var appleMailSearch: Task<Void, Never>?
+    private var appleMailMatches: [SearchItem] = []
     private let safariLive = SafariLiveHistorySource()
     private var safariLastChecked: ContinuousClock.Instant?
     private let spotlight = SpotlightFileSearch()
@@ -199,6 +214,7 @@ final class LauncherModel: ObservableObject {
         #if os(macOS)
         if spotlightSearching && (target.hasPrefix("file:") || target.hasPrefix("spotlight:")) { return true }
         if target.hasPrefix("shortcut:") { return shortcutBusy }
+        if target.hasPrefix("mail:local:") { return appleMailBusy || appleMailSearching }
         #endif
         if target.hasPrefix("drive:") { return driveBusy }
         if target.hasPrefix("calendar:") { return calendarBusy }
@@ -265,6 +281,7 @@ final class LauncherModel: ObservableObject {
         ranking.usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
         #if os(macOS)
         Task { await refreshShortcuts() }
+        Task { await refreshAppleMail() }
         if hasQuery { scheduleSpotlight() }
         #endif
         rebuildShortcutItems()
@@ -292,6 +309,7 @@ final class LauncherModel: ObservableObject {
         async let updateMail: Void = refreshMail()
         #if os(macOS)
         Task { await refreshShortcuts() }
+        Task { await refreshAppleMail() }
         // Refocusing the launcher must never restart a long provider scan.
         let interval: TimeInterval = 300
         #else
@@ -471,6 +489,154 @@ final class LauncherModel: ObservableObject {
         defer { driveBusy = false }
         await syncDrive(forceFullScan: force)
     }
+
+    #if os(macOS)
+    func setAppleMail(_ enabled: Bool) async {
+        guard useAppleMail != enabled else { return }
+        useAppleMail = enabled
+        UserDefaults.standard.set(enabled, forKey: "useAppleMail")
+        appleMailChecked = nil
+        appleMailIssue = nil
+        if enabled {
+            await refreshAppleMail(force: true)
+        } else {
+            appleMailRevision += 1
+            appleMailLoading?.cancel()
+            appleMailLoading = nil
+            appleMailBusy = false
+            await clearAppleMail()
+        }
+    }
+
+    private func clearAppleMail() async {
+        cancelAppleMailSearch()
+        appleMailStamp = nil
+        appleMailIndex = nil
+        appleMailCount = 0
+        appleMailOlder = false
+        // Don't leave private subjects visible while another source rebuilds.
+        if isGlobalSearch { rank(keepingSelection: movedSelection) }
+        await rebuild()
+    }
+
+    private struct MailIndex: Sendable {
+        let stamp: AppleMailSource.Stamp
+        let index: SearchIndex
+        let older: Bool
+    }
+
+    func refreshAppleMail(force: Bool = false) async {
+        guard useAppleMail, !appleMailBusy else { return }
+        let now = ContinuousClock.now
+        if !force, let last = appleMailChecked, now - last < .seconds(10) { return }
+        appleMailChecked = now
+        appleMailBusy = true
+        appleMailRevision += 1
+        let revision = appleMailRevision
+        defer {
+            if revision == appleMailRevision {
+                appleMailBusy = false
+                appleMailLoading = nil
+            }
+        }
+        let previous = force ? nil : appleMailStamp
+        let task = Task.detached(priority: .utility) { [appleMail] () throws -> MailIndex? in
+            let stamp = try appleMail.currentStamp()
+            guard stamp != previous else { return nil }
+            let snapshot = try appleMail.load(stamp: stamp)
+            try Task.checkCancellation()
+            return MailIndex(stamp: stamp, index: SearchIndex(items: snapshot.items), older: snapshot.hasOlder)
+        }
+        appleMailLoading = task
+        do {
+            let result = try await task.value
+            guard revision == appleMailRevision, useAppleMail else { return }
+            appleMailIssue = nil
+            guard let result else { return }
+            appleMailIndex = result.index
+            appleMailStamp = result.stamp
+            appleMailOlder = result.older
+            appleMailCount = result.index.count
+            scheduleAppleMailSearch()
+            await rebuild()
+        } catch {
+            guard revision == appleMailRevision, useAppleMail else { return }
+            let issue = error as? AppleMailSource.Failure ?? .unreadable
+            appleMailIssue = issue
+            if issue != .busy { await clearAppleMail() }
+        }
+    }
+
+    private func cancelAppleMailSearch() {
+        appleMailSearch?.cancel()
+        appleMailSearch = nil
+        appleMailMatches = []
+        appleMailSearching = false
+        appleMailSearchMessage = nil
+    }
+
+    private func scheduleAppleMailSearch() {
+        cancelAppleMailSearch()
+        guard useAppleMail, appleMailStamp != nil, isGlobalSearch, hasQuery,
+              source == nil || source == .mail else { return }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullText = searchesFullText
+        let learned = usage.learnedMailRow(query: text, source: source, fullText: fullText)
+        let searchArchive = (appleMailOlder || fullText) && text.count >= 2
+        guard searchArchive || learned != nil else { return }
+        appleMailSearching = true
+        appleMailSearch = Task { [weak self, appleMail] in
+            defer {
+                if !Task.isCancelled {
+                    self?.appleMailSearching = false
+                    self?.appleMailSearch = nil
+                }
+            }
+            do {
+                if let (row, id) = learned,
+                   let item = try await Self.savedMail(appleMail, row: row, id: id) {
+                    try Task.checkCancellation()
+                    self?.appleMailMatches = [item]
+                    self?.rank(keepingSelection: self?.movedSelection == true)
+                }
+                guard searchArchive else { return }
+                try await Task.sleep(for: .milliseconds(200))
+                let items = try await Self.searchMail(appleMail, text: text, fullText: fullText)
+                guard !Task.isCancelled, let self else { return }
+                appleMailMatches.append(contentsOf: items)
+                rank(keepingSelection: movedSelection)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                let issue = error as? AppleMailSource.Failure ?? .unreadable
+                appleMailSearchMessage = issue.localizedDescription
+                if issue == .permission || issue == .unavailable {
+                    appleMailIssue = issue
+                    await clearAppleMail()
+                }
+            }
+        }
+    }
+
+    // The database operations inherit cancellation, but never run on the main actor.
+    private nonisolated static func searchMail(_ reader: AppleMailSource, text: String, fullText: Bool) async throws -> [SearchItem] {
+        try reader.matches(text, fullText: fullText)
+    }
+
+    private nonisolated static func savedMail(_ reader: AppleMailSource, row: Int64, id: String) async throws -> SearchItem? {
+        try reader.savedItem(rowID: row, id: id)
+    }
+
+    func appleMailURL(for item: SearchItem) async throws -> URL {
+        guard useAppleMail else { throw CancellationError() }
+        let url = try await Self.resolveMail(appleMail, item: item)
+        guard useAppleMail, !Task.isCancelled else { throw CancellationError() }
+        return url
+    }
+
+    private nonisolated static func resolveMail(_ reader: AppleMailSource, item: SearchItem) async throws -> URL {
+        try reader.link(for: item)
+    }
+    #endif
 
     func connectMail(username: String, appPassword: String) async -> Bool {
         guard !mailBusy else { return false }
@@ -1028,6 +1194,7 @@ final class LauncherModel: ObservableObject {
         if isGlobalSearch, sameQuery {
             #if os(macOS)
             scheduleSpotlight()
+            scheduleAppleMailSearch()
             #endif
             scheduleFullText(keepingSelection: true)
         }
@@ -1216,6 +1383,7 @@ final class LauncherModel: ObservableObject {
         cancelFullText()
         #if os(macOS)
         cancelSpotlight()
+        cancelAppleMailSearch()
         #endif
         page = next
         query = ""
@@ -1494,6 +1662,7 @@ final class LauncherModel: ObservableObject {
         movedSelection = false
         #if os(macOS)
         scheduleSpotlight()
+        scheduleAppleMailSearch()
         #endif
         scheduleFullText(keepingSelection: false)
     }
@@ -1690,6 +1859,9 @@ final class LauncherModel: ObservableObject {
         if let prepared { reusable.append(prepared.0) }
         if let history = await currentSafari?.value { reusable.append(history) }
         if let files = await currentFiles?.value { reusable.append(files) }
+        #if os(macOS)
+        if let appleMailIndex { reusable.append(appleMailIndex) }
+        #endif
         guard revision == buildRevision else { return }
         let rebuilt = await Task.detached(priority: .userInitiated) { [reusable] in
             SearchIndex(items: localItems, reusing: reusable)
@@ -1717,14 +1889,25 @@ final class LauncherModel: ObservableObject {
                 guard !learnedURLs.isEmpty, let url = item.url else { return true }
                 return !learnedURLs.contains(url.standardizedFileURL)
             }
-            let titleMatches = searchesFullText ? [] : matches
-            let contents = searchesFullText ? contentMatches + matches : []
+            let titleMatches = searchesFullText ? [] : matches + appleMailMatches
+            let contents = searchesFullText ? contentMatches + matches + appleMailMatches : []
             #else
             let titleMatches: [SearchItem] = []
             let contents = contentMatches
             #endif
-            let rows = ranking.search(query, source: source, fullText: searchesFullText,
+            var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches)
+            #if os(macOS)
+            // When IMAP and local Mail return the same Message-ID, the
+            // highest-ranked copy wins, including an existing saved shortcut.
+            var messages = Set<URL>()
+            rows = rows.filter { row in
+                guard row.source == .mail else { return true }
+                if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
+                guard let link = row.url else { return true }
+                return messages.insert(link).inserted
+            }
+            #endif
             if rows != results { results = rows }
         case .folders(_, let contents, let browserIndex, _, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents

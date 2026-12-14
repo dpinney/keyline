@@ -27,6 +27,9 @@ struct LauncherSettings: View {
     @State private var mailPassword = ""
 
     @State private var editingMail = false
+    #if os(macOS)
+    @State private var showMailSignIn = false
+    #endif
     @State private var clientInput = ""
     @State private var changingClient = false
     @State private var importingClient = false
@@ -59,7 +62,11 @@ struct LauncherSettings: View {
             switch self {
             case .files: "Folders & Pins"
             case .drive: "Google Drive"
+            #if os(macOS)
+            case .mail: "Mail"
+            #else
             case .mail: "iCloud Mail"
+            #endif
             case .safari: "Safari History"
             case .personal: "Apple Sources"
             case .apps: "Apps"
@@ -445,6 +452,24 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var mail: some View {
+        #if os(macOS)
+        AppleMailSettings(model: model)
+        if model.mailUsername != nil || showMailSignIn || model.mailMessage != nil {
+            cloudMail
+        } else {
+            Section("iCloud Mail · Optional") {
+                Button("Connect iCloud Mail directly…", systemImage: "icloud") { showMailSignIn = true }
+                Text("Only needed for server-side Inbox search. Full Text sends your query to iCloud when connected.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        #else
+        cloudMail
+        #endif
+    }
+
+    @ViewBuilder
+    private var cloudMail: some View {
         Section("iCloud Mail") {
             if let username = model.mailUsername, !editingMail {
                 Label(username, systemImage: "envelope")
@@ -841,6 +866,50 @@ struct LauncherSettings: View {
         }
     }
 }
+
+#if os(macOS)
+private struct AppleMailSettings: View {
+    @ObservedObject var model: LauncherModel
+
+    var body: some View {
+        Section("Apple Mail on this Mac") {
+            Toggle("Search local Apple Mail", isOn: Binding(
+                get: { model.useAppleMail },
+                set: { enabled in Task { await model.setAppleMail(enabled) } }
+            ))
+            Text("Search subjects across the accounts synced in Mail. No password needed. Full Text also checks senders and available message previews.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.useAppleMail {
+                if model.appleMailBusy {
+                    ProgressView("Updating local Mail index…").controlSize(.small)
+                } else if model.appleMailCount > 0 || model.appleMailIssue == nil {
+                    Label("\(model.appleMailCount.formatted()) recent messages indexed", systemImage: "envelope")
+                }
+                if model.appleMailOlder {
+                    Text("Type two or more characters to also search older subjects by phrase.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let issue = model.appleMailIssue {
+                    Text(issue.localizedDescription).foregroundStyle(.secondary)
+                }
+                if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable {
+                    if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        Link("Open Full Disk Access settings", destination: settings)
+                    }
+                    Text("Add Keyline.app. If offered, allow just ~/Library/Mail. Otherwise Full Disk Access is a broad permission. Quit and reopen Keyline after changing access.")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Refresh Apple Mail", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshAppleMail(force: true) }
+                }.disabled(model.appleMailBusy)
+            } else {
+                Text("Keyline reads Mail’s index in memory. macOS may require Full Disk Access. Choose only the Mail folder when offered.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+#endif
 
 /// The filter and Settings use the same consent and refresh actions.
 struct CalendarControls: View {

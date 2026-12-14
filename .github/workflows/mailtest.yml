@@ -1,4 +1,4 @@
-name: Apple Mail and Calendar verification
+name: Sandboxed Apple Mail and Calendar test
 on:
   push:
     branches: ['diagnostics/applemail-0610']
@@ -10,15 +10,87 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
-      - name: Verify local mail with mock mail databases
-        run: swift test -j 2 --filter AppleMail
-  phone:
-    runs-on: macos-26
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v5
-      - name: Check Calendar before granting permission
+      - name: Check search and opening against synthetic mail in a temporary directory
         run: |
-          sed 's/ONLY_ACTIVE_ARCH=YES test/ONLY_ACTIVE_ARCH=YES -only-testing:KeylineUITests\/KeylineUITests\/testCalendarFilterBeforePermission test/; /grep -q .testAccountSetupAndRelaunch/,$d' script/smoke_ios.sh > "$RUNNER_TEMP/calendar.sh"
-          bash "$RUNNER_TEMP/calendar.sh" "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
-          grep -q 'testCalendarFilterBeforePermission.*passed' "$RUNNER_TEMP/Keyline-iOS"/Phone-*.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64,sqlite3,tempfile
+          with tempfile.TemporaryDirectory() as root:
+              db=sqlite3.connect(root+'/test.db')
+              db.executescript("""
+                CREATE TABLE subjects(subject TEXT);
+                CREATE TABLE addresses(comment TEXT, address TEXT);
+                CREATE TABLE mailboxes(url TEXT);
+                CREATE TABLE messages(deleted INTEGER, subject_prefix TEXT, subject INTEGER, sender INTEGER,
+                                      mailbox INTEGER, message_id INTEGER, date_received INTEGER, global_message_id INTEGER, summary INTEGER);
+                CREATE TABLE summaries(summary TEXT);
+                CREATE TABLE message_global_data(message_id_header TEXT);
+                INSERT INTO message_global_data VALUES ('<plan+7@sample.example>'), ('<fixture2@sample.example>');
+                INSERT INTO subjects VALUES ('Daily report'), ('Budget 50%_final'), ('Deleted draft');
+                INSERT INTO addresses VALUES ('Iris Calder', 'iris@sample.example');
+                INSERT INTO summaries VALUES ('Lunar crane');
+                INSERT INTO mailboxes VALUES ('imap://account/INBOX');
+                INSERT INTO messages VALUES (0, 'Re: ', 1, 1, 1, 101, 1700000020, 1, 1),
+                                            (0, NULL, 2, 1, 1, 102, 1700000010, 2, NULL),
+                                            (1, NULL, 3, 1, 1, 103, 1700000030, 3, NULL);
+                """)
+              db.close()
+              fixture=base64.b64encode(Path(root+'/test.db').read_bytes()).decode()
+          p=Path('Sources/LauncherModel.swift')
+          s=p.read_text().replace('private let appleMail = AppleMailSource()', 'private let appleMail = AppleMailSource(homeDirectory: FileManager.default.temporaryDirectory, limit: 1)')
+          p.write_text(s)
+          p=Path('Sources/KeylineApp.swift')
+          s=p.read_text()
+          mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
+          assert mark in s
+          s=s.replace(mark, '''                #if os(macOS)
+                          if ProcessInfo.processInfo.environment["KEYLINE_MAIL_TEST"] == "1" {
+                              let url = FileManager.default.temporaryDirectory.appendingPathComponent("Library/Mail/V10/MailData/Envelope Index")
+                              try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                              try! Data(base64Encoded: "FIXTURE_BASE64")!.write(to: url)
+                              model.source = .calendar
+                              model.query = "test"
+                              await model.reloadCalendar()
+                              guard model.source == .calendar, model.query == "test", model.availableSources.contains(.calendar) else { exit(21) }
+                              model.source = .mail
+                              model.query = "daily"
+                              guard model.results.isEmpty else { exit(22) }
+                              await model.setAppleMail(true)
+                              guard model.appleMailCount == 1, let sel = model.selected, sel.title == "Re: Daily report" else { exit(23) }
+                              let link = try! await model.appleMailURL(for: sel)
+                              guard link == MailMessageLink.url(for: "<plan+7@sample.example>") else { exit(24) }
+                              model.query = "lunar"
+                              try? await Task.sleep(for: .seconds(1))
+                              guard model.results.isEmpty else { exit(25) }
+                              model.toggleFullText()
+                              try? await Task.sleep(for: .seconds(1))
+                              guard model.selected == sel else { exit(26) }
+                              model.toggleFullText()
+                              model.query = "daily"
+                              model.query = "budget"
+                              try? await Task.sleep(for: .seconds(1))
+                              guard let older = model.selected, older.title == "Budget 50%_final" else { exit(27) }
+                              model.prefer(older, abbreviation: "xyz")
+                              try? await Task.sleep(for: .seconds(1))
+                              guard model.selected == older else { exit(28) }
+                              await model.setAppleMail(false)
+                              guard model.results.isEmpty, model.selected == nil else { exit(29) }
+                              model.reset()
+                              print("PASS Calendar access, opt-in, title, preview snippet, archive, learned target, Message-ID, opt-out")
+                              exit(0)
+                          }
+                          #endif
+          '''.replace('FIXTURE_BASE64',fixture)+mark)
+          p.write_text(s)
+          PY
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
+          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          codesign -d --entitlements - "$app" | grep /Library/Mail/
+          KEYLINE_MAIL_TEST=1 "$app/Contents/MacOS/Keyline" &
+          pid=$!
+          for i in {1..25}; do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || break
+          done
+          if kill -0 "$pid" 2>/dev/null; then echo "Test timed out"; kill "$pid" || true; fi
+          wait "$pid"
