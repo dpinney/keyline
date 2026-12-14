@@ -460,15 +460,48 @@ actor AppleFolderSource {
         return SpotlightFileSearch.item(for: url, isFolder: directory.boolValue)
     }
 
+    // Activate saved grants before starting the system query. Restore them
+    // off the main actor, without prompting or mounting a disconnected volume.
+    private func spotlightRoots(_ scope: SpotlightScope) -> [(FolderBookmark, URL)] {
+        var roots: [(FolderBookmark, URL)] = []
+        for folder in savedFolders() {
+            if Task.isCancelled { break }
+            var stale = false
+            guard let root = try? URL(resolvingBookmarkData: folder.bookmark,
+                options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                relativeTo: nil, bookmarkDataIsStale: &stale),
+                  scope.overlaps(root) else { continue }
+            roots.append((folder, root))
+        }
+        return roots
+    }
+
+    func spotlightResults(_ search: SpotlightFileSearch, query: String,
+                          fullText: Bool, scope: SpotlightScope) async throws -> SpotlightFileSearch.Result {
+        try Task.checkCancellation()
+        guard scope != .off else { return .init(items: [], partial: false) }
+        let roots = spotlightRoots(scope)
+        let active = roots.map { $0.1 }.filter { $0.startAccessingSecurityScopedResource() }
+        defer { for root in active { root.stopAccessingSecurityScopedResource() } }
+        let result = try await search.search(query, fullText: fullText, scope: scope)
+        try Task.checkCancellation()
+        return .init(items: matchSpotlightItems(result.items, roots: roots), partial: result.partial)
+    }
+
     func matchSpotlightItems(_ items: [SearchItem]) -> [SearchItem] {
+        guard !items.isEmpty else { return items }
+        let roots = spotlightRoots(.computer)
+        let active = roots.map { $0.1 }.filter { $0.startAccessingSecurityScopedResource() }
+        defer { for root in active { root.stopAccessingSecurityScopedResource() } }
+        return matchSpotlightItems(items, roots: roots)
+    }
+
+    private func matchSpotlightItems(_ items: [SearchItem], roots: [(FolderBookmark, URL)]) -> [SearchItem] {
         guard !items.isEmpty else { return items }
         var matched = items
         var mappedIndices: Set<Int> = []
-        for folder in savedFolders() {
+        for (folder, root) in roots {
             if Task.isCancelled { break }
-            guard let (root, _) = try? resolveBookmark(folder.bookmark) else { continue }
-            let scoped = root.startAccessingSecurityScopedResource()
-            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
             let rootPath = root.standardizedFileURL.path
             let rootPrefix = pathPrefix(rootPath)
             let canonicalRoot = canonicalPath(root)

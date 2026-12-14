@@ -267,7 +267,7 @@ extension FolderCatalog {
     // A sandboxed app's homeDirectoryForCurrentUser points into its container.
     // Get the account's actual home for path comparison only. All enumeration
     // is rooted at a user-selected URL with an active security-scoped bookmark.
-    static var accountHome: URL {
+    static let accountHome: URL = {
         var record = passwd()
         var match: UnsafeMutablePointer<passwd>?
         var buffer = [CChar](repeating: 0, count: 16_384)
@@ -277,7 +277,7 @@ extension FolderCatalog {
             return String(cString: home)
         }
         return URL(fileURLWithPath: path ?? "/Users/" + NSUserName(), isDirectory: true)
-    }
+    }()
 
     private static func isDriveAccount(_ name: String) -> Bool {
         let key = name.lowercased().replacingOccurrences(of: " ", with: "")

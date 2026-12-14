@@ -2,6 +2,48 @@
 import CryptoKit
 import Foundation
 
+enum SpotlightScope: String, CaseIterable, Sendable {
+    case home, computer, off
+
+    static let preferenceKey = "spotlightScope"
+
+    init(defaults: UserDefaults) {
+        self = defaults.string(forKey: Self.preferenceKey).flatMap(Self.init(rawValue:)) ?? .home
+    }
+
+    var label: String {
+        switch self {
+        case .home: "Home Folder"
+        case .computer: "This Mac"
+        case .off: "Off"
+        }
+    }
+
+    // An empty searchScopes array would search everywhere. Off must never
+    // start a request. Use the signed-in account's home, outside the sandbox.
+    var searchScopes: [Any]? {
+        switch self {
+        case .home: [FolderCatalog.accountHome]
+        case .computer: [NSMetadataQueryLocalComputerScope]
+        case .off: nil
+        }
+    }
+
+    func includes(_ url: URL, home: URL = FolderCatalog.accountHome) -> Bool {
+        guard url.isFileURL else { return false }
+        switch self {
+        case .home: return FolderCatalog.relativePath(at: url, in: home) != nil
+        case .computer: return true
+        case .off: return false
+        }
+    }
+
+    // A grant may cover all of Home or just one folder under it.
+    func overlaps(_ folder: URL, home: URL = FolderCatalog.accountHome) -> Bool {
+        includes(folder, home: home) || (self == .home && FolderCatalog.relativePath(at: home, in: folder) != nil)
+    }
+}
+
 @MainActor
 final class SpotlightFileSearch {
     struct Result: Sendable {
@@ -20,8 +62,9 @@ final class SpotlightFileSearch {
         let partial: Bool
     }
 
-    func search(_ query: String, fullText: Bool) async throws -> Result {
+    func search(_ query: String, fullText: Bool, scope: SpotlightScope = .home) async throws -> Result {
         try Task.checkCancellation()
+        guard scope != .off else { return Result(items: [], partial: false) }
         guard query.utf8.count <= 1_024 else { throw SearchError.queryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty else { return Result(items: [], partial: false) }
@@ -29,11 +72,11 @@ final class SpotlightFileSearch {
 
         // Give titles their own quota. A common word in document bodies must never
         // consume all the available filename candidates, even in Full Text mode.
-        async let titles = gather(terms, body: false)
+        async let titles = gather(terms, body: false, scope: scope)
         var contents = Batch(hits: [], partial: false)
         if fullText && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
             do {
-                contents = try await gather(terms, body: true)
+                contents = try await gather(terms, body: true, scope: scope)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -41,13 +84,13 @@ final class SpotlightFileSearch {
             }
         }
         let names = try await titles
-        return try await Self.rank(query, names: names, contents: contents)
+        return try await Self.rank(query, names: names, contents: contents, scope: scope)
     }
 
-    private func gather(_ terms: [String], body: Bool) async throws -> Batch {
+    private func gather(_ terms: [String], body: Bool, scope: SpotlightScope) async throws -> Batch {
         try Task.checkCancellation()
         let predicate = body ? Self.contentPredicate(terms) : Self.filenamePredicate(terms)
-        let request = Request(predicate: predicate)
+        guard let request = Request(predicate: predicate, scope: scope) else { return Batch(hits: [], partial: false) }
         let results = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { request.start($0) }
@@ -60,11 +103,12 @@ final class SpotlightFileSearch {
 
     // Only NSMetadataQuery and its metadata objects belong on the main actor.
     // Normalize URLs, hash paths and rank the full candidate set off the UI thread.
-    private nonisolated static func rank(_ query: String, names: Batch, contents: Batch) async throws -> Result {
+    private nonisolated static func rank(_ query: String, names: Batch, contents: Batch, scope: SpotlightScope) async throws -> Result {
         var seen = Set<String>()
         func items(_ batch: Batch) throws -> [SearchItem] {
             try batch.hits.compactMap { hit -> SearchItem? in
                 try Task.checkCancellation()
+                guard scope.includes(hit.url) else { return nil }
                 let row = Self.item(for: hit.url, isFolder: hit.isFolder, title: hit.title)
                 return seen.insert(row.id).inserted ? row : nil
             }
@@ -150,10 +194,11 @@ final class SpotlightFileSearch {
         private var timeout: Task<Void, Never>?
         private var continuation: CheckedContinuation<Batch, Error>?
 
-        init(predicate: NSPredicate) {
+        init?(predicate: NSPredicate, scope: SpotlightScope) {
+            guard let locations = scope.searchScopes else { return nil }
             query.operationQueue = .main
             query.predicate = predicate
-            query.searchScopes = [NSMetadataQueryLocalComputerScope]
+            query.searchScopes = locations
             query.notificationBatchingInterval = 0.075
         }
 

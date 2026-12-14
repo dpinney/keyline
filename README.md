@@ -33,13 +33,23 @@ Create an internal TestFlight group for your account. Add an iOS Archive action 
 2. Type a few initials. Tap the eye for Quick Look. Tap a file to bring up iOS Open In, a folder to browse, or the arrow to send. Pull down on results to refresh. Long-press a result to assign a specific abbreviation.
 3. Assign **Open Keyline Search** to the Action button in Shortcuts. It returns to an empty title search from any folder. A shortcut can also open `keyline://search?q=annual%20plan` to prefill the query without launching an item or starting a remote content search.
 4. Relaunch to check that pinned titles and previously scanned folders are still searchable. Keyline rechecks access before opening a document. Only selected items are accessible. A stale or revoked grant may require reselecting the item. Forget an individual grant in Settings to remove it from Keyline.
-5. For account-wide Google Drive search, open **Settings → Drive** and [connect Google Drive](#connect-google-drive). You can do this after installation. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
+5. For account-wide Google Drive search, open **Settings → Online & Index → Google Drive** and [connect Google Drive](#connect-google-drive). You can do this after installation. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
 
 ## Run
 
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
 2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
+
+## Search settings
+
+Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its settings directly.
+
+- **Online & Index** manages Google Drive, iCloud Mail, Safari history, Apple sources and apps. On Mac it also contains **Folders & Pins**. On iPhone, look under **Files** for folders and pins.
+- **Spotlight → Search Scope** on Mac defaults to **Home Folder** for both filenames and full text. **This Mac** restores the wider search. **Off** disables Spotlight in Keyline. These choices leave Keyline’s own index and other apps unchanged.
+- **Other → General** contains learned abbreviations, examples and the Mac keyboard shortcut.
+
+To diagnose a missing filename, open **Search Scope**, enter part of its name and click **Check**. Only Spotlight supplies these results. To include a synced folder directly, choose **Add Folder or Alias…** and select the folder or its Finder alias. Keyline saves access to the selected original. It does not recursively follow aliases or symbolic links during a scan. A separately added folder can appear in Keyline even when it is outside the Spotlight scope.
 
 ## Assign an abbreviation
 
@@ -76,13 +86,13 @@ Title matches still rank ahead of content matches, and learned shortcuts for Ful
 - **Contacts** searches names by default. Full Text adds organizations, emails, and phone numbers you permit Keyline to read. Space previews the contact’s details using Quick Look. Return opens Contacts where the system supports the handoff. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
 - **Reminders** searches incomplete reminders across your lists. Full Text includes notes, list names, and formatted due dates. Space previews the reminder’s metadata using Quick Look. Return opens Reminders where the system supports the handoff. Keyline uses EventKit for read-only access to your reminders.
 - **Apps on Mac** searches installed apps in standard Applications folders and running apps. Select a result and press Return to launch it.
-- **Apps on iPhone** includes starter launch links. To add another app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → Apps → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
+- **Apps on iPhone** includes starter launch links. To add another app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → Online & Index → Apps → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
 
 Use the Contacts and Reminders filters or Settings to grant access. iOS supports limited Contacts access when the system offers it.
 
 ## Search iCloud Mail and Safari history
 
-- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP for title-only search. Open **Settings → Mail**. Use your primary iCloud Mail username or address and an [app-specific password](https://support.apple.com/en-us/102654) from [Apple Account](https://account.apple.com/) → Sign-In and Security → App-Specific Passwords. Paste all four groups at once. The password field supports AutoFill. Keyline checks your login before replacing any existing account and saves a successful login in Keychain. If storage fails, unlock the device and tap **Refresh Inbox** to retry. Choose **Update sign-in** to replace a revoked password. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
+- **Mail** reads headers for up to 1,000 recent iCloud inbox messages over IMAP for title-only search. Open **Settings → Online & Index → iCloud Mail**. Use your primary iCloud Mail username or address and an [app-specific password](https://support.apple.com/en-us/102654) from [Apple Account](https://account.apple.com/) → Sign-In and Security → App-Specific Passwords. Paste all four groups at once. The password field supports AutoFill. Keyline checks your login before replacing any existing account and saves a successful login in Keychain. If storage fails, unlock the device and tap **Refresh Inbox** to retry. Choose **Update sign-in** to replace a revoked password. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
 - **Safari History on Mac** reads the most recent 20,000 unique pages directly from Safari, including named profiles. Enable **Search live Safari history** in Keyline Settings, then add Keyline.app in **System Settings → Privacy & Security → Full Disk Access** if prompted. If macOS offers folder-specific access, select `~/Library/Safari` and `~/Library/Containers/com.apple.Safari/Data/Library/Safari/Profiles` as needed. Keyline refreshes when its window opens and every 15 seconds while active. The live index stays in memory and includes iPhone and iPad visits that [Safari syncs to the Mac](https://support.apple.com/guide/icloud/what-you-can-do-with-icloud-and-safari-mm9b8da4f328/icloud).
 - **Safari History on iPhone** uses a [Safari browsing data export](https://developer.apple.com/documentation/safariservices/importing-data-exported-from-safari). Choose History when exporting, then select the ZIP or History JSON in Keyline Settings. Reimport to refresh. This option also works on Mac with live search off. Use **Clear imported history** to delete the saved snapshot.
 - Safari Quick Look shows the page title, URL, and visit date. Return opens the URL in your default browser. Mail and Safari history learning stays local when iCloud learning sync is enabled.
@@ -90,7 +100,7 @@ Use the Contacts and Reminders filters or Settings to grant access. iOS supports
 
 ## Search Google Drive for desktop on Mac
 
-If Finder shows your files, open **Settings → Files → Add Folder** and choose **My Drive** or a shared drive. Keyline can index the filenames and folders that Google Drive for desktop exposes without a separate Google login. The **Google Drive** and **Files** filters both include those titles. **Refresh Files** rescans and shows a local Drive title count. Scanning reads metadata. The provider may fetch directory listings, and opening a file can require downloading it.
+If Finder shows your files, open **Settings → Online & Index → Folders & Pins → Add Folder** and choose **My Drive** or a shared drive. Keyline can index the filenames and folders that Google Drive for desktop exposes without a separate Google login. The **Google Drive** and **Files** filters both include those titles. **Refresh Files** rescans and shows a local Drive title count. Scanning reads metadata. The provider may fetch directory listings, and opening a file can require downloading it.
 
 With a home folder or startup disk grant, Keyline looks directly for Google Drive accounts under the current user's Library/CloudStorage folder. It skips unrelated trees. If macOS restricts the provider, select the specific folder in Finder. For a mirrored or custom Drive location, add that folder directly. Granting access to the entire disk is unnecessary.
 
@@ -98,13 +108,13 @@ The scanner visits up to 100,000 entries per recognized Drive account or selecte
 
 ## Connect Google Drive
 
-**Already have an iOS OAuth client?** Open **Settings → Drive**. Import the iOS configuration plist, or paste the public client ID and tap **Save client ID**. Choose **Sign in with Google**. Use **Share ID with another device** to send just the public identifier to your other device. Each device signs in separately. No Xcode edits or rebuild needed.
+**Already have an iOS OAuth client?** Open **Settings → Online & Index → Google Drive**. Import the iOS configuration plist, or paste the public client ID and tap **Save client ID**. Choose **Sign in with Google**. Use **Share ID with another device** to send just the public identifier to your other device. Each device signs in separately. No Xcode edits or rebuild needed.
 
 ### First setup
 
 1. [Enable the Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) in a Google Cloud project. Configure Google Auth Platform for that project. If the audience is External and the app is in Testing, add your Google account as a test user.
 2. In Data Access, add `https://www.googleapis.com/auth/drive.metadata.readonly`. [Create an OAuth client](https://console.cloud.google.com/auth/clients) of type **iOS** using the bundle ID shown in Keyline. The default is `org.pinney.keyline`. The same ID works for both platforms when their bundle IDs match.
-3. Open **Settings → Drive** and follow the steps above. If sign-in expires, use **Reconnect Google Drive**. Google can expire refresh tokens after seven days for external projects in testing.
+3. Open **Settings → Online & Index → Google Drive** and follow the steps above. If sign-in expires, use **Reconnect Google Drive**. Google can expire refresh tokens after seven days for external projects in testing.
 
 The app checks the browser callback and exchanges the code using PKCE. It gets your account identity from Drive, stores the refresh token in Keychain, and keeps the access token in memory. Only the public client ID is imported from a configuration file. Keep passwords, client secrets, refresh tokens and service account files out of Settings and GitHub. A pasted ID does not include its registered client type. Google verifies that registration during sign-in.
 
@@ -127,7 +137,7 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
-The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) times uncached ranking, repeat lookups and merging late results on a 50,000-title catalog. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also runs live Spotlight queries before release.
+The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) times uncached ranking, repeat lookups and merging late results on a 50,000-title catalog. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also changes Spotlight scopes mid-query, checks the filename probe and runs live Spotlight queries before release.
 
 
 To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Publishing a matching version tag manually also runs the workflow. It preserves existing release notes, assets and drafts.

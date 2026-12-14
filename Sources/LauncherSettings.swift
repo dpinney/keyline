@@ -1,13 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 struct LauncherSettings: View {
     @ObservedObject var model: LauncherModel
     #if os(macOS)
     var launcher: MacLauncherDelegate?
     #endif
-
-    var initialSection: SearchSource? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var importType: ImportType = .folder
@@ -27,25 +28,77 @@ struct LauncherSettings: View {
     @State private var changingClient = false
     @State private var importingClient = false
     @State private var clientError: String?
-    @State private var selectedTab: SettingsTab?
+    @State private var selection: Pane?
     @FocusState private var focused: Entry?
 
     private enum Entry { case client, username, password }
-    private enum SettingsTab: String, CaseIterable {
-        case drive = "Drive"
-        case mail = "Mail"
-        case files = "Files"
-        case more = "More"
+    private enum Pane: String {
+        case files, drive, mail, safari, personal, apps, general
+        #if os(macOS)
+        case spotlight
+        #endif
+
+        init?(source: SearchSource?) {
+            switch source {
+            case .files: self = .files
+            case .drive: self = .drive
+            case .mail: self = .mail
+            case .safari, .bookmark: self = .safari
+            case .contacts, .calendar, .reminders: self = .personal
+            case .apps: self = .apps
+            case .sample: self = .general
+            case nil: return nil
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .files: "Folders & Pins"
+            case .drive: "Google Drive"
+            case .mail: "iCloud Mail"
+            case .safari: "Safari History"
+            case .personal: "Apple Sources"
+            case .apps: "Apps"
+            case .general: "General"
+            #if os(macOS)
+            case .spotlight: "Search Scope"
+            #endif
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .files: "folder"
+            case .drive: "externaldrive"
+            case .mail: "envelope"
+            case .safari: "safari"
+            case .personal: "person.crop.circle"
+            case .apps: "square.grid.2x2"
+            case .general: "slider.horizontal.3"
+            #if os(macOS)
+            case .spotlight: "magnifyingglass"
+            #endif
+            }
+        }
     }
 
-    private var tab: SettingsTab {
-        if let selectedTab { return selectedTab }
-        switch initialSection {
-        case nil, .drive: return .drive
-        case .mail: return .mail
-        case .files: return .files
-        default: return .more
-        }
+    #if os(macOS)
+    init(model: LauncherModel, launcher: MacLauncherDelegate?, initialSection: SearchSource?) {
+        self.model = model
+        self.launcher = launcher
+        _selection = State(initialValue: Pane(source: initialSection) ?? .files)
+    }
+    #else
+    init(model: LauncherModel, initialSection: SearchSource?) {
+        self.model = model
+        _selection = State(initialValue: Pane(source: initialSection))
+    }
+    #endif
+
+    private func select(_ next: Pane?) {
+        focused = nil
+        if next != .mail { mailPassword = "" }
+        selection = next
     }
 
     private var cloudAvailable: Bool {
@@ -54,42 +107,52 @@ struct LauncherSettings: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Keyline settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                #if os(iOS)
+                if let selection {
+                    Button { select(nil) } label: {
+                        Label("Back", systemImage: "chevron.left").labelStyle(.iconOnly)
+                            .frame(width: 36, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("settings-back")
+                    Text(selection.title).font(.headline).accessibilityAddTraits(.isHeader)
+                } else {
+                    heading
+                }
+                #else
+                heading
+                #endif
                 Spacer()
                 Button("Done") { dismiss() }
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #endif
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 17)
-
-            Picker("Settings", selection: Binding(get: { tab }, set: { value in
-                focused = nil
-                if value != .mail { mailPassword = "" }
-                selectedTab = value
-            })) {
-                ForEach(SettingsTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             .padding(.horizontal, 20)
-            .padding(.bottom, 10)
-
-            Form {
-                switch tab {
-                case .drive: drive
-                case .mail: mail
-                case .files: files
-                case .more: otherSettings
+            .padding(.vertical, 12)
+            Divider()
+            #if os(macOS)
+            HStack(spacing: 0) {
+                List(selection: Binding<Pane?>(get: { selection }, set: { value in
+                    if let value { select(value) }
+                })) {
+                    navigation
                 }
+                .listStyle(.sidebar)
+                .frame(width: 190)
+                Divider()
+                detail(selection ?? .files)
             }
-            .id(tab)
-            .formStyle(.grouped)
-            #if os(iOS)
-            .scrollDismissesKeyboard(.interactively)
+            #else
+            if let selection {
+                detail(selection)
+            } else {
+                List { navigation }.listStyle(.insetGrouped)
+            }
             #endif
         }
         #if os(macOS)
-        .frame(width: 510, height: 590)
+        .frame(width: 680, height: 548)
         #endif
         .onDisappear {
             mailPassword = ""
@@ -116,9 +179,92 @@ struct LauncherSettings: View {
         }
     }
 
+    private var heading: some View {
+        Text("Keyline settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+    }
+
     @ViewBuilder
-    private var otherSettings: some View {
-        safari
+    private var navigation: some View {
+        Section("Online & Index") {
+            #if os(macOS)
+            row(.files)
+            #endif
+            row(.drive)
+            row(.mail)
+            row(.safari)
+            row(.personal)
+            row(.apps)
+        }
+        #if os(macOS)
+        Section("Spotlight") { row(.spotlight) }
+        #else
+        Section("Files") { row(.files) }
+        #endif
+        Section("Other") { row(.general) }
+    }
+
+    @ViewBuilder
+    private func row(_ pane: Pane) -> some View {
+        #if os(macOS)
+        Label(pane.title, systemImage: pane.icon)
+            .frame(minHeight: 23)
+            .tag(pane)
+        #else
+        Button { select(pane) } label: {
+            HStack {
+                Image(systemName: pane.icon).frame(width: 24).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pane.title).foregroundStyle(.primary)
+                    Text(summary(pane)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings-\(pane.rawValue)")
+        #endif
+    }
+
+    #if os(iOS)
+    private func summary(_ pane: Pane) -> String {
+        switch pane {
+        case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
+        case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
+        case .mail: model.mailUsername == nil ? "Not connected" : "\(model.mailCount.formatted()) messages"
+        case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
+        case .personal: "Calendar, Contacts and Reminders"
+        case .apps: "App links and Shortcuts"
+        case .general: "Learned abbreviations and examples"
+        }
+    }
+    #endif
+
+    private func detail(_ pane: Pane) -> some View {
+        Form {
+            switch pane {
+            case .files: files
+            case .drive: drive
+            case .mail: mail
+            case .safari: safari
+            case .personal: personal
+            case .apps: apps
+            case .general: otherSettings
+            #if os(macOS)
+            case .spotlight: SpotlightSettings(model: model, addFolder: addFolder)
+            #endif
+            }
+        }
+        .id(pane)
+        .formStyle(.grouped)
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
+    }
+
+    private var personal: some View {
         Section("Apple sources") {
             Button("Allow Calendar access", systemImage: "calendar") {
                 Task { await model.enableCalendar() }
@@ -143,12 +289,17 @@ struct LauncherSettings: View {
                 }
             }
         }
-        apps
-        Section("Learned abbreviations") {
+    }
+
+    @ViewBuilder
+    private var otherSettings: some View {
+        Section("Search") {
             Toggle("Show example files", isOn: Binding(
                 get: { model.showExamples },
                 set: { enabled in Task { await model.setExamples(enabled) } }
             ))
+        }
+        Section("Learned abbreviations") {
             if cloudAvailable {
                 Toggle("Sync learning with iCloud", isOn: Binding(
                     get: { model.syncLearning },
@@ -187,19 +338,44 @@ struct LauncherSettings: View {
         #endif
     }
 
+    private func addFolder() {
+        #if os(macOS)
+        // The system picker resolves aliases before creating the security
+        // extension, so we can bookmark the selected target on the next launch.
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        panel.directoryURL = FolderCatalog.accountHome
+        panel.prompt = "Add Folder"
+        panel.message = "Choose a folder or a Finder alias to index the original folder’s filenames."
+        let handle: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            select(.files)
+            Task { await model.addFolder(url) }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            panel.begin(completionHandler: handle)
+        }
+        #else
+        importType = .folder
+        showingImporter = true
+        #endif
+    }
+
     private var files: some View {
-        Section("Files") {
+        Section("Folders & Pins") {
             #if os(iOS)
             Text("Choose a folder in iCloud Drive or On My iPhone. If a provider only offers individual files, pin the ones you use.")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
-            Text("Keyline searches selected folders alongside Spotlight. For Google Drive for desktop, choose My Drive or a shared drive in Finder. No Google sign-in is needed in Keyline.")
+            Text("Keyline indexes filenames here, even with Spotlight off. For Google Drive, select My Drive or a shared folder in Finder. No Google sign-in is required.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
-            Button("Add Folder", systemImage: "folder.badge.plus") {
-                importType = .folder
-                showingImporter = true
-            }
+            Button("Add Folder", systemImage: "folder.badge.plus", action: addFolder)
             Button("Pin Files", systemImage: "pin") {
                 importType = .documents
                 showingImporter = true
@@ -249,6 +425,13 @@ struct LauncherSettings: View {
                 }
                 .disabled(model.refreshingFiles)
             }
+            #if os(macOS)
+            Text("Choosing your home folder or disk discovers Google Drive accounts. Add individual folders to index their contents by name.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Spotlight scope · " + model.spotlightScope.label, systemImage: "magnifyingglass") {
+                select(.spotlight)
+            }
+            #endif
             if let warning = model.folderWarning {
                 Text(warning).font(.footnote).foregroundStyle(.secondary)
             }
@@ -467,16 +650,15 @@ struct LauncherSettings: View {
     @ViewBuilder
     private var drive: some View {
         Section("Google Drive") {
+            Text("Connect an account to sync titles to this device. Full Text can also search Google’s index.")
+                .font(.footnote).foregroundStyle(.secondary)
             #if os(macOS)
             if let count = model.localDriveCount, count > 0 {
                 Label("\(count.formatted()) local Drive titles", systemImage: "folder")
-                if model.account == nil {
-                    Text("Connect Google for cloud-only items and indexed document text.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                Button("Manage local folders", systemImage: "folder") { select(.files) }
             } else if model.account == nil {
                 Button("Use a local Google Drive folder", systemImage: "folder.badge.plus") {
-                    selectedTab = .files
+                    select(.files)
                 }
             }
             #endif
@@ -545,7 +727,7 @@ struct LauncherSettings: View {
                 Text(Bundle.main.bundleIdentifier ?? "").font(.body.monospaced()).textSelection(.enabled)
                 Link("Enable Drive API", destination: URL(string: "https://console.cloud.google.com/apis/library/drive.googleapis.com")!)
                 Link("Open Google OAuth clients", destination: URL(string: "https://console.cloud.google.com/auth/clients")!)
-                Text("If your Google project is in testing, add yourself as a test user. You can also pin files in the Files tab without a Google client.")
+                Text("If your Google project is in testing, add yourself as a test user. You can also use Folders & Pins without a Google client.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -654,6 +836,113 @@ struct LauncherSettings: View {
         }
     }
 }
+
+#if os(macOS)
+private struct SpotlightSettings: View {
+    @ObservedObject var model: LauncherModel
+    let addFolder: () -> Void
+    @State private var filename = ""
+    @State private var checking = false
+    @State private var feedback: String?
+    @State private var matches: [SearchItem] = []
+    @State private var check: Task<Void, Never>?
+
+    var body: some View {
+        Section("Spotlight") {
+            Picker("Search scope", selection: Binding(
+                get: { model.spotlightScope },
+                set: { scope in resetCheck(); model.setSpotlightScope(scope) }
+            )) {
+                ForEach(SpotlightScope.allCases, id: \.self) { scope in
+                    Text(scope.label).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+            if model.spotlightScope == .home {
+                Label(FolderCatalog.accountHome.path, systemImage: "house")
+                    .textSelection(.enabled)
+            }
+            Text(model.spotlightScope == .off
+                 ? "Keyline still searches its own index. Full Text in Files needs Spotlight."
+                 : "Spotlight adds filenames to All and Files. Turn on Full Text in the launcher to include document contents.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if model.spotlightScope != .off {
+            Section("Test Spotlight") {
+                HStack {
+                    TextField("Part of a filename", text: $filename)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { runCheck() }
+                        .onChange(of: filename) { _, _ in resetCheck() }
+                    Button("Check") { runCheck() }
+                        .disabled(checking || trimmed.isEmpty)
+                }
+                if checking {
+                    ProgressView("Checking Spotlight…").controlSize(.small)
+                } else if let feedback {
+                    Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                    ForEach(matches) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).lineLimit(1).truncationMode(.middle)
+                            Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .textSelection(.enabled)
+                        .help(item.url?.path ?? item.title)
+                    }
+                } else {
+                    Text("Check the Mac’s filename index alone. This query stays on your Mac.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .onDisappear { resetCheck() }
+        }
+        Section("Missing a folder?") {
+            Text("Choose a synced folder or its Finder alias. Keyline indexes the original folder separately, even if it’s outside the Spotlight scope.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Add Folder or Alias…", systemImage: "folder.badge.plus", action: addFolder)
+        }
+    }
+
+    private var trimmed: String { filename.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func resetCheck() {
+        check?.cancel()
+        check = nil
+        checking = false
+        feedback = nil
+        matches = []
+    }
+
+    private func runCheck() {
+        let query = trimmed
+        guard !checking, !query.isEmpty else { return }
+        resetCheck()
+        checking = true
+        check = Task { @MainActor in
+            do {
+                let result = try await model.checkSpotlight(query)
+                guard !Task.isCancelled else { return }
+                matches = Array(result.items.prefix(3))
+                if result.partial {
+                    feedback = "Partial Spotlight results. Try a more specific filename."
+                } else if matches.isEmpty {
+                    feedback = "No filename matches from Spotlight in this scope."
+                } else if result.items.count > matches.count {
+                    feedback = "Showing 3 of \(result.items.count) Spotlight matches."
+                } else {
+                    feedback = "Found in Spotlight."
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                feedback = error.localizedDescription
+            }
+            checking = false
+            check = nil
+        }
+    }
+}
+#endif
 
 struct LearningDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }

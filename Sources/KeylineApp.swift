@@ -100,6 +100,29 @@ private struct LauncherLifecycle: ViewModifier {
         }
         model.source = .files
         guard model.selected?.id == row.id else { throw CocoaError(.fileReadCorruptFile) }
+        guard model.spotlightScope == .home, model.spotlightSearching else { throw CocoaError(.fileReadUnknown) }
+        // Changing the scope while typing must discard old Spotlight hits
+        // immediately and leave Keyline's own title index usable.
+        model.setSpotlightScope(.computer)
+        guard model.spotlightSearching, SpotlightScope(defaults: .standard) == .computer else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        model.setSpotlightScope(.off)
+        guard !model.spotlightSearching, model.spotlightStatus == nil,
+              model.selected?.id == row.id else { throw CocoaError(.fileReadUnknown) }
+        model.toggleFullText()
+        model.query = "quasar fixture"
+        guard !model.spotlightSearching, model.selected?.id == row.id else { throw CocoaError(.fileReadUnknown) }
+        model.toggleFullText()
+        model.query = "quasar"
+        model.setSpotlightScope(.home)
+        guard model.spotlightSearching, SpotlightScope(defaults: .standard) == .home else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let probe = try await model.checkSpotlight("Quasar Fixture")
+        guard probe.items.allSatisfy({ $0.url.map { SpotlightScope.home.includes($0) } == true }),
+              model.selected?.id == row.id else { throw CocoaError(.fileReadUnknown) }
+        FileHandle.standardOutput.write(Data("Keyline Spotlight scope checks passed\n".utf8))
         model.source = .drive
         await model.forget(grant)
         guard model.results.isEmpty, !model.hasFileGrants else { throw CocoaError(.fileWriteUnknown) }

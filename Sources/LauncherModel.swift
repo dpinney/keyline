@@ -23,6 +23,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var fullTextSearching = false
     @Published private(set) var fullTextStatus: String?
     #if os(macOS)
+    @Published private(set) var spotlightScope = SpotlightScope(defaults: .standard)
     @Published private(set) var spotlightSearching = false
     @Published private(set) var spotlightStatus: String?
     #endif
@@ -1396,6 +1397,19 @@ final class LauncherModel: ObservableObject {
     }
 
     #if os(macOS)
+    func setSpotlightScope(_ scope: SpotlightScope) {
+        guard scope != spotlightScope else { return }
+        spotlightScope = scope
+        UserDefaults.standard.set(scope.rawValue, forKey: SpotlightScope.preferenceKey)
+        // Drop old hits now, without restarting any online full-text searches.
+        scheduleSpotlight()
+        if isGlobalSearch { rank(keepingSelection: movedSelection) }
+    }
+
+    func checkSpotlight(_ filename: String) async throws -> SpotlightFileSearch.Result {
+        try await folders.spotlightResults(spotlight, query: filename, fullText: false, scope: spotlightScope)
+    }
+
     private func cancelSpotlight() {
         spotlightTask?.cancel()
         learnedFileTask?.cancel()
@@ -1414,9 +1428,10 @@ final class LauncherModel: ObservableObject {
         let fullText = searchesFullText
         let scopes: [SearchSource?] = source == nil ? [nil] : [source, nil]
         let learned = Set(scopes.compactMap { usage.preferredID(for: text, source: $0, fullText: fullText) })
-        let paths = learned.compactMap { usage.spotlightURL(for: $0) }
+        let scope = spotlightScope
+        let paths = learned.compactMap { usage.spotlightURL(for: $0) }.filter { scope.includes($0) }
         let bookmarkIDs = Set(learned.filter { $0.hasPrefix("file:") })
-        spotlightSearching = true
+        spotlightSearching = scope != .off || !bookmarkIDs.isEmpty
         // A trained abbreviation should work before a system-wide query
         // finishes. Resolve only its previously granted file, off the UI thread.
         if !paths.isEmpty || !bookmarkIDs.isEmpty {
@@ -1437,19 +1452,19 @@ final class LauncherModel: ObservableObject {
                 self.rank(keepingSelection: self.movedSelection)
             }
         }
+        guard scope != .off else { return }
         spotlightTask = Task { [weak self] in
             // Give very broad one-key queries a little longer to coalesce.
             do { try await Task.sleep(for: .milliseconds(text.utf8.count == 1 ? 70 : 35)) } catch { return }
-            await self?.searchSpotlight(text, fullText: fullText)
+            await self?.searchSpotlight(text, fullText: fullText, scope: scope)
         }
     }
 
-    private func searchSpotlight(_ text: String, fullText: Bool) async {
+    private func searchSpotlight(_ text: String, fullText: Bool, scope: SpotlightScope) async {
         do {
-            let found = try await spotlight.search(text, fullText: fullText)
-            let matched = await folders.matchSpotlightItems(found.items)
-            guard !Task.isCancelled else { return }
-            spotlightItems = matched
+            let found = try await folders.spotlightResults(spotlight, query: text, fullText: fullText, scope: scope)
+            guard !Task.isCancelled, scope == spotlightScope else { return }
+            spotlightItems = found.items
             if found.partial { spotlightStatus = "Spotlight results are partial. Try a narrower search." }
         } catch is CancellationError {
             return

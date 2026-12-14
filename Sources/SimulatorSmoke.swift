@@ -20,9 +20,6 @@ enum SimulatorSmoke {
             let url = nested.appendingPathComponent("Aster Report.txt")
             let bytes = Data("quartzindigo".utf8)
             try bytes.write(to: url)
-            for name in ["Meeting notes", "Roadmap", "Work orders"] {
-                try Data(name.utf8).write(to: nested.appendingPathComponent(name + ".txt"))
-            }
             await model.addFolder(root)
             if let error = model.actionError ?? model.folderWarning { throw Failure(message: error) }
             model.source = .files
@@ -32,6 +29,15 @@ enum SimulatorSmoke {
             try await waitUntil { !model.fullTextSearching }
             guard model.selected?.title == "Aster Report.txt" else { throw Failure(message: "Local full text") }
             model.toggleFullText()
+            // A slow first coordinated read can consume the bounded text
+            // search budget in an arbitrary enumeration order. Check the one
+            // known text file first, then exercise discovery of new siblings.
+            for name in ["Meeting notes", "Roadmap", "Work orders"] {
+                try Data(name.utf8).write(to: nested.appendingPathComponent(name + ".txt"))
+            }
+            await model.refreshFiles()
+            model.query = "roadmap"
+            guard model.selected?.title == "Roadmap.txt" else { throw Failure(message: "File refresh") }
             model.query = "ar"
             guard let row = model.selected, row.title == "Aster Report.txt" else {
                 throw Failure(message: "Initials did not find nested file")

@@ -711,7 +711,10 @@ struct LauncherView: View {
             } else if model.source == .files && !model.hasQuery {
                 #if os(macOS)
                 Text("Search this Mac").font(.headline)
-                Text("Search by name or initials. Add a folder to include files Spotlight misses.").foregroundStyle(.secondary)
+                Text(model.spotlightScope == .off
+                     ? "Spotlight is off. Search indexed titles or add a folder."
+                     : "Search by name or initials. Add a folder to include files Spotlight misses.")
+                    .foregroundStyle(.secondary)
                 #else
                 if model.folderBusy {
                     ProgressView("Reading filenames…")
@@ -859,7 +862,7 @@ struct LauncherView: View {
 
     private var searchingFileIndex: Bool {
         #if os(macOS)
-        model.spotlightSearching
+        model.spotlightScope != .off && model.spotlightSearching
         #else
         false
         #endif
@@ -867,7 +870,10 @@ struct LauncherView: View {
 
     private var fileIndexStatus: String? {
         #if os(macOS)
-        model.spotlightStatus
+        if model.spotlightScope == .off && model.source == .files && model.searchesFullText && model.isGlobalSearch {
+            return "Spotlight is off. Searching titles only."
+        }
+        return model.spotlightStatus
         #else
         nil
         #endif

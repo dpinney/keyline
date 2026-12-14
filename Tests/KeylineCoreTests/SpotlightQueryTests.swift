@@ -4,6 +4,52 @@ import XCTest
 @testable import KeylineCore
 
 final class SpotlightQueryTests: XCTestCase {
+    func testScopeDefaultsToRealHomeAndPersistsChoice() throws {
+        let suite = "Keyline-Scope-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(SpotlightScope(defaults: defaults), .home)
+        defaults.set("unknown", forKey: SpotlightScope.preferenceKey)
+        XCTAssertEqual(SpotlightScope(defaults: defaults), .home)
+        for scope in SpotlightScope.allCases {
+            defaults.set(scope.rawValue, forKey: SpotlightScope.preferenceKey)
+            XCTAssertEqual(SpotlightScope(defaults: defaults), scope)
+        }
+        let home = try XCTUnwrap(SpotlightScope.home.searchScopes as? [URL])
+        XCTAssertEqual(home, [FolderCatalog.accountHome])
+        XCTAssertFalse(home[0].path.contains("/Library/Containers/"))
+        XCTAssertEqual(SpotlightScope.computer.searchScopes as? [String], [NSMetadataQueryLocalComputerScope])
+        XCTAssertNil(SpotlightScope.off.searchScopes)
+    }
+
+    func testHomeBoundaryAllowsCloudStorageButRejectsSiblingAccounts() {
+        let home = URL(fileURLWithPath: "/Users/example", isDirectory: true)
+        let disk = URL(fileURLWithPath: "/", isDirectory: true)
+        let sync = home.appendingPathComponent("Library/CloudStorage/GoogleDrive-test/My Drive/Plan.gdoc")
+        let sibling = URL(fileURLWithPath: "/Users/example-old/Documents/Plan.gdoc")
+        for grant in [disk, home, home.appendingPathComponent("Documents")] {
+            XCTAssertTrue(SpotlightScope.home.overlaps(grant, home: home))
+            XCTAssertFalse(SpotlightScope.off.overlaps(grant, home: home))
+        }
+        XCTAssertTrue(SpotlightScope.home.includes(sync, home: home))
+        XCTAssertFalse(SpotlightScope.home.includes(disk, home: home))
+        XCTAssertFalse(SpotlightScope.home.includes(sibling, home: home))
+        XCTAssertFalse(SpotlightScope.home.overlaps(sibling, home: home))
+        XCTAssertFalse(SpotlightScope.home.includes(home.appendingPathComponent("../other/Plan.gdoc"), home: home))
+        XCTAssertTrue(SpotlightScope.computer.includes(sibling, home: home))
+        XCTAssertFalse(SpotlightScope.off.includes(sync, home: home))
+    }
+
+    @MainActor
+    func testDisabledAndComputerSearch() async throws {
+        let search = SpotlightFileSearch()
+        let off = try await search.search(String(repeating: "x", count: 1025), fullText: true, scope: .off)
+        XCTAssertTrue(off.items.isEmpty)
+        XCTAssertFalse(off.partial)
+        let computer = try await search.search("Keyline", fullText: false, scope: .computer)
+        XCTAssertLessThanOrEqual(computer.items.count, 160)
+    }
+
     @MainActor
     func testSingleTermsNeverUseSingletonGroups() async {
         for term in ["x", "report", "#maybee", "O'Brien", "100%", "a*b", "a?b", "a\\b", "\""] {
@@ -39,6 +85,9 @@ final class SpotlightQueryTests: XCTestCase {
                                   ("annual report", true)] {
             let result = try await search.search(query, fullText: fullText)
             XCTAssertLessThanOrEqual(result.items.count, 160)
+            XCTAssertTrue(result.items.allSatisfy { item in
+                item.url.map { SpotlightScope.home.includes($0) } == true
+            })
             XCTAssertEqual(Set(result.items.map(\.id)).count, result.items.count)
             XCTAssertTrue(result.items.allSatisfy { $0.source == .files && $0.url?.isFileURL == true })
         }

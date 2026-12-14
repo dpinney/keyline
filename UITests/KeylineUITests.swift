@@ -6,18 +6,31 @@ final class KeylineUITests: XCTestCase {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
+        @MainActor func tapSettingsButton(_ identifier: String) {
+            let button = app.buttons[identifier]
+            XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+            button.tap()
+        }
         @MainActor func openSettings() {
             app.launch()
             let settings = app.buttons["Sources and settings"]
             XCTAssertTrue(settings.waitForExistence(timeout: 25))
             settings.tap()
             XCTAssertTrue(app.staticTexts["Keyline settings"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
         }
         openSettings()
+        capture("Keyline-iPhone-Settings")
+        tapSettingsButton("settings-files")
+        XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Add Folder"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Pin Files"].waitForExistence(timeout: 8))
+        tapSettingsButton("settings-back")
+        tapSettingsButton("settings-drive")
         // Exercise the same editor on a preconfigured build. Never start
         // Google authorization or submit real credentials from CI.
         let change = app.buttons["Change client ID"]
-        let preconfigured = change.exists
+        let preconfigured = change.waitForExistence(timeout: 3)
         if preconfigured { change.tap() }
         let field = app.textFields["Google iOS client ID"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -37,16 +50,18 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         app.terminate()
         openSettings()
+        tapSettingsButton("settings-drive")
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         let remove = app.buttons["Remove saved client ID"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-        app.segmentedControls.buttons["Mail"].tap()
+        tapSettingsButton("settings-back")
+        tapSettingsButton("settings-mail")
         XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
         capture("Keyline-iPhone-Mail")
-        app.buttons["Done"].tap()
+        tapSettingsButton("Done")
         // Exercise the launcher entry point on the unconfigured distribution.
         if !preconfigured {
             let setup = app.buttons["Set up Google Drive"]
