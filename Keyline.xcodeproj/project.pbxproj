@@ -100,6 +100,27 @@
 		6F975F8386805128CC8EE781 /* SafariHistorySource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariHistorySource.swift; sourceTree = "<group>";
 		};
+		9B5F320E57884BF68D818CF0 /* FastmailSource.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailSource.swift; sourceTree = "<group>";
+		};
+		A4508F3C36F04249BF84722A /* RecordHandoff.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordHandoff.swift; sourceTree = "<group>";
+		};
+		BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncFolder.swift; sourceTree = "<group>";
+		};
+		E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceExchange.swift; sourceTree = "<group>";
+		};
+		520F2E7AD9034285A85E4954 /* FastmailModel.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailModel.swift; sourceTree = "<group>";
+		};
+		463ACDD9FBE54294B440E556 /* FastmailSettings.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailSettings.swift; sourceTree = "<group>";
+		};
+		8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncSettings.swift; sourceTree = "<group>";
+		};
 		9ED99723CC7043B59370F061 /* SafariExport.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariExport.swift; sourceTree = "<group>";
 		};
@@ -114,6 +135,27 @@
 		};
 		DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 6F975F8386805128CC8EE781 /* SafariHistorySource.swift */;
+		};
+		A091FFA787BC4BA4AAFAF19C /* FastmailSource.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 9B5F320E57884BF68D818CF0 /* FastmailSource.swift */;
+		};
+		CB7A8F7183884382B9E1D279 /* RecordHandoff.swift in build */ = {
+			isa = PBXBuildFile; fileRef = A4508F3C36F04249BF84722A /* RecordHandoff.swift */;
+		};
+		A1B9236C760B420EB850B545 /* SyncFolder.swift in build */ = {
+			isa = PBXBuildFile; fileRef = BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */;
+		};
+		49CD08FCBE7D4F0B9D8624CE /* DeviceExchange.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */;
+		};
+		2A7969B530CC43CC8B18A63D /* FastmailModel.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 520F2E7AD9034285A85E4954 /* FastmailModel.swift */;
+		};
+		973BA0CEDAC848F1A397683B /* FastmailSettings.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 463ACDD9FBE54294B440E556 /* FastmailSettings.swift */;
+		};
+		6BCAAC0F97DF4C1BBF102F21 /* DeviceSyncSettings.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */;
 		};
 		BECC8CAA5719453591568A10 /* SafariExport.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 9ED99723CC7043B59370F061 /* SafariExport.swift */;
@@ -356,6 +398,13 @@
 			    300EB892EB9CFBD724EDC641 /* IMAPProtocol.swift */,
 			    DE9AADE845266AD65744CE4C /* MailSource.swift */,
 			    6F975F8386805128CC8EE781 /* SafariHistorySource.swift */,
+			    9B5F320E57884BF68D818CF0 /* FastmailSource.swift */,
+			    A4508F3C36F04249BF84722A /* RecordHandoff.swift */,
+			    BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */,
+			    E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */,
+			    520F2E7AD9034285A85E4954 /* FastmailModel.swift */,
+			    463ACDD9FBE54294B440E556 /* FastmailSettings.swift */,
+			    8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */,
 			    9ED99723CC7043B59370F061 /* SafariExport.swift */,
 			    1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */,
 			    BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */,
@@ -420,6 +469,13 @@
 			    503A22F1D16F245F3E2FE897 /* IMAPProtocol.swift in build */,
 			    C0EA4D8A59387D768B8BC1C9 /* MailSource.swift in build */,
 			    DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */,
+			    A091FFA787BC4BA4AAFAF19C /* FastmailSource.swift in build */,
+			    CB7A8F7183884382B9E1D279 /* RecordHandoff.swift in build */,
+			    A1B9236C760B420EB850B545 /* SyncFolder.swift in build */,
+			    49CD08FCBE7D4F0B9D8624CE /* DeviceExchange.swift in build */,
+			    2A7969B530CC43CC8B18A63D /* FastmailModel.swift in build */,
+			    973BA0CEDAC848F1A397683B /* FastmailSettings.swift in build */,
+			    6BCAAC0F97DF4C1BBF102F21 /* DeviceSyncSettings.swift in build */,
 			    BECC8CAA5719453591568A10 /* SafariExport.swift in build */,
 			    FC626068CE024F9084A51B21 /* SafariBookmarkSource.swift in build */,
 			    18EF3FCC3E6247CFB631C7B2 /* SafariBookmarkPlist.swift in build */,
@@ -529,7 +585,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "20";
+			    "CURRENT_PROJECT_VERSION" = "21";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -541,7 +597,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.11";
+			    "MARKETING_VERSION" = "0.7.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -559,7 +615,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "20";
+			    "CURRENT_PROJECT_VERSION" = "21";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -571,7 +627,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.11";
+			    "MARKETING_VERSION" = "0.7.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

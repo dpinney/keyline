@@ -3,6 +3,7 @@ import Foundation
 
 struct AppleReminderDetail: Identifiable, Sendable {
     let id: String
+    let localID: String
     let title: String
     let list: String
     let dueDate: Date?
@@ -104,6 +105,7 @@ private actor ReminderReader {
             let due = dueDate(from: reminder.dueDateComponents)
             let detail = AppleReminderDetail(
                 id: id,
+                localID: reminder.calendarItemIdentifier,
                 title: reminder.title ?? "Untitled reminder",
                 list: reminder.calendar?.title ?? "Reminders",
                 dueDate: due.date,

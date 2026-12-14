@@ -37,6 +37,7 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
     var keywords: [String]? = nil
     var desktopDrive: Bool? = nil
     var mailRowID: Int64? = nil
+    var mailMessageURL: URL? = nil
 
     var isFolder: Bool { icon == "folder" }
 

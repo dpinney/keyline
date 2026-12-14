@@ -65,11 +65,7 @@ struct LauncherSettings: View {
             switch self {
             case .files: "Folders & Pins"
             case .drive: "Google Drive"
-            #if os(macOS)
             case .mail: "Mail"
-            #else
-            case .mail: "iCloud Mail"
-            #endif
             case .bookmarks: "Safari Bookmarks"
             case .safari: "Safari History"
             case .personal: "Apple Sources"
@@ -253,7 +249,8 @@ struct LauncherSettings: View {
         switch pane {
         case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
         case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
-        case .mail: model.mailUsername == nil ? "Not connected" : "\(model.mailCount.formatted()) messages"
+        case .mail: model.mailUsername == nil && model.fastmail.username == nil
+            ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
         case .bookmarks: model.bookmarkCount > 0 ? "\(model.bookmarkCount.formatted()) indexed" : "Import bookmarks and Favorites"
         case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
         case .personal: "Calendar, Contacts and Reminders"
@@ -460,6 +457,7 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var mail: some View {
+        FastmailSettings(model: model)
         #if os(macOS)
         AppleMailSettings(model: model)
         if model.mailUsername != nil || showMailSignIn || model.mailMessage != nil {
@@ -494,7 +492,7 @@ struct LauncherSettings: View {
                     focused = .password
                 }
                 .disabled(model.mailBusy)
-                Button("Disconnect Mail", role: .destructive) {
+                Button("Disconnect iCloud Mail", role: .destructive) {
                     Task { await model.disconnectMail() }
                 }
                 .disabled(model.mailBusy)

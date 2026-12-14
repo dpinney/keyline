@@ -12,6 +12,9 @@ struct SearchUsage: Codable, Equatable, Sendable {
         // reset stamp so an old explicit assignment cannot win on import.
         var resetStamp: UInt64?
         var privateDeletion: Bool?
+        // Remember which portable record was unassigned, so a paired device can
+        // drop the same abbreviation without exporting device-specific queries.
+        var pairedResetID: String?
         var desktopDrive: Bool?
         var shortcutLauncher: Bool?
         var mailRowID: Int64?
@@ -110,7 +113,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
         case .reminders: id.hasPrefix("reminder:")
         case .apps: id.hasPrefix("app:")
         case .shortcuts: id.hasPrefix("shortcut:") || preferences[key]?.shortcutLauncher == true
-        case .mail: id.hasPrefix("mail:")
+        case .mail: id.hasPrefix("mail:") || id.hasPrefix("fastmail:")
         case .safari: id.hasPrefix("safari:")
         case .bookmark: id.hasPrefix("bookmark:")
         case .sample: id.hasPrefix("example:")
@@ -123,7 +126,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
               let target = preferences[key]?.itemID else { return }
         let reset = nextStamp()
         preferences[key] = Preference(itemID: "", stamp: reset, deviceID: deviceID, explicit: false,
-                                      resetStamp: reset, privateDeletion: Self.staysOnDevice(target))
+                                      resetStamp: reset, privateDeletion: Self.staysOnDevice(target),
+                                      pairedResetID: Self.portable(target) ? target : nil)
     }
 
     mutating func merge(_ other: Self) {
@@ -145,7 +149,41 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {
-        ["contact:", "mail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
+        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
+    }
+
+    // Encrypted device pairing is separate from legacy iCloud KVS. Only
+    // share IDs that mean the same thing on another device. In particular,
+    // never transmit local paths, contact IDs, message headers or body queries.
+    private static func portable(_ id: String) -> Bool {
+        id.hasPrefix("drive:") || id.hasPrefix("fastmail:") ||
+        (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
+        id.hasPrefix("reminder:server:") || id.hasPrefix("safari:") ||
+        id.hasPrefix("bookmark:") || id.hasPrefix("shortcut:") ||
+        ["app:com.apple.maps", "app:com.apple.shortcuts", "app:com.google.chrome"].contains(id)
+    }
+
+    func pairedLearning(include: (String) -> Bool) -> Self {
+        var copy = self
+        copy.spotlightURLs = nil
+        copy.countsByItem = countsByItem.filter { Self.portable($0.key) && include($0.key) }
+        copy.preferences = preferences.filter { key, pref in
+            let id = pref.hasTarget ? pref.itemID : pref.pairedResetID ?? ""
+            return !key.hasPrefix(Self.fullTextKeyPrefix) && Self.portable(id) && include(id)
+        }
+        return copy
+    }
+
+    mutating func mergePaired(_ remote: Self, available: (String) -> Bool) {
+        var incoming = remote.pairedLearning(include: available)
+        incoming.preferences = incoming.preferences.filter { key, pref in
+            guard let local = preferences[key], local.hasTarget else { return true }
+            // A global abbreviation for a local-only file remains local, even
+            // if the other device has assigned the same letters to a shared page.
+            guard Self.portable(local.itemID) else { return false }
+            return pref.hasTarget || pref.pairedResetID == local.itemID
+        }
+        merge(incoming)
     }
 
     func forCloudSync() -> Self {
@@ -262,6 +300,7 @@ struct SearchIndex: Sendable {
     private let wordStarts: [UInt64: [Int]]
 
     var count: Int { entries.count }
+    func contains(id: String) -> Bool { offsetsByID[id] != nil }
 
     /// Reused sources precede the new rows. As in a fresh index, the first copy of each ID wins.
     init(items: [SearchItem], reusing sources: [SearchIndex] = []) {

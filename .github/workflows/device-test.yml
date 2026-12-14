@@ -1,0 +1,13 @@
+name: Device sync checks
+on:
+  push:
+    branches: [diagnostics/device-sync-070]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift test -j 3

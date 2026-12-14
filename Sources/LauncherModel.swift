@@ -55,6 +55,8 @@ final class LauncherModel: ObservableObject {
     private var shortcutCheckedAt: Date?
     private var shortcutRevision = 0
     #endif
+    @Published var fastmail = FastmailModel.Status()
+    let fastmailStore = FastmailModel()
     @Published private(set) var mailUsername: String?
     @Published private(set) var mailCount = 0
     @Published private(set) var mailBusy = false
@@ -227,6 +229,7 @@ final class LauncherModel: ObservableObject {
         if target.hasPrefix("calendar:") { return calendarBusy }
         if target.hasPrefix("file:") { return folderBusy }
         if target.hasPrefix("pin:") { return refreshingPins }
+        if target.hasPrefix("fastmail:") { return fastmail.busy || fastmail.searching }
         if target.hasPrefix("mail:") { return mailBusy }
         if target.hasPrefix("bookmark:") { return bookmarkBusy }
         if target.hasPrefix("safari:") { return safariBusy }
@@ -298,6 +301,7 @@ final class LauncherModel: ObservableObject {
         // the Files provider is resolving its grants.
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
+        async let restoreFastmail: Void = refreshFastmail()
         async let restoreBookmarks: Void = startSafariBookmarks()
         async let restoreSafari: Void = startSafariHistory()
         pinnedFiles = await pins.items()
@@ -306,6 +310,7 @@ final class LauncherModel: ObservableObject {
         initialLoad = false
         await restore
         await restoreMail
+        await restoreFastmail
         await restoreSafari
         await restoreBookmarks
     }
@@ -317,6 +322,7 @@ final class LauncherModel: ObservableObject {
         guard !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
+        async let updateFastmail: Void = refreshFastmail()
         #if os(macOS)
         Task { await refreshShortcuts() }
         Task { await refreshAppleMail() }
@@ -334,6 +340,7 @@ final class LauncherModel: ObservableObject {
         }
         await updateDrive
         await updateMail
+        await updateFastmail
     }
 
     func refocus() {
@@ -1285,6 +1292,7 @@ final class LauncherModel: ObservableObject {
             scheduleSpotlight()
             scheduleAppleMailSearch()
             #endif
+            scheduleFastmailSearch()
             scheduleFullText(keepingSelection: true)
         }
         movedSelection = previous.movedSelection
@@ -1470,6 +1478,7 @@ final class LauncherModel: ObservableObject {
         history.append(LauncherPosition(page: page, query: query, selectedID: selectedID,
                                         movedSelection: movedSelection))
         cancelFullText()
+        cancelFastmailSearch()
         #if os(macOS)
         cancelSpotlight()
         cancelAppleMailSearch()
@@ -1753,7 +1762,24 @@ final class LauncherModel: ObservableObject {
         scheduleSpotlight()
         scheduleAppleMailSearch()
         #endif
+        scheduleFastmailSearch()
         scheduleFullText(keepingSelection: false)
+    }
+
+    private func scheduleFastmailSearch() {
+        guard fastmail.username != nil else { return }
+        searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText))
+    }
+
+    func rankFastmailResults() {
+        if isGlobalSearch { rank(keepingSelection: movedSelection) }
+    }
+
+    func updateFastmailResults(rebuildIndex: Bool) async {
+        scheduleFastmailSearch()
+        // Immediately hide removed headers while other indexes are rebuilding.
+        rankFastmailResults()
+        if rebuildIndex { await rebuild() }
     }
 
     #if os(macOS)
@@ -1948,6 +1974,7 @@ final class LauncherModel: ObservableObject {
         if let prepared { reusable.append(prepared.0) }
         if let history = await currentSafari?.value { reusable.append(history) }
         if let bookmarkIndex { reusable.append(bookmarkIndex) }
+        if let mailIndex = fastmailStore.index { reusable.append(mailIndex) }
         if let files = await currentFiles?.value { reusable.append(files) }
         #if os(macOS)
         if let appleMailIndex { reusable.append(appleMailIndex) }
@@ -1979,28 +2006,31 @@ final class LauncherModel: ObservableObject {
                 guard !learnedURLs.isEmpty, let url = item.url else { return true }
                 return !learnedURLs.contains(url.standardizedFileURL)
             }
-            let titleMatches = searchesFullText ? [] : matches + appleMailMatches
-            let contents = searchesFullText ? contentMatches + matches + appleMailMatches : []
+            let external = matches + appleMailMatches + fastmailStore.matches
             #else
-            let titleMatches: [SearchItem] = []
-            let contents = contentMatches
+            let external = fastmailStore.matches
             #endif
+            let titleMatches = searchesFullText ? [] : external
+            let contents = searchesFullText ? contentMatches + external : []
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches)
             if bookmarkCount > 0 && (source == nil || source == .bookmark) {
                 rows = SafariBookmarkSource.uniquePages(in: rows)
             }
-            #if os(macOS)
-            // When IMAP and local Mail return the same Message-ID, the
-            // highest-ranked copy wins, including an existing saved shortcut.
-            var messages = Set<URL>()
-            rows = rows.filter { row in
-                guard row.source == .mail else { return true }
-                if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
-                guard let link = row.url else { return true }
-                return messages.insert(link).inserted
+            // The best ranked copy of a message wins across JMAP, IMAP and
+            // local Mail, including any existing abbreviation.
+            if source == nil || source == .mail {
+                var messages = Set<URL>()
+                rows = rows.filter { row in
+                    guard row.source == .mail else { return true }
+                    #if os(macOS)
+                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
+                    #endif
+                    if row.id.hasPrefix("fastmail:"), !fastmailStore.contains(row.id) { return false }
+                    guard let link = row.mailMessageURL ?? row.url else { return true }
+                    return messages.insert(link).inserted
+                }
             }
-            #endif
             if rows != results { results = rows }
         case .folders(_, let contents, let browserIndex, _, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
