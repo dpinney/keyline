@@ -13,12 +13,18 @@ jobs:
       - name: Compare Spotlight with Keyline's native home query
         run: |
           mdutil -s / || true
-          mkdir -p "$HOME/Documents"
+          mkdir -p "$HOME/KeylineFixture"
           unique="KeylineProbe6847C5"
-          echo 'A synthetic Keyline search fixture' > "$HOME/Documents/$unique.txt"
-          mdimport -i "$HOME/Documents/$unique.txt" || true
+          echo 'A synthetic Keyline search fixture' > "$HOME/KeylineFixture/$unique.txt"
+          mdimport -i "$HOME/KeylineFixture/$unique.txt" || true
           python3 - <<'PY'
           from pathlib import Path
+          p=Path('Sources/SpotlightFileSearch.swift')
+          s=p.read_text().replace('if query.isStarted, !query.isStopped { query.stop() }','''print("PROBE raw count", query.resultCount, "scope", query.searchScopes, "home", FolderCatalog.accountHome)
+                      if query.isStarted, !query.isStopped { query.stop() }
+                      print("PROBE stopped", query.resultCount, "converted", items().count)
+                      ''')
+          p.write_text(s)
           p=Path('Sources/KeylineApp.swift')
           s=p.read_text()
           mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
@@ -26,9 +32,13 @@ jobs:
           s=s.replace(mark, '''                #if os(macOS)
                           if ProcessInfo.processInfo.environment["KEYLINE_PROBE"] == "1" {
                               do {
+                                  print("PROBE access", FileManager.default.isReadableFile(atPath: FolderCatalog.accountHome.path + "/KeylineFixture/KeylineProbe6847C5.txt"))
+                                  for scope in [SpotlightScope.home, .computer] {
+                                  model.setSpotlightScope(scope)
                                   let result = try await model.checkSpotlight("KeylineProbe6847C5")
                                   print("Keyline matched known filename", result.items.contains { $0.title == "KeylineProbe6847C5.txt" })
                                   print("Keyline partial", result.partial)
+                                  }
                               } catch {
                                   print("Keyline probe error", error.localizedDescription)
                               }
@@ -42,3 +52,18 @@ jobs:
           app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
           echo "System match count $(mdfind -onlyin "$HOME" "kMDItemFSName == '$unique.txt'c" | wc -l)"
           KEYLINE_PROBE=1 "$app/Contents/MacOS/Keyline"
+          echo 'Compare the same sandbox with read access to the isolated fixture folder'
+          cp Configuration/Keyline.macOS-Local.entitlements "$RUNNER_TEMP/fixture.plist"
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.temporary-exception.files.home-relative-path.read-only:0 string /KeylineFixture/' "$RUNNER_TEMP/fixture.plist"
+          codesign -fs - --entitlements "$RUNNER_TEMP/fixture.plist" "$app"
+          KEYLINE_PROBE=1 "$app/Contents/MacOS/Keyline"
+          echo 'Compare in the unit-test process'
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('Tests/KeylineCoreTests/SpotlightQueryTests.swift')
+          s=p.read_text().replace('let search = SpotlightFileSearch()', '''let search = SpotlightFileSearch()
+                  let outcome = try await search.search("KeylineProbe6847C5", fullText: false, scope: .home)
+                  print("PROBE known:", outcome.items.count)''')
+          p.write_text(s)
+          PY
+          swift test -j 2 --filter SpotlightQueryTests.testDisabledAndComputerSearch
