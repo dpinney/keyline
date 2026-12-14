@@ -218,6 +218,59 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertEqual(revised.items.first?.title, "Revised")
     }
 
+    func testManualRescanRecoversMissingFileWithoutAChangeEvent() async throws {
+        let initial = DriveRefreshStub.Reply("files", #"{"files":[{"id":"a","name":"Budget","mimeType":"application/pdf"}]}"#)
+        let sync = makeSync([
+            about,
+            .init("files/root", #"{"id":"home"}"#),
+            .init("changes/startPageToken", #"{"startPageToken":"initial"}"#),
+            initial,
+            .init("changes", page: "initial", #"{"newStartPageToken":"saved","changes":[]}"#),
+            about,
+            .init("changes/startPageToken", #"{"startPageToken":"repair"}"#),
+            .init("files", #"{"nextPageToken":"second","files":[{"id":"a","name":"Budget","mimeType":"application/pdf"}]}"#),
+            .init("files", page: "second", #"{"files":[{"id":"b","name":"Budget","mimeType":"application/vnd.google-apps.spreadsheet"}]}"#),
+            .init("changes", page: "repair", #"{"newStartPageToken":"repaired","changes":[]}"#),
+            about,
+            .init("changes", page: "repaired", #"{"newStartPageToken":"next","changes":[]}"#)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let original = try await sync.sync(previous: nil, accessToken: token)
+        XCTAssertFalse(original.coverageIsPartial)
+        XCTAssertEqual(original.count, 1)
+        let repaired = try await sync.sync(previous: original, accessToken: token, forceFullScan: true) { _ in
+            XCTFail("A repair must not replace a usable catalog with a first-page preview")
+        }
+        let matches = SearchIndex(items: repaired.items).search("Budget", source: .drive)
+        XCTAssertEqual(Set(matches.map(\.id)), ["drive:owner:a", "drive:owner:b"])
+        XCTAssertFalse(repaired.hasSameIndex(as: original))
+        let next = try await sync.sync(previous: repaired, accessToken: token)
+        XCTAssertTrue(next.hasSameIndex(as: repaired))
+    }
+
+    func testPartialCoverageRetriesListingAtNextAutomaticSync() async throws {
+        let sync = makeSync([
+            about,
+            .init("files/root", #"{"id":"home"}"#),
+            .init("changes/startPageToken", #"{"startPageToken":"first"}"#),
+            .init("files", #"{"incompleteSearch":true,"files":[]}"#),
+            .init("files", #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf"}]}"#),
+            .init("changes", page: "first", #"{"newStartPageToken":"partial","changes":[]}"#),
+            about,
+            .init("changes/startPageToken", #"{"startPageToken":"retry"}"#),
+            .init("files", #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf"},{"id":"b","name":"Forecast","driveId":"team","mimeType":"application/pdf"}]}"#),
+            .init("changes", page: "retry", #"{"newStartPageToken":"complete","changes":[]}"#)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let partial = try await sync.sync(previous: nil, accessToken: token)
+        XCTAssertTrue(partial.coverageIsPartial)
+        XCTAssertFalse(partial.isProvisional)
+        XCTAssertEqual(partial.count, 1)
+        let complete = try await sync.sync(previous: partial, accessToken: token)
+        XCTAssertFalse(complete.coverageIsPartial)
+        XCTAssertEqual(Set(complete.items.map(\.title)), ["Plan", "Forecast"])
+    }
+
     func testNetworkHandoffRetriesOnlyInterruptedPageAndKeepsBreadcrumbs() async throws {
         let siblings = #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf","parents":["p"]},{"id":"b","name":"Specs","mimeType":"application/pdf","parents":["p"]}]}"#
         let sync = makeSync([
