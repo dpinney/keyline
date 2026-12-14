@@ -31,12 +31,8 @@ PY
 )"
 
 if [[ -z "$choice" ]]; then
-    message="Skipped iPhone launch test. No iOS Simulator runtime for iOS $minimum or later is available."
-    xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug \
-        -destination "generic/platform=iOS Simulator" -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build
-    echo "::warning::$message"
-    echo "$message" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    exit 0
+    echo "::error::No iOS simulator runtime for iOS $minimum or later. Both iPhone tests are required."
+    exit 1
 fi
 
 read -r runtime model <<< "$choice"

@@ -1,10 +1,19 @@
 # Keyline
 
-Keyline 0.6.4 is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+Keyline is a keyboard-first launcher for iPhone and Mac. Search by title or initials. Open a result to teach Keyline what that abbreviation means. Use the same keys next time.
+
+## Downloads
+
+| Device | [Latest release](https://github.com/dpinney/keyline/releases/latest) |
+| --- | --- |
+| Mac | [Keyline-macOS-arm64.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-macOS-arm64.zip) — unzip and move Keyline to Applications. |
+| iPhone | [Keyline-iPhone-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-iPhone-Installer.zip) — open this installer on your Mac. It signs and installs Keyline using Xcode. |
+
+Both ZIPs run on Apple silicon Macs with macOS 14 or later. Each [release](https://github.com/dpinney/keyline/releases) also includes a SHA-256 checksum list and an unsigned IPA for use with an iOS signing tool. The IPA cannot be installed directly from Files.
 
 ## Install on iPhone
 
-Download **Keyline-iPhone-Installer.zip** from the latest successful [GitHub build](https://github.com/dpinney/keyline/actions/workflows/build.yml) on an Apple silicon Mac running macOS 14 or later. Unzip it and open **Keyline iPhone Installer**. This Mac utility is signed locally and isn’t notarized. macOS may ask for approval in System Settings → Privacy & Security.
+Unzip the iPhone installer on your Mac and open **Keyline iPhone Installer**. This Mac utility is signed locally and isn’t notarized. macOS may ask for approval in System Settings → Privacy & Security.
 
 1. **First install.** Open Xcode 16 or newer and sign in with your Apple account. Use an Xcode version that supports your iPhone. Connect by cable, unlock the phone, trust the Mac, pair in Xcode and enable Developer Mode on the phone.
 2. **Click Install on iPhone.** Choose a phone or team if prompted. If a team is missing, click **Open Xcode Project**, select the Keyline target and choose your team under **Signing & Capabilities**. Save, return to the installer and click **Try Again**. If your team cannot register the default bundle ID, choose an available one that also matches your Google OAuth client.
@@ -110,4 +119,6 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. With an installed runtime, the simulator smoke tests exercise account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.
+To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Publishing a matching version tag manually also runs the workflow. It preserves existing release notes, assets and drafts.
+
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The simulator smoke tests exercise account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.
