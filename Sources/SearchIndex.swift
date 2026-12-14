@@ -238,7 +238,7 @@ struct SearchIndex: Sendable {
     private let offsetsByID: [String: Int]
     // An entry can only be a strong match if a word starts with the first query scalar.
     // Offsets are sorted and unique even when several words start with the same letter.
-    private let wordStarts: [UInt32: [Int]]
+    private let wordStarts: [UInt64: [Int]]
 
     var count: Int { entries.count }
 
@@ -265,15 +265,27 @@ struct SearchIndex: Sendable {
         entries = sorted
         var offsets: [String: Int] = [:]
         offsets.reserveCapacity(sorted.count)
-        var starts: [UInt32: [Int]] = [:]
+        var starts: [UInt64: [Int]] = [:]
         var filters: [Filter] = []
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
             offsets[entry.item.id] = offset
             filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil))
             if sorted.count >= 512 {
-                for scalar in entry.initials where starts[scalar]?.last != offset {
-                    starts[scalar, default: []].append(offset)
+                // Include both word prefixes and leading initials. One common
+                // extension (e.g. .pdf) otherwise puts every row in the P bucket.
+                for (position, start) in entry.wordOffsets.enumerated() {
+                    let first = UInt64(entry.compact[start])
+                    if starts[first]?.last != offset { starts[first, default: []].append(offset) }
+                    let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
+                    if start + 1 < end {
+                        let pair = first << 32 | UInt64(entry.compact[start + 1])
+                        if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
+                    }
+                }
+                if entry.initials.count >= 2 {
+                    let pair = UInt64(entry.initials[0]) << 32 | UInt64(entry.initials[1])
+                    if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
                 }
             }
         }
@@ -392,12 +404,17 @@ struct SearchIndex: Sendable {
 
             // Strong matches always start at a word boundary. Only a learned
             // target outside that bucket can beat a full window of strong hits.
-            if limit <= 128, let first = compact.first,
-               let offsets = wordStarts[first], offsets.count >= limit {
+            // A one-letter first word ("m r") can match any pair of
+            // ordered words. Use the broader bucket in that case.
+            let bucket = compact.first.map { first in
+                words[0].count >= 2 ? UInt64(first) << 32 | UInt64(compact[1]) : UInt64(first)
+            }
+            if limit <= 128, let bucket,
+               let offsets = wordStarts[bucket], offsets.count >= limit {
                 for offset in offsets { visit(offset) }
                 if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
                     for offset in Set([scopedOffset, globalOffset].compactMap({ $0 }))
-                        where !entries[offset].initials.contains(first) {
+                        where !results.contains(where: { $0.index == offset }) {
                         visit(offset)
                     }
                 } else {
@@ -455,6 +472,7 @@ struct SearchIndex: Sendable {
         return substringMatch ? (.keyword, 1) : nil
     }
 
+    @inline(__always)
     private static func match(_ entry: Entry, words: [[UInt32]], compact: [UInt32]) -> (MatchTier, Int)? {
         guard compact.count <= entry.compact.count else { return nil }
         let extra = min(entry.compact.count - compact.count, 100)
