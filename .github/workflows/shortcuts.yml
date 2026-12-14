@@ -12,46 +12,15 @@ jobs:
       - uses: actions/checkout@v5
       - name: Check availability on a fresh Mac
         run: |
-          /usr/bin/shortcuts help list
-          /usr/bin/shortcuts help sign
-          python3 - <<'PY'
-          import subprocess
-          try:
-              p=subprocess.run(['/usr/bin/shortcuts','list','--show-identifiers'],capture_output=True,timeout=10)
-              print("PROBE system",p.returncode,len(p.stdout),p.stderr[:160])
-          except Exception as e: print(e)
-          PY
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('Sources/KeylineApp.swift')
-          s=p.read_text()
-          mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
-          assert mark in s
-          s=s.replace(mark, '''                #if os(macOS)
-                          if ProcessInfo.processInfo.environment["KEYLINE_SC_PROBE"] == "1" {
-                              let p = Process()
-                              p.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-                              p.arguments = ["list", "--show-identifiers"]
-                              let out = Pipe()
-                              p.standardOutput = out
-                              do {
-                                  try p.run()
-                                  let bytes = out.fileHandleForReading.readDataToEndOfFile()
-                                  p.waitUntilExit()
-                                  print("PROBE sandbox", p.terminationStatus, bytes.count)
-                              } catch { print("PROBE failed",error.localizedDescription) }
-                              exit(0)
-                          }
-                          #endif
-          ''' + mark)
-          p.write_text(s)
-          PY
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          KEYLINE_SC_PROBE=1 "$app/Contents/MacOS/Keyline" &
-          pid=$!
-          for i in {1..18}; do
-            sleep 1
-            kill -0 "$pid" 2>/dev/null || break
+          find /System/Applications /System/Library/CoreServices -iname '*shortcut*events*.app' -print 2>/dev/null || true
+          for f in "/System/Applications/Shortcuts.app" "/System/Library/CoreServices/Shortcuts Events.app"; do
+            if test -d "$f"; then
+              sdef "$f" | grep -Ei 'access-group|<class |<property |<suite |<element |<cocoa |<command |<parameter ' | head -100 || true
+            fi
           done
-          if kill -0 "$pid" 2>/dev/null; then echo "PROBE timed out"; kill "$pid" || true; fi
+          find /System/Applications/Shortcuts.app -name '*.sdef' -print || true
+          /usr/bin/shortcuts help list
+          sdk="$(xcrun --show-sdk-path)"
+          for h in "$sdk/System/Library/Frameworks/Foundation.framework/Headers/NSAppleEventDescriptor.h" "$sdk/System/Library/Frameworks/ScriptingBridge.framework/Headers/SBApplication.h" "$sdk/System/Library/Frameworks/ScriptingBridge.framework/Headers/SBElementArray.h"; do
+            grep -E 'sendEvent|[sS]pecifier|[dD]escriptorWith|[eE]ventWith|[sS]etParam|[sS]etDescriptor|[aA]pplicationWith|[aA]rrayByApplying' "$h" || true
+          done
