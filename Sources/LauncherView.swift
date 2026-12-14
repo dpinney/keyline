@@ -119,7 +119,7 @@ struct LauncherView: View {
         .background(background.ignoresSafeArea())
         .tint(accent)
         .onChange(of: searchContext) { _, _ in
-            // Return or Space can arrive after the final keystroke but before
+            // Open or Quick Look can arrive after the final keystroke but before
             // SwiftUI delivers that edit. Only cancel work for an older query.
             if let pending = pendingAction?.context ?? preparing?.context, pending != searchContext {
                 cancelPending()
@@ -330,7 +330,7 @@ struct LauncherView: View {
                 enterFolder: { request(.browse) },
                 leaveFolder: { cancelPending(); return model.goBack() },
                 cancelSend: { cancelPending(); return model.cancelSend() },
-                preview: { request(.preview) }
+                preview: { _ = request(.preview) }
             )
             .fixedSize(horizontal: false, vertical: true)
             .frame(minWidth: 44, minHeight: 40)
@@ -574,7 +574,7 @@ struct LauncherView: View {
     private func resultTint(_ source: SearchSource) -> Color {
         switch source {
         case .drive, .safari: .blue
-        case .mail, .contacts: .indigo
+        case .mail, .contacts, .shortcuts: .indigo
         case .calendar, .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
         default: accent
         }
@@ -670,6 +670,9 @@ struct LauncherView: View {
         .contextMenu {
             if model.sendTitle == nil {
                 Button("Quick Look", systemImage: "eye") { _ = preview(item) }
+                if let name = item.shortcutName, let editor = ShortcutCatalog.editorURL(for: name) {
+                    Link("Show in Shortcuts", destination: editor)
+                }
                 if canEnter {
                     Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
                 }
@@ -753,6 +756,26 @@ struct LauncherView: View {
                 Text("Enable Reminders search").font(.headline)
                 Button("Allow Reminders access") { Task { await model.enableReminders() } }
                     .buttonStyle(.borderedProminent)
+            } else if model.source == .shortcuts && model.shortcutCount == 0 {
+                Text("Search Apple Shortcuts").font(.headline)
+                #if os(macOS)
+                if model.shortcutBusy {
+                    ProgressView("Reading shortcut names…")
+                } else {
+                    Text(model.shortcutMessage ?? "Index your shortcuts by name. Return runs the selected shortcut.")
+                        .foregroundStyle(.secondary)
+                    Button(model.shortcutCatalog.automatic ? "Refresh Shortcuts" : "Index My Shortcuts") {
+                        Task {
+                            if model.shortcutCatalog.automatic { await model.refreshShortcuts(force: true) }
+                            else { await model.setShortcutIndexing(true) }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                #else
+                Text("Add names from the Shortcuts app, then tap a result to run it.").foregroundStyle(.secondary)
+                #endif
+                Button("Shortcut settings") { settings(.shortcuts) }
             } else if model.source == .apps && !model.hasQuery {
                 Text("No apps indexed").font(.headline)
                 Button("Open settings") { settings() }
@@ -851,9 +874,10 @@ struct LauncherView: View {
             if model.sendTitle != nil {
                 Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
-                Text("← back  ·  → browse  ·  Space preview  ·  ↵ open").foregroundStyle(.secondary)
+                Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil && !model.missingLearnedTarget {
-                Text("Space preview  ·  ↵ open  ·  ⇥ send").foregroundStyle(.secondary)
+                Text(model.selected?.shortcutName != nil ? "⇧↵ Quick Look  ·  ↵ run shortcut" : "⇧↵ Quick Look  ·  ↵ open  ·  ⇥ send")
+                    .foregroundStyle(.secondary)
             }
             #endif
         }
@@ -917,8 +941,7 @@ struct LauncherView: View {
 
     private func request(_ action: SelectionAction) -> Bool {
         guard previewURL == nil, abbreviationItem == nil else { return false }
-        // A second Space during an in-flight preview must not insert a space
-        // and cancel the first preview. Shift-Space is still literal.
+        // Ignore repeated shortcuts while a document is being prepared.
         if activeOperation != nil { return action == .preview || action == .send }
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
@@ -1002,7 +1025,7 @@ struct LauncherView: View {
             guard searchContext == context else { throw CancellationError() }
             preparing = nil
             try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: document.fileURL, rootURL: document.rootURL))
-        case .apps:
+        case .apps, .shortcuts:
             guard await ApplicationSource.open(item) else {
                 throw OpenResultError.applicationUnavailable(item.title)
             }

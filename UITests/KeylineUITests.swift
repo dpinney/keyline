@@ -98,6 +98,11 @@ final class KeylineUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed, app.debugDescription)
         XCTAssertTrue(eye.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(app.buttons["Quick Look for Roadmap.txt"].exists)
+        // With a result already selected, Space must keep editing the query.
+        field.tap()
+        field.typeText(" report")
+        XCTAssertEqual(field.value as? String, "aster report")
+        XCTAssertTrue(eye.waitForExistence(timeout: 10))
         capture("Keyline-iPhone-Simulator-search")
         // Check the touch UI rather than only calling the search model.
         app.buttons["Clear search"].tap()

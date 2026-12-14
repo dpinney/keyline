@@ -24,6 +24,7 @@ struct KeylineApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .keylineLauncherDidShow)) { _ in
                     model.refocus()
                     Task { await model.refreshLiveSafariHistory() }
+                    Task { await model.refreshShortcuts() }
                 }
         }
         .defaultSize(width: 600, height: 515)
@@ -207,6 +208,9 @@ private struct LauncherLifecycle: ViewModifier {
             }
         #endif
         #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: .shortcutNamesChanged)) { _ in
+                Task { await model.reloadShortcutNames() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .showKeyline)) { _ in
                 model.launchSearch()
             }
@@ -217,6 +221,28 @@ private struct LauncherLifecycle: ViewModifier {
 #if os(iOS)
 private extension Notification.Name {
     static let showKeyline = Notification.Name("Keyline.open")
+    static let shortcutNamesChanged = Notification.Name("Keyline.shortcutNamesChanged")
+}
+
+// Pair with Get My Shortcuts → Get Name. Only the titles are passed to
+// Keyline. Running this action never launches a shortcut from the list.
+struct AddKeylineShortcutNames: AppIntent {
+    static var title: LocalizedStringResource = "Add Shortcut Names to Keyline"
+    static var description = IntentDescription("Add names from Get My Shortcuts and Get Name to the local search index.")
+
+    @Parameter(title: "Names")
+    var names: [String]
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Int> {
+        var catalog = ShortcutCatalog.load()
+        let count = try catalog.add(names)
+        if count > 0 {
+            try catalog.save()
+            NotificationCenter.default.post(name: .shortcutNamesChanged, object: nil)
+        }
+        return .result(value: count)
+    }
 }
 
 struct SearchKeyline: AppIntent {

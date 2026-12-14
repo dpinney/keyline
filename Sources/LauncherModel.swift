@@ -44,6 +44,15 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var contactsCount = 0
     @Published private(set) var remindersCount = 0
     @Published private(set) var appsCount = 0
+    @Published private(set) var shortcutCatalog = ShortcutCatalog.load()
+    @Published private(set) var shortcutCount = 0
+    private var shortcutItems: [SearchItem] = []
+    #if os(macOS)
+    @Published private(set) var shortcutBusy = false
+    @Published private(set) var shortcutMessage: String?
+    private var shortcutCheckedAt: Date?
+    private var shortcutRevision = 0
+    #endif
     @Published private(set) var mailUsername: String?
     @Published private(set) var mailCount = 0
     @Published private(set) var mailBusy = false
@@ -186,6 +195,7 @@ final class LauncherModel: ObservableObject {
         if initialLoad || fullTextSearching { return true }
         #if os(macOS)
         if spotlightSearching && (target.hasPrefix("file:") || target.hasPrefix("spotlight:")) { return true }
+        if target.hasPrefix("shortcut:") { return shortcutBusy }
         #endif
         if target.hasPrefix("drive:") { return driveBusy }
         if target.hasPrefix("file:") { return folderBusy }
@@ -239,7 +249,7 @@ final class LauncherModel: ObservableObject {
     }
 
     var availableSources: [SearchSource] {
-        var sources: [SearchSource] = [.files, .drive, .apps, .contacts, .mail, .safari, .reminders]
+        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .contacts, .mail, .safari, .reminders]
         if calendarCount > 0 { sources.append(.calendar) }
         if showExamples { sources.append(.sample) }
         return sources
@@ -250,8 +260,10 @@ final class LauncherModel: ObservableObject {
         ready = true
         ranking.usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
         #if os(macOS)
+        Task { await refreshShortcuts() }
         if hasQuery { scheduleSpotlight() }
         #endif
+        rebuildShortcutItems()
         if UserDefaults.standard.bool(forKey: "syncLearning") { setSyncLearning(true) }
         // Provider bookmarks can stall. Start restoring cached sources while
         // the Files provider is resolving its grants.
@@ -272,9 +284,11 @@ final class LauncherModel: ObservableObject {
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
         #if os(macOS)
+        Task { await refreshShortcuts() }
         // Refocusing the launcher must never restart a long provider scan.
         let interval: TimeInterval = 300
         #else
+        await reloadShortcutNames()
         let interval: TimeInterval = 60
         #endif
         if !folderBusy && (folderRefreshedAt.map { Date().timeIntervalSince($0) > interval } ?? true) {
@@ -709,8 +723,88 @@ final class LauncherModel: ObservableObject {
         guard revision == appRefreshRevision, !Task.isCancelled else { return }
         appItems = items
         appsCount = items.count
+        rebuildShortcutItems()
         if reindex { await rebuild() }
     }
+
+    private func rebuildShortcutItems() {
+        shortcutItems = shortcutCatalog.items(alongside: appItems)
+        shortcutCount = shortcutItems.count + appItems.filter { $0.shortcutName != nil }.count
+    }
+
+    private func storeShortcuts(_ next: ShortcutCatalog) async throws {
+        try next.save()
+        shortcutCatalog = next
+        rebuildShortcutItems()
+        await rebuild()
+    }
+
+    func addShortcutNames(_ text: String) async -> Int? {
+        do {
+            var next = shortcutCatalog
+            let added = try next.add(text.components(separatedBy: .newlines))
+            if added > 0 { try await storeShortcuts(next) }
+            return added
+        } catch {
+            actionError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func forgetShortcut(_ id: UUID) async {
+        var next = shortcutCatalog
+        next.remove(id)
+        do { try await storeShortcuts(next) }
+        catch { actionError = error.localizedDescription }
+    }
+
+    #if os(macOS)
+    func setShortcutIndexing(_ enabled: Bool) async {
+        shortcutRevision += 1
+        shortcutBusy = false
+        shortcutMessage = nil
+        var next = shortcutCatalog
+        next.setAutomatic(enabled)
+        do {
+            try await storeShortcuts(next)
+            if enabled { await refreshShortcuts(force: true) }
+        } catch { actionError = error.localizedDescription }
+    }
+
+    func refreshShortcuts(force: Bool = false) async {
+        guard shortcutCatalog.automatic, !shortcutBusy else { return }
+        guard force || shortcutCheckedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        shortcutRevision += 1
+        let revision = shortcutRevision
+        shortcutCheckedAt = Date()
+        shortcutBusy = true
+        defer { if revision == shortcutRevision { shortcutBusy = false } }
+        do {
+            let detected = try await ShortcutCatalog.readLibrary()
+            guard revision == shortcutRevision else { return }
+            var next = shortcutCatalog
+            next.replaceLibrary(with: detected)
+            shortcutMessage = nil
+            if shortcutCatalog.library != detected {
+                try await storeShortcuts(next)
+            } else {
+                try next.save()
+                shortcutCatalog = next
+            }
+        } catch {
+            guard revision == shortcutRevision else { return }
+            shortcutMessage = ShortcutCatalog.Failure.unavailable.localizedDescription
+        }
+    }
+    #else
+    func reloadShortcutNames() async {
+        let updated = ShortcutCatalog.load()
+        guard updated != shortcutCatalog else { return }
+        shortcutCatalog = updated
+        rebuildShortcutItems()
+        await rebuild()
+    }
+    #endif
 
     @discardableResult
     func addAppShortcut(name: String, destination: String) async -> Bool {
@@ -1580,7 +1674,8 @@ final class LauncherModel: ObservableObject {
         let currentDrive = driveIndex
         let currentSafari = safariIndex
         let currentFiles = folderIndex
-        let localItems = calendarItems + contactItems + reminderItems + appItems + pinnedFiles
+        let launchers = appItems + shortcutItems
+        let localItems = calendarItems + contactItems + reminderItems + launchers + pinnedFiles
             + mailItems + (showExamples ? KeylineExamples.items : [])
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []

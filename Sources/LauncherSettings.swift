@@ -33,7 +33,7 @@ struct LauncherSettings: View {
 
     private enum Entry { case client, username, password }
     private enum Pane: String {
-        case files, drive, mail, safari, personal, apps, general
+        case files, drive, mail, safari, personal, apps, shortcuts, general
         #if os(macOS)
         case spotlight
         #endif
@@ -46,6 +46,7 @@ struct LauncherSettings: View {
             case .safari, .bookmark: self = .safari
             case .contacts, .calendar, .reminders: self = .personal
             case .apps: self = .apps
+            case .shortcuts: self = .shortcuts
             case .sample: self = .general
             case nil: return nil
             }
@@ -59,6 +60,7 @@ struct LauncherSettings: View {
             case .safari: "Safari History"
             case .personal: "Apple Sources"
             case .apps: "Apps"
+            case .shortcuts: "Shortcuts"
             case .general: "General"
             #if os(macOS)
             case .spotlight: "Search Scope"
@@ -74,6 +76,7 @@ struct LauncherSettings: View {
             case .safari: "safari"
             case .personal: "person.crop.circle"
             case .apps: "square.grid.2x2"
+            case .shortcuts: "square.stack.3d.up"
             case .general: "slider.horizontal.3"
             #if os(macOS)
             case .spotlight: "magnifyingglass"
@@ -194,6 +197,7 @@ struct LauncherSettings: View {
             row(.safari)
             row(.personal)
             row(.apps)
+            row(.shortcuts)
         }
         #if os(macOS)
         Section("Spotlight") { row(.spotlight) }
@@ -236,7 +240,8 @@ struct LauncherSettings: View {
         case .mail: model.mailUsername == nil ? "Not connected" : "\(model.mailCount.formatted()) messages"
         case .safari: model.safariCount > 0 ? "\(model.safariCount.formatted()) pages" : "Import browsing history"
         case .personal: "Calendar, Contacts and Reminders"
-        case .apps: "App links and Shortcuts"
+        case .apps: "App links and custom launchers"
+        case .shortcuts: model.shortcutCount > 0 ? "\(model.shortcutCount.formatted()) indexed" : "Search and run Apple Shortcuts"
         case .general: "Learned abbreviations and examples"
         }
     }
@@ -251,6 +256,7 @@ struct LauncherSettings: View {
             case .safari: safari
             case .personal: personal
             case .apps: apps
+            case .shortcuts: ShortcutSettings(model: model)
             case .general: otherSettings
             #if os(macOS)
             case .spotlight: SpotlightSettings(model: model, addFolder: addFolder)
@@ -832,6 +838,106 @@ struct LauncherSettings: View {
             case .learning: [.json]
             case .google: [.propertyList, .json, .plainText]
             case .safari: [.json, .zip]
+            }
+        }
+    }
+}
+
+private struct ShortcutSettings: View {
+    @ObservedObject var model: LauncherModel
+    @State private var input = ""
+    @State private var adding = false
+    @State private var status: String?
+    #if os(macOS)
+    @State private var copied = false
+    #endif
+
+    var body: some View {
+        Section("Apple Shortcuts") {
+            #if os(macOS)
+            Toggle("Index my shortcuts", isOn: Binding(
+                get: { model.shortcutCatalog.automatic },
+                set: { value in Task { await model.setShortcutIndexing(value) } }
+            ))
+            if model.shortcutCatalog.automatic {
+                if model.shortcutBusy {
+                    ProgressView("Reading shortcut names…").controlSize(.small)
+                } else if let checked = model.shortcutCatalog.refreshedAt {
+                    Text("\(model.shortcutCatalog.library.count.formatted()) found · Checked \(checked.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let message = model.shortcutMessage {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshShortcuts(force: true) }
+                }
+                .disabled(model.shortcutBusy)
+            }
+            Text("Return runs the selected shortcut. Shift+Return previews its name without running it.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if !model.shortcutCatalog.entries.isEmpty {
+                Button(copied ? "Names copied" : "Copy names for iPhone", systemImage: "doc.on.doc") {
+                    let names = model.shortcutCatalog.entries.map(\.name).joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(names, forType: .string)
+                }
+                .onChange(of: model.shortcutCatalog.entries) { _, _ in copied = false }
+                Text("Paste these names into Shortcuts settings in Keyline on your iPhone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #else
+            Text("Tap a result to run it in Shortcuts. You can paste a list from Keyline on your Mac or add names below.")
+                .font(.footnote).foregroundStyle(.secondary)
+            DisclosureGroup("Import from the Shortcuts app") {
+                Text("Create a shortcut with these three actions, then run it whenever you add new shortcuts.")
+                Text("1. Get My Shortcuts")
+                Text("2. Get Name")
+                Text("3. Add Shortcut Names to Keyline")
+                Text("Pass the output of each action to the next. Keyline keeps the names on this device.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
+        }
+        Section("Add by name") {
+            TextField("One shortcut name per line", text: $input, axis: .vertical)
+                .lineLimit(2...5)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .accessibilityIdentifier("shortcut-names")
+                .disabled(adding)
+                .onChange(of: input) { _, _ in if !input.isEmpty { status = nil } }
+            Button("Add Names", systemImage: "plus.circle") {
+                adding = true
+                Task {
+                    defer { adding = false }
+                    guard let count = await model.addShortcutNames(input) else { return }
+                    input = ""
+                    status = count == 0 ? "Already indexed." : "Added \(count.formatted())."
+                }
+            }
+            .disabled(adding || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
+        }
+        if !model.shortcutCatalog.saved.isEmpty {
+            Section("Added names") {
+                ForEach(model.shortcutCatalog.saved) { entry in
+                    HStack {
+                        Text(entry.name)
+                        Spacer()
+                        Button(role: .destructive) {
+                            Task { await model.forgetShortcut(entry.id) }
+                        } label: {
+                            Image(systemName: "minus.circle").frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Forget \(entry.name)")
+                    }
+                }
+                Text("Removing a name here keeps the original in Shortcuts.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }

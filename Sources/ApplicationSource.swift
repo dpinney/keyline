@@ -62,7 +62,8 @@ enum ApplicationSource {
 
     static func shortcutURL(named name: String) -> URL? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return nil }
+        guard !name.isEmpty,
+              !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
         var components = URLComponents()
         components.scheme = "shortcuts"
         components.host = "run-shortcut"
@@ -90,11 +91,32 @@ enum ApplicationSource {
         #endif
     }
 
+    // Rebuild the URL from the displayed name instead of dispatching
+    // arbitrary data from a cached or imported shortcut item.
+    static func shortcutRunURL(for item: SearchItem) -> URL? {
+        guard item.source == .shortcuts, item.shortcutName == item.title else { return nil }
+        return shortcutURL(named: item.title)
+    }
+
     @MainActor
     static func open(_ item: SearchItem) async -> Bool {
-        guard item.source == .apps else { return false }
+        #if os(iOS)
+        if item.source == .apps && item.id == appleMapsID {
+            return MKMapItem.forCurrentLocation().openInMaps(launchOptions: nil)
+        }
+        #endif
+        let url: URL
+        switch item.source {
+        case .shortcuts:
+            guard let run = shortcutRunURL(for: item) else { return false }
+            url = run
+        case .apps:
+            guard let target = item.url else { return false }
+            url = target
+        default:
+            return false
+        }
         #if os(macOS)
-        guard let url = item.url else { return false }
         let configuration = NSWorkspace.OpenConfiguration()
         if url.isFileURL && url.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
             return (try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)) != nil
@@ -102,8 +124,7 @@ enum ApplicationSource {
         guard isSupportedShortcutURL(url) else { return false }
         return (try? await NSWorkspace.shared.open(url, configuration: configuration)) != nil
         #elseif os(iOS)
-        if item.id == appleMapsID { return MKMapItem.forCurrentLocation().openInMaps(launchOptions: nil) }
-        guard let url = item.url, isSupportedShortcutURL(url) else { return false }
+        guard isSupportedShortcutURL(url) else { return false }
         return await UIApplication.shared.open(url)
         #else
         return false

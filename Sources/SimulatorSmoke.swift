@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator) && os(iOS)
 import Foundation
+import AppIntents
 import QuickLook
 
 /// Invoked only on a disposable CI simulator. It exercises the real model,
@@ -13,6 +14,25 @@ enum SimulatorSmoke {
 
     static func run(_ model: LauncherModel) async {
         do {
+            // Exercise the iPhone action and both scopes without opening any shortcut.
+            let importer = AddKeylineShortcutNames()
+            importer.names = ["Quasar Planner ☀️", "Quasar Planner ☀️"]
+            _ = try await importer.perform()
+            await model.reloadShortcutNames()
+            model.source = .shortcuts
+            model.query = "qp"
+            try await waitUntil { model.selected?.title == "Quasar Planner ☀️" }
+            guard let shortcut = model.selected, shortcut.url?.host == "run-shortcut",
+                  model.results.count == 1,
+                  let added = model.shortcutCatalog.saved.first(where: { $0.name == shortcut.title }) else {
+                throw Failure(message: "Shortcut import")
+            }
+            model.source = nil
+            model.query = "quasar"
+            guard model.results.contains(shortcut) else { throw Failure(message: "Shortcut in All") }
+            await model.forgetShortcut(added.id)
+            model.reset()
+
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Project files", isDirectory: true)
             let nested = root.appendingPathComponent("Planning", isDirectory: true)

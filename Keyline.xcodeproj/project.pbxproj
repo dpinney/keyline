@@ -139,6 +139,12 @@
 		055B943FD977D08F63DFF103 /* ApplicationSource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 175EAFCB6623FCA3F521E299 /* ApplicationSource.swift */;
 		};
+		3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutCatalog.swift; sourceTree = "<group>";
+		};
+		7EA8F24A8BFFCFE76822C4CC /* ShortcutCatalog.swift in build */ = {
+			isa = PBXBuildFile; fileRef = 3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */;
+		};
 		B8B7093A7C69F3EDA54CA79F /* PlatformHandoff.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformHandoff.swift; sourceTree = "<group>";
 		};
@@ -319,6 +325,7 @@
 			    F2B64E38C1ED42A0BA738456 /* SpotlightFileSearch.swift */,
 			    2388EDD32EA55FEFA4B3E148 /* ContactSource.swift */,
 			    175EAFCB6623FCA3F521E299 /* ApplicationSource.swift */,
+			    3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */,
 			    61A23174AA9CC189ADC77C60 /* SearchIndex.swift */,
 			); path = Sources; sourceTree = "<group>";
 		};
@@ -376,6 +383,7 @@
 			    C98ACDBAB09D495A843BB1F4 /* SpotlightFileSearch.swift in build */,
 			    BE7D9E8B4477EF88F4131876 /* ContactSource.swift in build */,
 			    055B943FD977D08F63DFF103 /* ApplicationSource.swift in build */,
+			    7EA8F24A8BFFCFE76822C4CC /* ShortcutCatalog.swift in build */,
 			    EB0C5F74302B4E9F659F98D9 /* SearchIndex.swift in build */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -473,7 +481,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "17";
+			    "CURRENT_PROJECT_VERSION" = "18";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -485,7 +493,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.8";
+			    "MARKETING_VERSION" = "0.6.9";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -503,7 +511,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "17";
+			    "CURRENT_PROJECT_VERSION" = "18";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -515,7 +523,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.6.8";
+			    "MARKETING_VERSION" = "0.6.9";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

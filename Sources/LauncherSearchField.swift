@@ -2,6 +2,7 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
+import Carbon.HIToolbox
 
 struct LauncherSearchField: NSViewRepresentable {
     @Binding var text: String
@@ -14,7 +15,7 @@ struct LauncherSearchField: NSViewRepresentable {
     let enterFolder: () -> Bool
     let leaveFolder: () -> Bool
     let cancelSend: () -> Bool
-    let preview: () -> Bool
+    let preview: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -57,7 +58,7 @@ struct LauncherSearchField: NSViewRepresentable {
 
     final class SearchTextField: NSTextField {
         var lastFocusRequest: Int?
-        var preview: (() -> Bool)?
+        var preview: (() -> Void)?
         private var pendingFocus = false
         private var previewMonitor: Any?
 
@@ -73,7 +74,7 @@ struct LauncherSearchField: NSViewRepresentable {
             super.viewDidMoveToWindow()
             removePreviewMonitor()
             if window != nil {
-                // AppKit sends printable keys to the shared field editor.
+                // Catch Shift–Return before the shared field editor can treat it as submit.
                 previewMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     self?.handlePreviewKey(event) == true ? nil : event
                 }
@@ -88,13 +89,14 @@ struct LauncherSearchField: NSViewRepresentable {
         }
 
         private func handlePreviewKey(_ event: NSEvent) -> Bool {
-            guard event.characters == " ",
-                  event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
+            guard event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter),
+                  event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift,
                   let window, event.window === window,
                   let editor = currentEditor() as? NSTextView, window.firstResponder === editor,
                   !editor.hasMarkedText() else { return false }
-            let selection = editor.selectedRange()
-            return selection.length == 0 && selection.location == editor.string.utf16.count && preview?() == true
+            // Even when there is no preview, never fall through to Open or Send.
+            if !event.isARepeat { preview?() }
+            return true
         }
     }
 
@@ -141,7 +143,7 @@ struct LauncherSearchField: UIViewRepresentable {
     let enterFolder: () -> Bool
     let leaveFolder: () -> Bool
     let cancelSend: () -> Bool
-    let preview: () -> Bool
+    let preview: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -190,7 +192,7 @@ struct LauncherSearchField: UIViewRepresentable {
         var enterFolder: (() -> Bool)?
         var leaveFolder: (() -> Bool)?
         var cancelSend: (() -> Bool)?
-        var preview: (() -> Bool)?
+        var preview: (() -> Void)?
         private var pendingFocus = false
         private var handledPresses: Set<UIPress> = []
 
@@ -233,7 +235,9 @@ struct LauncherSearchField: UIViewRepresentable {
             case (.keyboardTab, .shift): return cancelSend?() == true
             case (.keyboardRightArrow, []): return caretIs(at: endOfDocument) && enterFolder?() == true
             case (.keyboardLeftArrow, []): return caretIs(at: beginningOfDocument) && leaveFolder?() == true
-            case (.keyboardSpacebar, []): return caretIs(at: endOfDocument) && preview?() == true
+            case (.keyboardReturnOrEnter, .shift), (.keyboardReturn, .shift), (.keypadEnter, .shift):
+                preview?()
+                return true
             default: return false
             }
         }

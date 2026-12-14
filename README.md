@@ -38,18 +38,27 @@ Create an internal TestFlight group for your account. Add an iOS Archive action 
 ## Run
 
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
-2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space opens Quick Look. Use Shift–Space to type a literal space with a hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
+2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space types a space. Press **Shift+Enter** (⇧Return) for Quick Look on Mac or an iPhone hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
 
 ## Search settings
 
 Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its settings directly.
 
-- **Online & Index** manages Google Drive, iCloud Mail, Safari history, Apple sources and apps. On Mac it also contains **Folders & Pins**. On iPhone, look under **Files** for folders and pins.
+- **Online & Index** manages Google Drive, iCloud Mail, Safari history, Apple sources, apps and Shortcuts. On Mac it also contains **Folders & Pins**. On iPhone, look under **Files** for folders and pins.
 - **Spotlight → Search Scope** on Mac defaults to **Home Folder** for both filenames and full text. **This Mac** restores the wider search. **Off** disables Spotlight in Keyline. These choices leave Keyline’s own index and other apps unchanged.
 - **Other → General** contains learned abbreviations, examples and the Mac keyboard shortcut.
 
 To diagnose a missing filename, open **Search Scope**, enter part of its name and click **Check**. Only Spotlight supplies these results. To include a synced folder directly, choose **Add Folder or Alias…** and select the folder or its Finder alias. Keyline saves access to the selected original. It does not recursively follow aliases or symbolic links during a scan. A separately added folder can appear in Keyline even when it is outside the Spotlight scope.
+
+## Search Apple Shortcuts
+
+Type a name or initials in **All** or **Shortcuts**. **Return** or a tap runs the selected shortcut without input. **Shift+Enter** or the eye previews its details. To inspect the actions without running them, right-click or long-press the result and choose **Show in Shortcuts**.
+
+- **Mac** reads shortcut names and identifiers in the background at launch and when you return to Keyline, at most once per minute. Renaming a shortcut preserves its learned abbreviations. Go to **Settings → Online & Index → Shortcuts** to refresh immediately, turn off indexing or **Copy names for iPhone**.
+- **iPhone** uses names you add on the device. Paste one name per line in **Settings → Online & Index → Shortcuts** and tap **Add Names**. To import directly from the Shortcuts app, create a shortcut with **Get My Shortcuts → Get Name → Add Shortcut Names to Keyline**, passing each result to the next action. Run it again to pick up new names. It skips duplicates and returns the number added. Remove stale names in Keyline after renaming or deleting shortcuts.
+
+The index stores names and IDs locally. It never reads the actions inside your shortcuts. Removing a name from Keyline leaves the original shortcut intact.
 
 ## Assign an abbreviation
 
@@ -83,8 +92,8 @@ Title matches still rank ahead of content matches, and learned shortcuts for Ful
 
 ## Contacts, Reminders, and Apps
 
-- **Contacts** searches names by default. Full Text adds organizations, emails, and phone numbers you permit Keyline to read. Space previews the contact’s details using Quick Look. Return opens Contacts where the system supports the handoff. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
-- **Reminders** searches incomplete reminders across your lists. Full Text includes notes, list names, and formatted due dates. Space previews the reminder’s metadata using Quick Look. Return opens Reminders where the system supports the handoff. Keyline uses EventKit for read-only access to your reminders.
+- **Contacts** searches names by default. Full Text adds organizations, emails, and phone numbers you permit Keyline to read. Shift+Enter previews the contact’s details using Quick Look. Return opens Contacts where the system supports the handoff. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
+- **Reminders** searches incomplete reminders across your lists. Full Text includes notes, list names, and formatted due dates. Shift+Enter previews the reminder’s metadata using Quick Look. Return opens Reminders where the system supports the handoff. Keyline uses EventKit for read-only access to your reminders.
 - **Apps on Mac** searches installed apps in standard Applications folders and running apps. Select a result and press Return to launch it.
 - **Apps on iPhone** includes starter launch links. To add another app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → Online & Index → Apps → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
 
@@ -128,7 +137,7 @@ The first page of titles is searchable while the index builds. A completed index
 
 ## Other sources and learning
 
-- **Calendar** indexes the past 90 days and the next year from accounts already in Apple Calendar. Space previews the event’s metadata and Return opens Calendar where available.
+- **Calendar** indexes the past 90 days and the next year from accounts already in Apple Calendar. Shift+Enter previews the event’s metadata and Return opens Calendar where available.
 - **Files** combines Spotlight and granted folder titles on Mac and uses the folders you select on iPhone. The phone scans up to 25,000 entries per folder and skips hidden files. Folder scans request metadata only. A cached title can remain searchable if its provider is temporarily offline. Open, Quick Look and sharing can require downloading the chosen file. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
 - **Learning** is local by default. In Settings, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. To enable automatic learning sync, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
 - **iPhone invocation** uses Shortcuts or the app icon. macOS has system-wide hotkeys.
@@ -142,4 +151,4 @@ The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) 
 
 To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Publishing a matching version tag manually also runs the workflow. It preserves existing release notes, assets and drafts.
 
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The simulator smoke tests exercise account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The simulator smoke tests exercise shortcut name import and search, multiword typing, account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, iCloud Mail, provider downloads, Open In destinations and Action button behavior require a signed device test.
