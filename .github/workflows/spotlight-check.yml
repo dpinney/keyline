@@ -1,0 +1,36 @@
+name: Reproduce Keyline 0.6.4 Spotlight crash
+on:
+  push:
+    branches: [diagnostics/spotlight-064]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Exercise the released search implementation on macOS
+        run: |
+          cat > "$RUNNER_TEMP/Probe.swift" <<'SWIFT'
+          import Foundation
+          @main struct SpotlightProbe {
+              @MainActor static func main() async throws {
+                  let service = SpotlightFileSearch()
+                  let result = try await service.search("keylineprobe", fullText: false)
+                  print("Query returned", result.items.count, "rows")
+              }
+          }
+          SWIFT
+          swiftc -parse-as-library -O Sources/CoreModels.swift Sources/SearchIndex.swift Sources/SpotlightFileSearch.swift "$RUNNER_TEMP/Probe.swift" -o "$RUNNER_TEMP/Probe"
+          ulimit -c 0
+          set +e
+          "$RUNNER_TEMP/Probe" > "$RUNNER_TEMP/baseline.log" 2>&1
+          status=$?
+          set -e
+          echo "Release 0.6.4 query exit status $status"
+          head -c 2400 "$RUNNER_TEMP/baseline.log"
+          echo
+          if [[ $status != 0 ]]; then
+            grep -E 'NSInvalidArgumentException|Unknown type of NSComparisonPredicate|NSMetadataQuery' "$RUNNER_TEMP/baseline.log" | head -10
+          fi
