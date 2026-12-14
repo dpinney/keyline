@@ -213,7 +213,7 @@ struct AppleMailSource: Sendable {
             case .recent(let cap): count = cap
             case .row: condition += " AND m.ROWID=?1"; count = 1
             case .find(_, let full):
-                var fields = ["ifnull(\(prefix),'') || s.subject"]
+                var fields = ["ltrim(trim(ifnull(\(prefix),'')) || ' ' || s.subject)"]
                 if full {
                     if sender { fields += [address, name] }
                     if has("messages", "summary"), has("summaries", "summary") {
@@ -263,7 +263,7 @@ struct AppleMailSource: Sendable {
                 let timestamp = sqlite3_column_int64(statement, 5)
                 let rawID = string(6).trimmingCharacters(in: .whitespacesAndNewlines)
                 let link = rawID.isEmpty ? nil : MailMessageLink.url(for: rawID.hasPrefix("<") ? rawID : "<\(rawID)>")
-                let identity = link?.absoluteString ?? "\(rowID)\0\(timestamp)\0\(address)\0\(title)"
+                let identity = link?.absoluteString ?? "\(rowID)\0\(timestamp)\0\(address)\0\(title)\0\(string(7))"
                 let digest = Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
                 if seen.insert(digest).inserted {
                     let sender = name.isEmpty ? address : name

@@ -122,6 +122,20 @@ final class AppleMailSourceTests: XCTestCase {
         }
     }
 
+    func testOlderAbbreviationValidatesIdentityAndSkipsReusedRow() throws {
+        try withStore { db in
+            let reader = AppleMailSource(homeDirectory: home, limit: 1)
+            let older = try XCTUnwrap(reader.matches("budget", fullText: false).first)
+            var usage = SearchUsage()
+            usage.setPreferred(older, for: "fin")
+            let (number, id) = try XCTUnwrap(usage.learnedMailRow(query: "fin", source: .mail, fullText: false))
+            XCTAssertEqual(try reader.savedItem(rowID: number, id: id), older)
+            XCTAssertNil(usage.forCloudSync().learnedMailRow(query: "fin", source: .mail, fullText: false))
+            try execute(db, "UPDATE messages SET subject=1 WHERE ROWID=2")
+            XCTAssertNil(try reader.savedItem(rowID: number, id: id))
+        }
+    }
+
     func testMissingAndMalformedDatabasesAreNeverCreatedOrReplaced() throws {
         let reader = AppleMailSource(homeDirectory: home)
         let path = database()

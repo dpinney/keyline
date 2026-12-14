@@ -506,7 +506,11 @@ struct LauncherView: View {
             } label: {
                 Image(systemName: "chevron.down.circle")
                     .font(.system(size: 16))
-                    .frame(width: 34, height: 34)
+                    #if os(iOS)
+                    .frame(width: 40, height: compact ? 36 : 44)
+                    #else
+                    .frame(width: 32, height: 32)
+                    #endif
                     .contentShape(Rectangle())
             }
             .menuIndicator(.hidden)

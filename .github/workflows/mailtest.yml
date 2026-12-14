@@ -1,4 +1,4 @@
-name: Sandboxed Apple Mail and Calendar test
+name: Keyline Mac settings review
 on:
   push:
     branches: ['diagnostics/applemail-0610']
@@ -7,86 +7,54 @@ permissions:
 jobs:
   mac:
     runs-on: macos-26
-    timeout-minutes: 8
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v5
-      - name: Check search and opening against synthetic mail in a temporary directory
+      - name: Render Apple sources and Mail settings on a clean Mac
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import base64,sqlite3,tempfile
-          with tempfile.TemporaryDirectory() as root:
-              db=sqlite3.connect(root+'/test.db')
-              db.executescript("""
-                CREATE TABLE subjects(subject TEXT);
-                CREATE TABLE addresses(comment TEXT, address TEXT);
-                CREATE TABLE mailboxes(url TEXT);
-                CREATE TABLE messages(deleted INTEGER, subject_prefix TEXT, subject INTEGER, sender INTEGER,
-                                      mailbox INTEGER, message_id INTEGER, date_received INTEGER, global_message_id INTEGER, summary INTEGER);
-                CREATE TABLE summaries(summary TEXT);
-                CREATE TABLE message_global_data(message_id_header TEXT);
-                INSERT INTO message_global_data VALUES ('<plan+7@sample.example>'), ('<fixture2@sample.example>');
-                INSERT INTO subjects VALUES ('Daily report'), ('Budget 50%_final'), ('Deleted draft');
-                INSERT INTO addresses VALUES ('Iris Calder', 'iris@sample.example');
-                INSERT INTO summaries VALUES ('Lunar crane');
-                INSERT INTO mailboxes VALUES ('imap://account/INBOX');
-                INSERT INTO messages VALUES (0, 'Re: ', 1, 1, 1, 101, 1700000020, 1, 1),
-                                            (0, NULL, 2, 1, 1, 102, 1700000010, 2, NULL),
-                                            (1, NULL, 3, 1, 1, 103, 1700000030, 3, NULL);
-                """)
-              db.close()
-              fixture=base64.b64encode(Path(root+'/test.db').read_bytes()).decode()
           p=Path('Sources/LauncherModel.swift')
-          s=p.read_text().replace('private let appleMail = AppleMailSource()', 'private let appleMail = AppleMailSource(homeDirectory: FileManager.default.temporaryDirectory, limit: 1)')
-          p.write_text(s)
+          p.write_text(p.read_text().replace('    func setAppleMail(_ enabled:', '''    func previewPermissions() {
+                  calendarAccess = .fullAccess
+                  contactsAllowed = true
+                  remindersAllowed = true
+                  calendarCount = 391
+                  contactsCount = 1298
+                  remindersCount = 6
+              }
+              func setAppleMail(_ enabled:'''))
           p=Path('Sources/KeylineApp.swift')
           s=p.read_text()
           mark='                #if os(macOS)\n                if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {'
           assert mark in s
           s=s.replace(mark, '''                #if os(macOS)
-                          if ProcessInfo.processInfo.environment["KEYLINE_MAIL_TEST"] == "1" {
-                              let url = FileManager.default.temporaryDirectory.appendingPathComponent("Library/Mail/V10/MailData/Envelope Index")
-                              try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                              try! Data(base64Encoded: "FIXTURE_BASE64")!.write(to: url)
-                              model.source = .calendar
-                              model.query = "test"
-                              await model.reloadCalendar()
-                              guard model.source == .calendar, model.query == "test", model.availableSources.contains(.calendar) else { exit(21) }
-                              model.source = .mail
-                              model.query = "daily"
-                              guard model.results.isEmpty else { exit(22) }
-                              await model.setAppleMail(true)
-                              guard model.appleMailCount == 1, let sel = model.selected, sel.title == "Re: Daily report" else { exit(23) }
-                              let link = try! await model.appleMailURL(for: sel)
-                              guard link == MailMessageLink.url(for: "<plan+7@sample.example>") else { exit(24) }
-                              model.query = "lunar"
-                              try? await Task.sleep(for: .seconds(1))
-                              guard model.results.isEmpty else { exit(25) }
-                              model.toggleFullText()
-                              try? await Task.sleep(for: .seconds(1))
-                              guard model.selected == sel else { exit(26) }
-                              model.toggleFullText()
-                              model.query = "daily"
-                              model.query = "budget"
-                              try? await Task.sleep(for: .seconds(1))
-                              guard let older = model.selected, older.title == "Budget 50%_final" else { exit(27) }
-                              model.prefer(older, abbreviation: "xyz")
-                              try? await Task.sleep(for: .seconds(1))
-                              guard model.selected == older else { exit(28) }
-                              await model.setAppleMail(false)
-                              guard model.results.isEmpty, model.selected == nil else { exit(29) }
-                              model.reset()
-                              print("PASS Calendar access, opt-in, title, preview snippet, archive, learned target, Message-ID, opt-out")
+                          if ProcessInfo.processInfo.environment["KEYLINE_SETTINGS_TEST"] == "1" {
+                              let rect = NSRect(x: 0, y: 0, width: 680, height: 548)
+                              let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+                              for name in ["access","connected","mail"] {
+                                  if name == "connected" { model.previewPermissions() }
+                                  let page = LauncherSettings(model: model, launcher: nil, initialSection: name == "mail" ? .mail : .calendar)
+                                  let host = NSHostingView(rootView: page)
+                                  host.frame = rect
+                                  window.contentView = host
+                                  window.makeKeyAndOrderFront(nil)
+                                  try? await Task.sleep(for: .milliseconds(900))
+                                  host.layoutSubtreeIfNeeded()
+                                  guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(3) }
+                                  host.cacheDisplay(in: host.bounds, to: bitmap)
+                                  guard let image = bitmap.representation(using: .png, properties: [:]) else { exit(4) }
+                                  print("RENDER",name,image.base64EncodedString())
+                              }
                               exit(0)
                           }
                           #endif
-          '''.replace('FIXTURE_BASE64',fixture)+mark)
+          '''+mark)
           p.write_text(s)
           PY
           xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
           app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          codesign -d --entitlements - "$app" | grep /Library/Mail/
-          KEYLINE_MAIL_TEST=1 "$app/Contents/MacOS/Keyline" &
+          KEYLINE_SETTINGS_TEST=1 "$app/Contents/MacOS/Keyline" >"$RUNNER_TEMP/render.out" &
           pid=$!
           for i in {1..25}; do
             sleep 1
@@ -94,3 +62,18 @@ jobs:
           done
           if kill -0 "$pid" 2>/dev/null; then echo "Test timed out"; kill "$pid" || true; fi
           wait "$pid"
+          python3 - <<'PY'
+          import base64,os,pathlib
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])
+          (d/'review').mkdir()
+          for line in (d/'render.out').read_text().splitlines():
+              if line.startswith("RENDER "):
+                  _,name,b64=line.split()
+                  assert name in ['access','connected','mail']
+                  (d/'review'/(name+'.png')).write_bytes(base64.b64decode(b64))
+          assert len(list((d/'review').glob('*.png')))==3
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/review
+          name: Mac-settings

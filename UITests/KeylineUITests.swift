@@ -21,6 +21,12 @@ final class KeylineUITests: XCTestCase {
         }
         openSettings()
         capture("Keyline-iPhone-Settings")
+        tapSettingsButton("settings-personal")
+        for name in ["Calendar", "Contacts", "Reminders"] {
+            XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
+        }
+        capture("Keyline-iPhone-Apple-Sources")
+        tapSettingsButton("settings-back")
         tapSettingsButton("settings-files")
         XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Add Folder"].waitForExistence(timeout: 8))

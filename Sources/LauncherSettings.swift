@@ -1,5 +1,6 @@
 import SwiftUI
 import EventKit
+import Contacts
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -281,24 +282,24 @@ struct LauncherSettings: View {
     }
 
     private var personal: some View {
-        Section("Apple sources") {
-            if model.calendarAccess == .fullAccess {
-                Label("\(model.calendarCount.formatted()) calendar events indexed", systemImage: "calendar")
+        let events = model.calendarAccess
+        let people = CNContactStore.authorizationStatus(for: .contacts)
+        let reminders = EKEventStore.authorizationStatus(for: .reminder)
+        return Section("Apple sources") {
+            AppleSourceRow(name: "Calendar", icon: "calendar", pane: "Calendars",
+                           count: events == .fullAccess ? model.calendarCount : nil,
+                           denied: events == .denied || events == .writeOnly, restricted: events == .restricted) {
+                await model.enableCalendar()
             }
-            CalendarControls(model: model)
-            if model.contactsAllowed {
-                Label("\(model.contactsCount.formatted()) contacts indexed", systemImage: "person.crop.circle")
-            } else {
-                Button("Allow Contacts access", systemImage: "person.crop.circle") {
-                    Task { await model.enableContacts() }
-                }
+            AppleSourceRow(name: "Contacts", icon: "person.crop.circle", pane: "Contacts",
+                           count: model.contactsAllowed ? model.contactsCount : nil,
+                           denied: people == .denied, restricted: people == .restricted) {
+                await model.enableContacts()
             }
-            if model.remindersAllowed {
-                Label("\(model.remindersCount.formatted()) open reminders indexed", systemImage: "checklist")
-            } else {
-                Button("Allow Reminders access", systemImage: "checklist") {
-                    Task { await model.enableReminders() }
-                }
+            AppleSourceRow(name: "Reminders", icon: "checklist", pane: "Reminders",
+                           count: model.remindersAllowed ? model.remindersCount : nil,
+                           denied: reminders == .denied, restricted: reminders == .restricted) {
+                await model.enableReminders()
             }
         }
     }
@@ -892,7 +893,7 @@ private struct AppleMailSettings: View {
                 if let issue = model.appleMailIssue {
                     Text(issue.localizedDescription).foregroundStyle(.secondary)
                 }
-                if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable {
+                if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable || issue == .unavailable {
                     if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                         Link("Open Full Disk Access settings", destination: settings)
                     }
@@ -911,7 +912,52 @@ private struct AppleMailSettings: View {
 }
 #endif
 
-/// The filter and Settings use the same consent and refresh actions.
+private struct AppleSourceRow: View {
+    let name: String
+    let icon: String
+    let pane: String
+    let count: Int?
+    let denied: Bool
+    let restricted: Bool
+    let request: @MainActor () async -> Void
+    @State private var requesting = false
+
+    private var settingsURL: URL? {
+        #if os(macOS)
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")
+        #else
+        URL(string: UIApplication.openSettingsURLString)
+        #endif
+    }
+
+    var body: some View {
+        LabeledContent {
+            if let count {
+                Text("\(count.formatted()) indexed").foregroundStyle(.secondary).monospacedDigit()
+            } else if restricted {
+                Text("Restricted").foregroundStyle(.secondary)
+            } else if denied, let url = settingsURL {
+                Link("Open Settings", destination: url)
+                    .accessibilityLabel("Open \(name) settings")
+            } else {
+                Button("Allow access") {
+                    requesting = true
+                    Task {
+                        await request()
+                        requesting = false
+                    }
+                }
+                .disabled(requesting)
+                .accessibilityLabel("Allow \(name) access")
+                .accessibilityIdentifier("allow-\(name)")
+            }
+        } label: {
+            Label(name, systemImage: icon)
+        }
+    }
+}
+
+/// The empty Calendar filter also needs a way to refresh an authorized calendar.
 struct CalendarControls: View {
     @ObservedObject var model: LauncherModel
     @State private var requesting = false
