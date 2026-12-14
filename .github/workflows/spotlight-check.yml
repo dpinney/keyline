@@ -1,36 +1,54 @@
-name: Reproduce Keyline 0.6.4 Spotlight crash
+name: Verify macOS Spotlight predicate behavior
 on:
   push:
     branches: [diagnostics/spotlight-064]
 permissions:
   contents: read
 jobs:
-  reproduce:
+  probe:
     runs-on: macos-26
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-      - name: Exercise the released search implementation on macOS
+      - name: Submit each shape to NSMetadataQuery in a separate process
         run: |
           cat > "$RUNNER_TEMP/Probe.swift" <<'SWIFT'
           import Foundation
-          @main struct SpotlightProbe {
-              @MainActor static func main() async throws {
-                  let service = SpotlightFileSearch()
-                  let result = try await service.search("keylineprobe", fullText: false)
-                  print("Query returned", result.items.count, "rows")
-              }
+          let mode = CommandLine.arguments[1]
+          let term = mode == "special" ? #"de\"mo\\\*\?\'"# : "probe"
+          let k = NSMetadataItemFSNameKey
+          let leaf = NSPredicate(format: "%K LIKE[cd] %@", k, "*" + term + "*")
+          let basic = NSPredicate(format: "%K CONTAINS[cd] %@", k, term)
+          let list = ["one", "two", "three", "four"].map { NSPredicate(format: "%K LIKE[cd] %@", k, "*" + $0 + "*") }
+          let query = NSMetadataQuery()
+          let predicate: NSPredicate
+          switch mode {
+          case "contains": predicate = basic
+          case "single": predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [leaf])
+          case "multi": predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [basic,basic])
+          case "all": predicate = NSCompoundPredicate(andPredicateWithSubpredicates: list)
+          case "or": predicate = NSCompoundPredicate(orPredicateWithSubpredicates: list)
+          case "binary": predicate = list.reduce(leaf) { NSCompoundPredicate(orPredicateWithSubpredicates: [$0, $1]) }
+          case "body": predicate = NSPredicate(format: "%K LIKE[cd] %@", "kMDItemTextContent", "*probe*")
+          case "literal":
+            for (name, text, _) in [("question","test?","#"),("star","test*","#"),("path","test\\","#")] {
+              let escape = "*test\\" + text.suffix(1) + "*"
+              let pred = NSPredicate(format:"%K LIKE[cd] %@",k,escape)
+              print("Literal",name,escape,pred.evaluate(with:[k:text]),pred.evaluate(with:[k:"testX"]))
+            }
+            predicate = leaf
+          default: predicate = leaf
           }
+          query.predicate = predicate
+          query.searchScopes = [NSMetadataQueryLocalComputerScope]
+          query.operationQueue = .main
+          print("Started",query.start())
+          query.stop()
           SWIFT
-          swiftc -parse-as-library -O Sources/CoreModels.swift Sources/SearchIndex.swift Sources/SpotlightFileSearch.swift "$RUNNER_TEMP/Probe.swift" -o "$RUNNER_TEMP/Probe"
+          swiftc "$RUNNER_TEMP/Probe.swift" -o "$RUNNER_TEMP/Probe"
           ulimit -c 0
-          set +e
-          "$RUNNER_TEMP/Probe" > "$RUNNER_TEMP/baseline.log" 2>&1
-          status=$?
-          set -e
-          echo "Release 0.6.4 query exit status $status"
-          head -c 2400 "$RUNNER_TEMP/baseline.log"
-          echo
-          if [[ $status != 0 ]]; then
-            grep -E 'NSInvalidArgumentException|Unknown type of NSComparisonPredicate|NSMetadataQuery' "$RUNNER_TEMP/baseline.log" | head -10
-          fi
+          for shape in single contains multi like all or binary special body literal; do
+            status=0
+            "$RUNNER_TEMP/Probe" "$shape" > "$RUNNER_TEMP/probe.log" 2>&1 || status=$?
+            echo "Case $shape exit status $status"
+            head -n 3 "$RUNNER_TEMP/probe.log"
+          done
