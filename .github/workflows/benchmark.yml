@@ -1,0 +1,24 @@
+name: Compare local Keyline search on one Mac
+on:
+  push:
+    branches: [diagnostics/native-speed-066]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compile the same benchmark against each engine
+        run: |
+          git show 38c103b0042d47d2ba44f3aee7134fbef522843f:Sources/SearchIndex.swift > "$RUNNER_TEMP/Previous.swift"
+          swiftc -O Sources/CoreModels.swift "$RUNNER_TEMP/Previous.swift" script/benchmark_search.swift -o "$RUNNER_TEMP/before"
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/after"
+          for engine in before after after before; do
+            echo "Testing $engine"
+            "$RUNNER_TEMP/$engine"
+          done

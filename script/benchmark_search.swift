@@ -20,15 +20,18 @@ struct Benchmark {
         precondition(index.search("ar", usage: usage).first == rows[49_999])
         var times = [Double]()
         var matches = 0
+        var timed = [String: [Double]]()
         for _ in 0..<12 {
             for key in keys {
                 let before = DispatchTime.now().uptimeNanoseconds
                 let result = index.search(key, usage: usage)
                 times.append(Double(DispatchTime.now().uptimeNanoseconds - before) / 1_000_000)
+                timed[key, default: []].append(times.last!)
                 matches += result.count
             }
         }
         times.sort()
+        for k in keys { print("Timing", k, timed[k]!.sorted()[6]) }
         print(String(format: "Keyline benchmark | %d titles | build %.2f s | %d queries | median %.2f ms | p95 %.2f ms | %d matches",
                      rows.count, build, times.count, times[times.count / 2], times[times.count * 95 / 100], matches))
     }

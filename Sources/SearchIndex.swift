@@ -171,21 +171,30 @@ struct SearchIndex: Sendable {
     private struct Entry: Sendable {
         let item: SearchItem
         let sortTitle: String
-        let words: [[UInt32]]
+        let wordOffsets: [Int]
         let compact: [UInt32]
         let initials: [UInt32]
-        let asciiMask: UInt64
+        let titleMask: UInt64
         let keywords: [[UInt32]]?
 
         init(_ item: SearchItem) {
             self.item = item
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
-            words = normalized.map(SearchText.scalars)
-            let letters = words.flatMap { $0 }
+            // Store each scalar once, with the position of its word. Avoid
+            // one heap allocation per word in large Drive and Safari indexes.
+            var letters: [UInt32] = []
+            var offsets: [Int] = []
+            letters.reserveCapacity(sortTitle.utf8.count)
+            offsets.reserveCapacity(normalized.count)
+            for word in normalized {
+                offsets.append(letters.count)
+                for scalar in word.unicodeScalars { letters.append(scalar.value) }
+            }
+            wordOffsets = offsets
             compact = letters
-            initials = words.compactMap(\.first)
-            asciiMask = SearchText.asciiMask(of: letters)
+            initials = offsets.map { letters[$0] }
+            titleMask = SearchText.mask(of: letters)
             keywords = item.keywords?.compactMap { field in
                 let value = SearchText.scalars(SearchText.words(field).joined())
                 return value.isEmpty ? nil : value
@@ -216,10 +225,19 @@ struct SearchIndex: Sendable {
         }
     }
 
+    // Keep a compact, contiguous rejection filter. Most keystrokes can
+    // eliminate nearly all rows without touching strings, URLs or word arrays.
+    private struct Filter: Sendable {
+        let mask: UInt64
+        let source: SearchSource
+        let keywords: Bool
+    }
+
+    private let filters: [Filter]
     private let entries: [Entry]
     private let offsetsByID: [String: Int]
     // An entry can only be a strong match if a word starts with the first query scalar.
-    // Keep sorted offsets for the common one- and two-key case on large indexes.
+    // Offsets are sorted and unique even when several words start with the same letter.
     private let wordStarts: [UInt32: [Int]]
 
     var count: Int { entries.count }
@@ -248,14 +266,18 @@ struct SearchIndex: Sendable {
         var offsets: [String: Int] = [:]
         offsets.reserveCapacity(sorted.count)
         var starts: [UInt32: [Int]] = [:]
+        var filters: [Filter] = []
+        filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
             offsets[entry.item.id] = offset
+            filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil))
             if sorted.count >= 512 {
                 for scalar in entry.initials where starts[scalar]?.last != offset {
                     starts[scalar, default: []].append(offset)
                 }
             }
         }
+        self.filters = filters
         offsetsByID = offsets
         wordStarts = starts
     }
@@ -287,7 +309,8 @@ struct SearchIndex: Sendable {
         limit: Int = 32,
         fullText: Bool = false,
         contentMatches: [SearchItem] = [],
-        indexedTitleMatches: [SearchItem] = []
+        indexedTitleMatches: [SearchItem] = [],
+        rescoring base: [SearchItem]? = nil
     ) -> [SearchItem] {
         guard limit > 0 else { return [] }
         let words = SearchText.words(query).map(SearchText.scalars)
@@ -303,29 +326,32 @@ struct SearchIndex: Sendable {
         let additional = provided.compactMap { item in
             offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
         }.sorted { $0.precedes($1) }
-        let queryMask = SearchText.asciiMask(of: compact)
+        let queryMask = SearchText.mask(of: compact)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
+        let scopedOffset = scopedID.flatMap { offsetsByID[$0] }
+        let globalOffset = globalID.flatMap { offsetsByID[$0] }
         var results: [RankedEntry] = []
         results.reserveCapacity(min(limit, entries.count + additional.count))
 
+        @inline(__always)
         func consider(_ entry: Entry, at index: Int) {
             if let source, entry.item.source != source { return }
             let match: (tier: MatchTier, quality: Int)?
-            if entry.item.id == scopedID {
+            if index == scopedOffset || (index >= entries.count && entry.item.id == scopedID) {
                 match = (.preference, 0)
-            } else if entry.item.id == globalID {
+            } else if index == globalOffset || (index >= entries.count && entry.item.id == globalID) {
                 match = (.globalPreference, 0)
             } else if !literal.isEmpty, entry.item.title.contains(literal) {
                 match = (entry.item.title == literal ? .exact : .strong, 0)
-            } else if !compact.isEmpty, entry.asciiMask & queryMask == queryMask,
+            } else if !compact.isEmpty, entry.titleMask & queryMask == queryMask,
                       let titleMatch = Self.match(entry, words: words, compact: compact) {
                 match = titleMatch
-            } else if indexedTitleIDs.contains(entry.item.id) {
+            } else if !indexedTitleIDs.isEmpty, indexedTitleIDs.contains(entry.item.id) {
                 match = (.indexedTitle, 0)
             } else if fullText, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
                 match = keywordMatch
-            } else if fullText, contentIDs.contains(entry.item.id) {
+            } else if !contentIDs.isEmpty, contentIDs.contains(entry.item.id) {
                 match = (.content, 0)
             } else {
                 match = nil
@@ -343,30 +369,48 @@ struct SearchIndex: Sendable {
             if results.count == limit { results.removeLast() }
             results.insert(candidate, at: insertion)
         }
-        // Probe word starts first. If strong hits fill the window, only a learned
-        // target outside this bucket can still beat the cutoff (e.g. after a rename).
-        // Narrow searches fall back to the complete ranking, including fuzzy matches.
-        if limit <= 128, compact.count <= 2, let first = compact.first,
-           let offsets = wordStarts[first], offsets.count >= limit {
-            for offset in offsets { consider(entries[offset], at: offset) }
-            if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
-                for id in Set([scopedID, globalID].compactMap({ $0 })) {
-                    if let offset = offsetsByID[id], !entries[offset].initials.contains(first) {
-                        consider(entries[offset], at: offset)
-                    }
+        // Late results can promote an existing row, including one that was
+        // missing from the title matches. Unaffected rows below the original
+        // cutoff cannot move up, so only rescore the winners and changed IDs.
+        if let base {
+            var offsets = Set<Int>()
+            for row in base + provided {
+                if let offset = offsetsByID[row.id], offsets.insert(offset).inserted {
+                    consider(entries[offset], at: offset)
                 }
-            } else {
-                // The bucket is sorted and unique. Visit only the gaps so a rare
-                // combination (e.g. "mz") never scores any entry twice.
-                var next = 0
-                for offset in offsets {
-                    for index in next..<offset { consider(entries[index], at: index) }
-                    next = offset + 1
-                }
-                for index in next..<entries.count { consider(entries[index], at: index) }
             }
         } else {
-            for index in entries.indices { consider(entries[index], at: index) }
+            let hasExternal = !provided.isEmpty
+            @inline(__always)
+            func visit(_ index: Int) {
+                let filter = filters[index]
+                if let source, filter.source != source { return }
+                if filter.mask & queryMask != queryMask, !(fullText && filter.keywords),
+                   index != scopedOffset, index != globalOffset, !hasExternal { return }
+                consider(entries[index], at: index)
+            }
+
+            // Strong matches always start at a word boundary. Only a learned
+            // target outside that bucket can beat a full window of strong hits.
+            if limit <= 128, let first = compact.first,
+               let offsets = wordStarts[first], offsets.count >= limit {
+                for offset in offsets { visit(offset) }
+                if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
+                    for offset in Set([scopedOffset, globalOffset].compactMap({ $0 }))
+                        where !entries[offset].initials.contains(first) {
+                        visit(offset)
+                    }
+                } else {
+                    var next = 0
+                    for offset in offsets {
+                        for index in next..<offset { visit(index) }
+                        next = offset + 1
+                    }
+                    for index in next..<entries.count { visit(index) }
+                }
+            } else {
+                for index in entries.indices { visit(index) }
+            }
         }
         // Spotlight and remote body matches form a small second index. Keep the
         // main one in place instead of copying every row on each partial response.
@@ -426,7 +470,11 @@ struct SearchIndex: Sendable {
         }
 
         var nextWord = 0
-        for word in entry.words where word.starts(with: words[nextWord]) {
+        for (position, start) in entry.wordOffsets.enumerated() {
+            let queryWord = words[nextWord]
+            let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
+            guard queryWord.count <= end - start, entry.compact[start] == queryWord[0],
+                  entry.compact[start..<end].starts(with: queryWord) else { continue }
             nextWord += 1
             if nextWord == words.count { return (.strong, 300 - extra) }
         }
@@ -484,13 +532,14 @@ private enum SearchText {
         text.unicodeScalars.map(\.value)
     }
 
-    static func asciiMask(of letters: [UInt32]) -> UInt64 {
+    static func mask(of letters: [UInt32]) -> UInt64 {
         var mask: UInt64 = 0
         for letter in letters {
             switch letter {
             case 97...122: mask |= 1 << (letter - 97)
             case 48...57: mask |= 1 << (letter - 48 + 26)
-            default: continue
+            // Collisions only cause an extra comparison, never a missed title.
+            default: mask |= 1 << (36 + (letter % 28))
             }
         }
         return mask
@@ -526,5 +575,40 @@ private enum SearchText {
 
     private static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
+    }
+}
+
+/// The launcher always displays 32 global matches. Keep only those base
+/// results, never remote responses or a second copy of the full catalog.
+struct LauncherRanking {
+    private struct Key: Hashable {
+        let text: String
+        let source: SearchSource?
+        let fullText: Bool
+    }
+
+    var index = SearchIndex(items: []) { didSet { recent.removeAll(keepingCapacity: true) } }
+    var usage = SearchUsage() { didSet { recent.removeAll(keepingCapacity: true) } }
+    private var recent: [(key: Key, rows: [SearchItem])] = []
+
+    mutating func search(
+        _ query: String, source: SearchSource? = nil, fullText: Bool = false,
+        contentMatches: [SearchItem] = [], indexedTitleMatches: [SearchItem] = []
+    ) -> [SearchItem] {
+        let key = Key(text: query, source: source, fullText: fullText)
+        let base: [SearchItem]
+        if let hit = recent.last(where: { $0.key == key }) {
+            base = hit.rows
+        } else {
+            base = index.search(query, usage: usage, source: source, fullText: fullText)
+            if query.utf8.count <= 256 {
+                if recent.count == 24 { recent.removeFirst() }
+                recent.append((key, base))
+            }
+        }
+        guard !indexedTitleMatches.isEmpty || (fullText && !contentMatches.isEmpty) else { return base }
+        return index.search(query, usage: usage, source: source, fullText: fullText,
+                            contentMatches: contentMatches, indexedTitleMatches: indexedTitleMatches,
+                            rescoring: base)
     }
 }
