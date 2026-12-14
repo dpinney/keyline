@@ -401,7 +401,7 @@ struct LauncherView: View {
     private var fileOnboarding: some View {
         setupCard("Search Files", icon: "folder") {
             #if os(macOS)
-            Text("Add a folder for browsing and Quick Look. Spotlight already searches this Mac.")
+            Text("Index a folder’s filenames for search, browsing and Quick Look.")
                 .foregroundStyle(.secondary)
             #else
             Text("Choose a folder from Files, or pin individual documents from any provider the picker offers.")
@@ -711,7 +711,7 @@ struct LauncherView: View {
             } else if model.source == .files && !model.hasQuery {
                 #if os(macOS)
                 Text("Search this Mac").font(.headline)
-                Text("Type a filename to search Spotlight.").foregroundStyle(.secondary)
+                Text("Search by name or initials. Add a folder to include files Spotlight misses.").foregroundStyle(.secondary)
                 #else
                 if model.folderBusy {
                     ProgressView("Reading filenames…")
@@ -758,8 +758,20 @@ struct LauncherView: View {
                 if model.driveBusy {
                     ProgressView("Connecting Google Drive…")
                 } else {
+                    #if os(macOS)
+                    if model.folderBusy && model.hasFileGrants {
+                        ProgressView("Reading local Drive titles…").controlSize(.small)
+                    } else {
+                        Text(model.hasQuery ? "No matching local Drive titles" : "Search Google Drive for desktop")
+                            .font(.headline)
+                        Text("Add My Drive in Finder to search local titles, or connect Google to include cloud-only files.")
+                            .foregroundStyle(.secondary)
+                        Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
+                    }
+                    #else
                     Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
                         .foregroundStyle(.secondary)
+                    #endif
                     Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
                         .buttonStyle(.borderedProminent)
                 }

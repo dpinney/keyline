@@ -59,6 +59,9 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var pinnedFiles: [SearchItem] = []
     @Published private(set) var folderBusy = false
     @Published private(set) var folderCount = 0
+    #if os(macOS)
+    @Published private(set) var localDriveCount: Int?
+    #endif
     @Published private(set) var showingCachedFiles = false
     @Published private(set) var initialLoad = true
     @Published private(set) var launchRequest = 0
@@ -81,10 +84,8 @@ final class LauncherModel: ObservableObject {
     private let pins = PinnedFiles()
     private var folderRevision = 0
     private var folderScan: Task<[SearchItem], Error>?
-    #if os(iOS)
     private let folderCache = FolderTitleCache()
     private var folderIndex: Task<SearchIndex, Never>?
-    #endif
     private let mail = MailSource()
     private let safari = SafariHistorySource()
     #if os(iOS)
@@ -129,14 +130,12 @@ final class LauncherModel: ObservableObject {
     private var appRefreshRevision = 0
     private var folderItems: [SearchItem] = [] {
         didSet {
-            #if os(iOS)
             let items = folderItems
             folderCount = items.count
             folderIndex?.cancel()
             folderIndex = items.isEmpty ? nil : Task.detached(priority: .userInitiated) {
                 SearchIndex(items: items)
             }
-            #endif
         }
     }
     private var ranking = LauncherRanking()
@@ -271,7 +270,13 @@ final class LauncherModel: ObservableObject {
         guard ready, !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
-        if folderRefreshedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
+        #if os(macOS)
+        // Refocusing the launcher must never restart a long provider scan.
+        let interval: TimeInterval = 300
+        #else
+        let interval: TimeInterval = 60
+        #endif
+        if !folderBusy && (folderRefreshedAt.map { Date().timeIntervalSince($0) > interval } ?? true) {
             await refreshAppleSources()
         } else if contactsAllowed != contacts.canRead || remindersAllowed != (reminders.status == .fullAccess) {
             await refreshPersonalSources()
@@ -442,7 +447,7 @@ final class LauncherModel: ObservableObject {
         guard force || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
         driveBusy = true
         defer { driveBusy = false }
-        await syncDrive()
+        await syncDrive(forceFullScan: force)
     }
 
     func connectMail(username: String, appPassword: String) async -> Bool {
@@ -787,10 +792,11 @@ final class LauncherModel: ObservableObject {
                 folderItems.removeAll { FolderCatalog.grantID(for: $0) == grant }
                 #if os(iOS)
                 await localText.clear()
-                try? await folderCache.replace(with: folderItems, revision: folderRevision)
                 #else
+                localDriveCount = nil
                 scheduleSpotlight()
                 #endif
+                try? await folderCache.replace(with: folderItems, revision: folderRevision)
                 refreshFullText(for: .files)
                 await rebuild()
                 await reloadFolders()
@@ -1194,7 +1200,6 @@ final class LauncherModel: ObservableObject {
         let roots = await folders.roots()
         guard revision == folderRevision else { return }
         folderRoots = roots
-        #if os(iOS)
         if restoreCache {
             let saved = await folderCache.load(grants: await folders.grantIDs())
             guard revision == folderRevision else { return }
@@ -1206,48 +1211,49 @@ final class LauncherModel: ObservableObject {
                 guard revision == folderRevision else { return }
             }
         }
-        #endif
-        let scan = Task { [folders] in
-            #if os(macOS)
-            return try await folders.scan(writableFoldersOnly: true)
-            #else
-            return try await folders.scan()
-            #endif
-        }
+        let scan = Task { [folders] in try await folders.scan() }
         folderScan = scan
         do {
             let fresh = try await scan.value
             let warning = await folders.scanWarning
             let updatedRoots = await folders.roots()
-            #if os(iOS)
+            #if os(macOS)
+            let localCount = await folders.localDriveCount
+            let limit = FolderCatalog.macScanLimit
+            #else
+            let limit = FolderCatalog.scanLimit
+            #endif
             let unavailable = await folders.unavailablePaths
             let previous = folderItems
-            let merged = await Task.detached(priority: .userInitiated) {
-                FolderCatalog.merging(fresh, cached: previous, unavailablePaths: unavailable)
+            let (merged, changed) = await Task.detached(priority: .userInitiated) {
+                let rows = FolderCatalog.merging(fresh, cached: previous, unavailablePaths: unavailable,
+                                                 limit: limit)
+                return (rows, rows != previous)
             }.value
-            #else
-            let merged = fresh
-            #endif
             guard revision == folderRevision else { return }
             folderRoots = updatedRoots
             folderWarning = warning
-            #if os(iOS)
-            showingCachedFiles = merged.count > fresh.count
+            #if os(macOS)
+            localDriveCount = localCount
             #endif
-            if merged != folderItems {
+            showingCachedFiles = merged.count > fresh.count
+            if changed {
                 folderItems = merged
                 #if os(iOS)
                 refreshFullText(for: .files)
+                #endif
+                // Indexing and cache encoding can run concurrently. Never hold
+                // back fresh search results on a cache write.
+                async let update: Void = rebuild()
                 do {
                     try await folderCache.replace(with: merged, revision: revision)
                 } catch {
-                    folderWarning = "Couldn’t save the file list for offline search."
+                    if revision == folderRevision {
+                        folderWarning = [warning, "Couldn’t save the file list for offline search."]
+                            .compactMap { $0 }.joined(separator: " ")
+                    }
                 }
-                await rebuild()
-                #else
-                // On Mac these are only Send To destinations, not search rows.
-                if !isGlobalSearch { await refreshBrowsePage() }
-                #endif
+                await update
             } else if !isGlobalSearch {
                 await refreshBrowsePage()
             }
@@ -1330,7 +1336,7 @@ final class LauncherModel: ObservableObject {
         await rebuild()
     }
 
-    private func syncDrive() async {
+    private func syncDrive(forceFullScan: Bool = false) async {
         guard let account else { return }
         do {
             driveMessage = nil
@@ -1340,7 +1346,8 @@ final class LauncherModel: ObservableObject {
             }
             let snapshot = try await auth.withAccessToken(for: account.id) { [drive] token in
                 try await drive.sync(previous: previous, accessToken: token,
-                                     expectedPermissionID: account.permissionID, firstPage: reportFirstPage)
+                                     expectedPermissionID: account.permissionID,
+                                     forceFullScan: forceFullScan, firstPage: reportFirstPage)
             }
             guard self.account?.id == account.id else { return }
             refreshedAt = Date()
@@ -1557,18 +1564,14 @@ final class LauncherModel: ObservableObject {
         let revision = buildRevision
         let currentDrive = driveIndex
         let currentSafari = safariIndex
-        #if os(iOS)
         let currentFiles = folderIndex
-        #endif
         let localItems = calendarItems + contactItems + reminderItems + appItems + pinnedFiles
             + mailItems + (showExamples ? KeylineExamples.items : [])
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
         if let history = await currentSafari?.value { reusable.append(history) }
-        #if os(iOS)
         if let files = await currentFiles?.value { reusable.append(files) }
-        #endif
         guard revision == buildRevision else { return }
         let rebuilt = await Task.detached(priority: .userInitiated) { [reusable] in
             SearchIndex(items: localItems, reusing: reusable)

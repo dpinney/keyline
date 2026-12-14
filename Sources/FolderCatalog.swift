@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import Darwin
+#endif
 #if canImport(FileProvider)
 import FileProvider
 #endif
@@ -10,13 +13,21 @@ enum FolderCatalog {
         let path: String
         let pathComponents: [String]
         let isFolder: Bool
+        var desktopDrive = false
 
         func item(grant: UUID, rootName: String) -> SearchItem {
-            SearchItem(
+            var parents = [rootName] + pathComponents.dropLast()
+            #if os(macOS)
+            if desktopDrive, let start = parents.firstIndex(where: FolderCatalog.isDriveAccount) {
+                parents.removeFirst(start)
+            }
+            #endif
+            return SearchItem(
                 id: "file:\(grant.uuidString):\(pathComponents.joined(separator: "/"))",
                 title: pathComponents.last ?? rootName,
-                detail: ([rootName] + pathComponents.dropLast()).joined(separator: " / "),
-                url: nil, source: .files, icon: isFolder ? "folder" : "doc"
+                detail: parents.joined(separator: " / "),
+                url: nil, source: .files, icon: isFolder ? "folder" : "doc",
+                desktopDrive: desktopDrive ? true : nil
             )
         }
     }
@@ -28,6 +39,9 @@ enum FolderCatalog {
         var truncated = false
         var partial = false
         var unavailable = UnavailablePaths()
+        #if os(macOS)
+        var coveredRoots: Set<String> = []
+        #endif
     }
 
     // A file metadata error only covers that item. An enumeration failure can
@@ -50,6 +64,15 @@ enum FolderCatalog {
             for separator in path.indices where path[separator] == "/" {
                 subtrees.remove(String(path[..<separator]))
             }
+        }
+
+        mutating func include(_ other: Self, under prefix: String) {
+            func path(_ suffix: String) -> String {
+                if prefix.isEmpty { return suffix }
+                return suffix.isEmpty ? prefix : prefix + "/" + suffix
+            }
+            for item in other.items { items.insert(path(item)) }
+            for subtree in other.subtrees { subtrees.insert(path(subtree)) }
         }
 
         func contains(_ path: String) -> Bool {
@@ -78,7 +101,8 @@ enum FolderCatalog {
     }
 
     static func merging(
-        _ fresh: [SearchItem], cached: [SearchItem], unavailablePaths: [UUID: UnavailablePaths]
+        _ fresh: [SearchItem], cached: [SearchItem], unavailablePaths: [UUID: UnavailablePaths],
+        limit: Int = scanLimit
     ) -> [SearchItem] {
         guard !unavailablePaths.isEmpty, !cached.isEmpty else { return fresh }
         var seen = Set(fresh.map(\.id))
@@ -89,7 +113,7 @@ enum FolderCatalog {
         return fresh + cached.filter { row in
             guard row.source == .files, row.url == nil, row.keywords == nil,
                   let (grant, path) = location(row.id), unavailablePaths[grant]?.contains(path) == true,
-                  path.isEmpty || counts[grant, default: 0] < scanLimit,
+                  path.isEmpty || counts[grant, default: 0] < limit,
                   seen.insert(row.id).inserted else { return false }
             if !path.isEmpty { counts[grant, default: 0] += 1 }
             return true
@@ -235,3 +259,113 @@ enum FolderCatalog {
         return scan
     }
 }
+
+#if os(macOS)
+extension FolderCatalog {
+    static let macScanLimit = 100_000
+
+    // A sandboxed app's homeDirectoryForCurrentUser points into its container.
+    // Get the account's actual home for path comparison only. All enumeration
+    // is rooted at a user-selected URL with an active security-scoped bookmark.
+    static var accountHome: URL {
+        var record = passwd()
+        var match: UnsafeMutablePointer<passwd>?
+        var buffer = [CChar](repeating: 0, count: 16_384)
+        let path: String? = buffer.withUnsafeMutableBufferPointer { bytes in
+            guard getpwuid_r(getuid(), &record, bytes.baseAddress!, bytes.count, &match) == 0,
+                  match != nil, let home = record.pw_dir else { return nil }
+            return String(cString: home)
+        }
+        return URL(fileURLWithPath: path ?? "/Users/" + NSUserName(), isDirectory: true)
+    }
+
+    private static func isDriveAccount(_ name: String) -> Bool {
+        let key = name.lowercased().replacingOccurrences(of: " ", with: "")
+        return key == "googledrive" || key.hasPrefix("googledrive-")
+    }
+
+    // Spotlight covers ordinary files on broad grants. Jump straight to the
+    // provider directory, including when Finder hides the Library ancestor.
+    // Never walk the whole startup disk, the Users tree or the home directory.
+    static func macTargets(in root: URL, home: URL) throws -> [URL] {
+        let manager = FileManager.default
+        let storage = home.appendingPathComponent("Library/CloudStorage", isDirectory: true)
+        guard let relative = relativePath(at: storage, in: root) else {
+            let parts = root.standardizedFileURL.pathComponents
+            guard parts.count > 2, !(parts.count == 3 && parts[1] == "Users") else { return [] }
+            return [root]
+        }
+        let directory = relative.isEmpty ? root : root.appendingPathComponent(relative, isDirectory: true)
+        let canonical = root.resolvingSymlinksInPath()
+        let expected = relative.isEmpty ? canonical : canonical.appendingPathComponent(relative, isDirectory: true)
+        guard directory.resolvingSymlinksInPath().standardizedFileURL.path == expected.standardizedFileURL.path
+        else { throw CocoaError(.fileReadNoPermission) }
+        let entries: [URL]
+        do {
+            entries = try manager.contentsOfDirectory(at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
+        }
+        return try entries.compactMap { url -> URL? in
+            let name = url.lastPathComponent
+            // A direct CloudStorage grant also covers its other provider folders.
+            guard isDriveAccount(name) || (relative.isEmpty && !name.hasPrefix(".")) else { return nil }
+            let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            guard info.isDirectory == true, info.isSymbolicLink != true else { return nil }
+            // Directory enumeration can rewrite a parent (/var to /private/var).
+            // Keep the spelling and security scope of the original grant.
+            return directory.appendingPathComponent(name, isDirectory: true)
+        }.sorted { $0.path < $1.path }
+    }
+
+    static func macScan(
+        in root: URL, home: URL, excluding covered: Set<String>,
+        read: (URL, Int) throws -> Scan
+    ) throws -> Scan {
+        try Task.checkCancellation()
+        var result = Scan()
+        let targets = try macTargets(in: root, home: home)
+        for target in targets {
+            try Task.checkCancellation()
+            let key = target.standardizedFileURL.path
+            guard !covered.contains(where: { key == $0 || key.hasPrefix($0 + "/") }),
+                  let relative = relativePath(at: target, in: root) else { continue }
+            let prefix = relative.split(separator: "/").map(String.init)
+            let drive = target.pathComponents.contains(where: isDriveAccount)
+            do {
+                let scan = try read(target, drive ? macScanLimit : scanLimit)
+                try Task.checkCancellation()
+                if !scan.partial && !scan.truncated { result.coveredRoots.insert(key) }
+                if prefix.isEmpty {
+                    result.entries = scan.entries
+                    if drive {
+                        for index in result.entries.indices { result.entries[index].desktopDrive = true }
+                    }
+                    result.truncated = scan.truncated
+                    result.partial = scan.partial
+                    result.unavailable = scan.unavailable
+                    return result
+                }
+                result.entries.append(Entry(path: key, pathComponents: prefix, isFolder: true, desktopDrive: drive))
+                for file in scan.entries {
+                    try Task.checkCancellation()
+                    result.entries.append(Entry(path: file.path, pathComponents: prefix + file.pathComponents,
+                                                isFolder: file.isFolder, desktopDrive: drive))
+                }
+                result.truncated = result.truncated || scan.truncated
+                result.partial = result.partial || scan.partial
+                result.unavailable.include(scan.unavailable, under: relative)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // One offline account must not suppress the other accounts.
+                if prefix.isEmpty { throw error }
+                result.partial = true
+                if isTransient(error) { result.unavailable.record(relative, subtree: true) }
+            }
+        }
+        return result
+    }
+}
+#endif

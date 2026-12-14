@@ -74,6 +74,39 @@ private struct LauncherLifecycle: ViewModifier {
     let show: () -> Void
 
     #if os(macOS)
+    // This runs only in the disposable build environment. A local fixture
+    // must be searchable and resolvable with no Drive login or Spotlight hit.
+    @MainActor
+    private func verifyLocalDrive() async throws {
+        guard !model.hasFileGrants, model.account == nil else { throw CocoaError(.fileWriteFileExists) }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GoogleDrive-Keyline-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("My Drive/Reports", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = folder.appendingPathComponent("Quasar Fixture #maybee.gdoc")
+        try Data().write(to: file)
+        await model.addFolder(root)
+        guard let grant = model.folderRoots.first, model.localDriveCount == 3 else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        model.source = .drive
+        model.query = "quasar"
+        guard let row = model.selected, row.desktopDrive == true, row.title == file.lastPathComponent,
+              model.results.count == 1 else { throw CocoaError(.fileReadUnknown) }
+        let resolved = try await model.file(row)
+        guard resolved.fileURL.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        model.source = .files
+        guard model.selected?.id == row.id else { throw CocoaError(.fileReadCorruptFile) }
+        model.source = .drive
+        await model.forget(grant)
+        guard model.results.isEmpty, !model.hasFileGrants else { throw CocoaError(.fileWriteUnknown) }
+        model.reset()
+        FileHandle.standardOutput.write(Data("Keyline local Drive checks passed\n".utf8))
+    }
+
     // CI drives the actual launcher in the unzipped release, without UI scripting
     // permissions. Only report completion, never log matches or user paths.
     @MainActor
@@ -104,6 +137,14 @@ private struct LauncherLifecycle: ViewModifier {
                 await model.start()
                 #if os(macOS)
                 if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
+                    if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+                        do { try await verifyLocalDrive() }
+                        catch {
+                            let code = (error as NSError).code
+                            FileHandle.standardError.write(Data("Local Drive check failed (\(code))\n".utf8))
+                            return
+                        }
+                    }
                     await verifySpotlight()
                 }
                 #endif

@@ -155,4 +155,145 @@ final class FolderCatalogTests: XCTestCase {
             XCTFail("The cancelled scan returned results.")
         } catch is CancellationError {}
     }
+
+    #if os(macOS)
+    private func directory(_ path: String, in parent: URL) throws -> URL {
+        let url = parent.appendingPathComponent(path, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func testMacBroadGrantsIndexBothDrivesThroughHiddenLibraryOnlyOnce() throws {
+        let disk = try temporaryFolder().resolvingSymlinksInPath().standardizedFileURL
+        let home = try directory("Users/Example", in: disk)
+        var library = try directory("Library", in: home)
+        var hidden = URLResourceValues()
+        hidden.isHidden = true
+        try library.setResourceValues(hidden)
+        let storage = try directory("CloudStorage", in: library)
+        let work = try directory("GoogleDrive-work@example.org", in: storage)
+        let personal = try directory("Google Drive-personal@example.org", in: storage)
+        let filename = "Café: 50% #maybee.gdoc"
+        for account in [work, personal] {
+            let nested = try directory("My Drive/Plans & Notes", in: account)
+            try Data().write(to: nested.appendingPathComponent(filename))
+        }
+        let other = try directory("OtherProvider", in: storage)
+        try Data().write(to: other.appendingPathComponent("Unrelated.txt"))
+        _ = try directory("Users/SomeoneElse/Library/CloudStorage/GoogleDrive-other", in: disk)
+        try FileManager.default.createSymbolicLink(at: storage.appendingPathComponent("GoogleDrive-symlink"),
+                                                   withDestinationURL: other)
+        try Data().write(to: storage.appendingPathComponent("GoogleDrive-file"))
+
+        let targets: Set<String> = [work.path, personal.path]
+        let explicit = try FolderCatalog.macTargets(in: storage, home: home)
+        XCTAssertEqual(Set(explicit.map { $0.standardizedFileURL.path }), targets.union([other.path]))
+        var visited: [String] = []
+        let scan = try FolderCatalog.macScan(in: disk, home: home, excluding: []) { url, limit in
+            visited.append(url.standardizedFileURL.path)
+            XCTAssertEqual(limit, FolderCatalog.macScanLimit)
+            return try FolderCatalog.enumerate(in: url, limit: limit)
+        }
+        XCTAssertEqual(Set(visited), targets)
+        XCTAssertEqual(visited.count, 2)
+        XCTAssertEqual(scan.coveredRoots, targets)
+        XCTAssertFalse(scan.partial)
+        XCTAssertFalse(scan.truncated)
+        XCTAssertEqual(scan.entries.filter { $0.desktopDrive }.count, 8) // Account, My Drive, Plans & Notes and file x2.
+        let grant = UUID()
+        let rows = scan.entries.filter { !$0.isFolder }.map { $0.item(grant: grant, rootName: "/") }
+        XCTAssertEqual(rows.count, 2)
+        let suffix = "My Drive/Plans & Notes/" + filename
+        let ids = [work, personal].map {
+            "file:\(grant.uuidString):Users/Example/Library/CloudStorage/\($0.lastPathComponent)/\(suffix)"
+        }
+        XCTAssertEqual(Set(rows.map(\.id)), Set(ids))
+        let index = SearchIndex(items: rows)
+        for scope in [nil, SearchSource.drive, .files] {
+            XCTAssertEqual(index.search("cafe", source: scope).count, 2)
+        }
+        XCTAssertEqual(index.search("bodyOnly", fullText: false).count, 0)
+        for row in rows {
+            let location = try XCTUnwrap(FolderCatalog.location(row.id))
+            XCTAssertEqual(location.grant, grant)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: disk.appendingPathComponent(location.relativePath).path))
+        }
+
+        for root in [home, work, personal, work.appendingPathComponent("My Drive")] {
+            let overlap = try FolderCatalog.macScan(in: root, home: home, excluding: scan.coveredRoots) { _, _ in
+                XCTFail("A completed provider scan was repeated")
+                return FolderCatalog.Scan()
+            }
+            XCTAssertTrue(overlap.entries.isEmpty)
+        }
+        // When selected independently, each grant must use its own relative path.
+        for (root, path) in [(home, "Library/CloudStorage/\(work.lastPathComponent)/" + suffix), (work, suffix)] {
+            let direct = try FolderCatalog.macScan(in: root, home: home, excluding: [personal.path]) { url, limit in
+                try FolderCatalog.enumerate(in: url, limit: limit)
+            }
+            let file = try XCTUnwrap(direct.entries.first { !$0.isFolder })
+            XCTAssertEqual(file.pathComponents.joined(separator: "/"), path)
+        }
+    }
+
+    func testMacProviderDiscoveryRejectsRedirectedStorage() throws {
+        let disk = try temporaryFolder().resolvingSymlinksInPath()
+        let home = try directory("Users/Example", in: disk)
+        let library = try directory("Library", in: home)
+        XCTAssertTrue(try FolderCatalog.macTargets(in: home, home: home).isEmpty)
+        let outside = try directory("Private", in: disk)
+        _ = try directory("GoogleDrive-example", in: outside)
+        try FileManager.default.createSymbolicLink(at: library.appendingPathComponent("CloudStorage"),
+                                                   withDestinationURL: outside)
+        XCTAssertThrowsError(try FolderCatalog.macTargets(in: home, home: home)) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
+        }
+    }
+
+    func testMacDriveOutageDoesNotHideOtherAccountOrRestoreRevokedFiles() throws {
+        let home = try temporaryFolder().resolvingSymlinksInPath()
+        let storage = try directory("Library/CloudStorage", in: home)
+        let offline = try directory("GoogleDrive-a", in: storage)
+        let online = try directory("GoogleDrive-b", in: storage)
+        let denied = try directory("GoogleDrive-c", in: storage)
+        try Data().write(to: online.appendingPathComponent("Live.xlsx"))
+        let scan = try FolderCatalog.macScan(in: home, home: home, excluding: []) { url, limit in
+            if url.standardizedFileURL.path == offline.standardizedFileURL.path { throw URLError(.notConnectedToInternet) }
+            if url.standardizedFileURL.path == denied.standardizedFileURL.path { throw CocoaError(.fileReadNoPermission) }
+            return try FolderCatalog.enumerate(in: url, limit: limit)
+        }
+        XCTAssertTrue(scan.partial)
+        XCTAssertEqual(scan.coveredRoots, [online.path])
+        XCTAssertEqual(scan.entries.filter { !$0.isFolder }.map(\.pathComponents),
+                       [["Library", "CloudStorage", online.lastPathComponent, "Live.xlsx"]])
+        let grant = UUID()
+        let cached = [offline, online, denied].map { account in
+            FolderCatalog.Entry(path: account.path + "/Old.xlsx",
+                                pathComponents: ["Library", "CloudStorage", account.lastPathComponent, "Old.xlsx"],
+                                isFolder: false).item(grant: grant, rootName: "Home")
+        }
+        let rows = scan.entries.map { $0.item(grant: grant, rootName: "Home") }
+        let merged = FolderCatalog.merging(rows, cached: cached, unavailablePaths: [grant: scan.unavailable])
+        XCTAssertEqual(merged, rows + [cached[0]])
+    }
+
+    func testMacIncompleteAccountCanRetryAndCancellationIsNotAnOutage() throws {
+        let home = try temporaryFolder().resolvingSymlinksInPath()
+        let drive = try directory("Library/CloudStorage/GoogleDrive-example", in: home)
+        let first = try FolderCatalog.macScan(in: home, home: home, excluding: []) { _, _ in
+            var result = FolderCatalog.Scan()
+            result.partial = true
+            result.unavailable.record("My Drive/Offline", subtree: true)
+            return result
+        }
+        XCTAssertTrue(first.coveredRoots.isEmpty)
+        XCTAssertTrue(first.unavailable.contains("Library/CloudStorage/GoogleDrive-example/My Drive/Offline/File"))
+        XCTAssertFalse(first.unavailable.contains("My Drive/Offline/File"))
+        XCTAssertThrowsError(try FolderCatalog.macScan(in: drive, home: home, excluding: first.coveredRoots) { _, _ in
+            throw CancellationError()
+        }) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+    #endif
 }

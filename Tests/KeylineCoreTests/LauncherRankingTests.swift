@@ -91,7 +91,7 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(index.search("!?", usage: usage), [])
     }
 
-    func testGlobalShortcutsApplyOnlyInTheirOwnSource() {
+    func testGlobalShortcutsStayOutOfUnrelatedSources() {
         let identifiers: [(SearchSource, String)] = [
             (.drive, "drive:a:b"), (.files, "file:g:report.txt"), (.files, "pin:doc"),
             (.files, "spotlight:report"), (.apps, "app:com.apple.maps"), (.contacts, "contact:person"),
@@ -103,13 +103,36 @@ final class LauncherRankingTests: XCTestCase {
             usage.setPreferred(row(id, "Quarterly Plan", scope), for: "QP")
             XCTAssertNil(usage.preferredID(for: "qp", source: scope))
             XCTAssertEqual(usage.learnedID(for: "q p", source: scope, fullText: false), id)
-            let other: SearchSource = scope == .drive ? .files : .drive
+            let other: SearchSource = scope == .drive ? .apps : .drive
             XCTAssertNil(usage.learnedID(for: "qp", source: other, fullText: false))
             usage.forgetPreference(for: "qp", source: other, fullText: false)
             XCTAssertEqual(usage.preferredID(for: "qp"), id)
             usage.forgetPreference(for: "qp", source: scope, fullText: false)
             XCTAssertNil(usage.preferredID(for: "qp"))
         }
+    }
+
+    func testFilesAndDriveShareTitlesButKeepLocalAndRemoteActionsSeparate() throws {
+        var local = row("file:grant:local", "Cloud Document", .files)
+        local.desktopDrive = true
+        let remote = row("drive:owner:remote", local.title)
+        let ordinary = row("file:grant:other", local.title, .files)
+        let mail = row("mail:unrelated", local.title, .mail)
+        let filler = (0..<600).map { row("app:\($0)", "Cloud Document \($0)", .apps) }
+        let catalog = SearchIndex(items: filler + [local, remote, ordinary, mail])
+        for text in ["", "cloud", "cd"] {
+            XCTAssertEqual(Set(catalog.search(text, source: .files)), [local, remote, ordinary])
+            XCTAssertEqual(Set(catalog.search(text, source: .drive)), [local, remote])
+        }
+        var usage = SearchUsage()
+        usage.recordOpen(remote, query: "link")
+        usage.recordOpen(local, query: "local")
+        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertEqual(restored.learnedID(for: "link", source: .files, fullText: false), remote.id)
+        XCTAssertEqual(restored.learnedID(for: "local", source: .drive, fullText: false), local.id)
+        XCTAssertNil(restored.forCloudSync().preferredID(for: "local"))
+        XCTAssertEqual(catalog.search("local", usage: restored, source: .drive).first, local)
+        XCTAssertEqual(catalog.search("link", usage: restored, source: .files).first, remote)
     }
 
     func testForgetRemovesOnlyTheDisplayedPreferenceIncludingFallbacks() {

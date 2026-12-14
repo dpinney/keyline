@@ -226,6 +226,7 @@ actor DriveSync {
 
     func sync(
         previous: DriveSnapshot?, accessToken: String, expectedPermissionID: String? = nil,
+        forceFullScan: Bool = false,
         firstPage: (@Sendable (DriveSnapshot) async -> Void)? = nil
     ) async throws -> DriveSnapshot {
         let about: DriveAbout = try await get("about", ["fields": "user(permissionId,emailAddress)"], accessToken)
@@ -247,7 +248,10 @@ actor DriveSync {
             }
         }
 
-        if let current, !current.isProvisional,
+        // An unchanged file missing from a listing will never appear in a
+        // delta. Repair partial indexes and explicit refreshes by listing
+        // again, retaining the old snapshot until all pages and replay finish.
+        if !forceFullScan, let current, !current.isProvisional, !current.coverageIsPartial,
            Date().timeIntervalSince(current.lastFullIndex) < fullIndexInterval {
             do {
                 let delta = try await applyChanges(after: current.cursor, to: current.files, accessToken)

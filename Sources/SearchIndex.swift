@@ -12,6 +12,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
         // reset stamp so an old explicit assignment cannot win on import.
         var resetStamp: UInt64?
         var privateDeletion: Bool?
+        var desktopDrive: Bool?
 
         var hasTarget: Bool { !itemID.isEmpty }
 
@@ -91,8 +92,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
         guard let source, let key = preferredKey(for: query, source: nil, fullText: fullText),
               let id = preferences[key]?.itemID else { return nil }
         let matches: Bool = switch source {
-        case .files: id.hasPrefix("file:") || id.hasPrefix("pin:") || id.hasPrefix("spotlight:")
-        case .drive: id.hasPrefix("drive:")
+        case .files: id.hasPrefix("file:") || id.hasPrefix("pin:") || id.hasPrefix("spotlight:") || id.hasPrefix("drive:")
+        case .drive: id.hasPrefix("drive:") || preferences[key]?.desktopDrive == true
         case .calendar: id.hasPrefix("calendar:")
         case .contacts: id.hasPrefix("contact:")
         case .reminders: id.hasPrefix("reminder:")
@@ -156,7 +157,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     private mutating func makePreference(_ item: SearchItem, key: String, explicit: Bool) -> Preference {
         Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit,
-                   resetStamp: preferences[key]?.resetStamp)
+                   resetStamp: preferences[key]?.resetStamp, desktopDrive: item.desktopDrive)
     }
 
     private static func preferenceKey(_ query: String, source: SearchSource?, fullText: Bool) -> String? {
@@ -231,6 +232,7 @@ struct SearchIndex: Sendable {
         let mask: UInt64
         let source: SearchSource
         let keywords: Bool
+        let desktopDrive: Bool
     }
 
     private let filters: [Filter]
@@ -270,7 +272,8 @@ struct SearchIndex: Sendable {
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
             offsets[entry.item.id] = offset
-            filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil))
+            filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil,
+                                  desktopDrive: entry.item.desktopDrive == true))
             if sorted.count >= 512 {
                 // Include both word prefixes and leading initials. One common
                 // extension (e.g. .pdf) otherwise puts every row in the P bucket.
@@ -348,7 +351,7 @@ struct SearchIndex: Sendable {
 
         @inline(__always)
         func consider(_ entry: Entry, at index: Int) {
-            if let source, entry.item.source != source { return }
+            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { return }
             let match: (tier: MatchTier, quality: Int)?
             if index == scopedOffset || (index >= entries.count && entry.item.id == scopedID) {
                 match = (.preference, 0)
@@ -396,7 +399,7 @@ struct SearchIndex: Sendable {
             @inline(__always)
             func visit(_ index: Int) {
                 let filter = filters[index]
-                if let source, filter.source != source { return }
+                if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive == true) { return }
                 if filter.mask & queryMask != queryMask, !(fullText && filter.keywords),
                    index != scopedOffset, index != globalOffset, !hasExternal { return }
                 consider(entries[index], at: index)
@@ -442,7 +445,7 @@ struct SearchIndex: Sendable {
         let opened = usage.openedIDs.compactMap { id -> RankedEntry? in
             guard let index = offsetsByID[id] else { return nil }
             let item = entries[index].item
-            if let source, item.source != source { return nil }
+            if let source, !source.includes(item.source, desktopDrive: item.desktopDrive == true) { return nil }
             return RankedEntry(index: index, tier: .strong, opens: usage.openCount(for: item), quality: 0)
         }.sorted { $0.precedes($1) }
         var results = opened.prefix(limit).map { entries[$0.index].item }
@@ -450,7 +453,7 @@ struct SearchIndex: Sendable {
 
         let shown = Set(results.map(\.id))
         for entry in entries {
-            if let source, entry.item.source != source { continue }
+            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { continue }
             if shown.contains(entry.item.id) { continue }
             results.append(entry.item)
             if results.count == limit { break }

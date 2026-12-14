@@ -226,6 +226,9 @@ actor AppleFolderSource {
     private var activeScan: Task<FolderCatalog.Scan, Error>?
     private var scanRevision: UInt64 = 0
     private(set) var scanWarning: String?
+    #if os(macOS)
+    private(set) var localDriveCount = 0
+    #endif
     private(set) var unavailablePaths: [UUID: FolderCatalog.UnavailablePaths] = [:]
 
     private func invalidateScan() {
@@ -308,13 +311,17 @@ actor AppleFolderSource {
         scanWarning = nil
     }
 
-    func scan(writableFoldersOnly: Bool = false) async throws -> [SearchItem] {
+    func scan() async throws -> [SearchItem] {
         invalidateScan()
         let revision = scanRevision
         defer { if revision == scanRevision { activeScan = nil } }
         var folders = savedFolders()
         var items: [SearchItem] = []
         var seenPaths: Set<String> = []
+        #if os(macOS)
+        var coveredRoots = Set<String>()
+        var driveCount = 0
+        #endif
         var failedFolders: [String] = []
         var boundedFolders: [String] = []
         var partialFolders: [String] = []
@@ -348,16 +355,18 @@ actor AppleFolderSource {
                     refreshedBookmark = true
                 }
 
-                if writableFoldersOnly && folders[index].allowsWrites != true {
-                    items.append(rootItem(for: folders[index]))
-                    continue
-                }
-
                 // Keep the actor free for browsing, opens and revocation while
                 // the provider enumerates a large tree in the background.
-                let work = Task.detached(priority: .utility) {
-                    try Self.readFolder(root, directoriesOnly: writableFoldersOnly)
+                #if os(macOS)
+                let work = Task.detached(priority: .utility) { [coveredRoots] in
+                    try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
+                                              excluding: coveredRoots, read: Self.readFolder)
                 }
+                #else
+                let work = Task.detached(priority: .utility) {
+                    try Self.readFolder(root, limit: FolderCatalog.scanLimit)
+                }
+                #endif
                 activeScan = work
                 let scan = try await withTaskCancellationHandler {
                     try await work.value
@@ -368,10 +377,16 @@ actor AppleFolderSource {
                 if scan.truncated { boundedFolders.append(folders[index].name) }
                 if scan.partial { partialFolders.append(folders[index].name) }
                 if !scan.unavailable.isEmpty { unavailable[folders[index].id] = scan.unavailable }
-                items.append(rootItem(for: folders[index]))
+                #if os(macOS)
+                coveredRoots.formUnion(scan.coveredRoots)
+                #endif
+                if seenPaths.insert(currentPath).inserted { items.append(rootItem(for: folders[index])) }
                 for file in scan.entries {
                     try Task.checkCancellation()
                     guard seenPaths.insert(file.path).inserted else { continue }
+                    #if os(macOS)
+                    if file.desktopDrive { driveCount += 1 }
+                    #endif
                     items.append(item(for: file, in: folders[index]))
                 }
             } catch is CancellationError {
@@ -386,6 +401,9 @@ actor AppleFolderSource {
         try Task.checkCancellation()
         if refreshedBookmark { try save(folders) }
         unavailablePaths = unavailable
+        #if os(macOS)
+        localDriveCount = driveCount
+        #endif
         var warnings: [String] = []
         if !failedFolders.isEmpty {
             warnings.append("Couldn’t scan \(failedFolders.joined(separator: ", ")). Check your connection or add the folder again.")
@@ -399,6 +417,11 @@ actor AppleFolderSource {
         if !boundedFolders.isEmpty {
             warnings.append("Scan limit reached in \(boundedFolders.joined(separator: ", ")). Add a smaller folder for complete results.")
         }
+        #if os(macOS)
+        if !failedFolders.isEmpty || !partialFolders.isEmpty {
+            warnings.append("For missing Google Drive files, add My Drive or a specific shared folder from Finder.")
+        }
+        #endif
         scanWarning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         return items
     }
@@ -631,7 +654,7 @@ actor AppleFolderSource {
         file.item(grant: folder.id, rootName: folder.name)
     }
 
-    private static func readFolder(_ root: URL, directoriesOnly: Bool) throws -> FolderCatalog.Scan {
+    private static func readFolder(_ root: URL, limit: Int) throws -> FolderCatalog.Scan {
         try Task.checkCancellation()
         var coordinationError: NSError?
         var result: Result<FolderCatalog.Scan, Error>?
@@ -640,7 +663,7 @@ actor AppleFolderSource {
             options: [.immediatelyAvailableMetadataOnly, .withoutChanges],
             error: &coordinationError
         ) { coordinatedRoot in
-            result = Result { try FolderCatalog.enumerate(in: coordinatedRoot, directoriesOnly: directoriesOnly) }
+            result = Result { try FolderCatalog.enumerate(in: coordinatedRoot, limit: limit) }
         }
         try Task.checkCancellation()
         if let coordinationError { throw coordinationError }
