@@ -23,5 +23,12 @@ jobs:
           wc -l "$RUNNER_TEMP/old"
           diff -q "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
           echo "Keyline ordering checks passed"
+      - name: Stress test 100k catalog with over 9000 learned shortcuts
+        run: |
+          swiftc -O Sources/CoreModels.swift "$RUNNER_TEMP/Previous.swift" script/stress.swift -o "$RUNNER_TEMP/stress-before"
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/stress.swift -o "$RUNNER_TEMP/stress-after"
+          "$RUNNER_TEMP/stress-before" > "$RUNNER_TEMP/100k-old"
+          "$RUNNER_TEMP/stress-after" > "$RUNNER_TEMP/100k-new"
+          diff -q "$RUNNER_TEMP/100k-old" "$RUNNER_TEMP/100k-new"
       - name: Test native core
         run: swift test -j 2

@@ -65,8 +65,8 @@ final class LauncherSpeedTests: XCTestCase {
     }
 
     func testRepeatedQueriesRespectLearningRevocationAndIndexReplacement() {
-        let first = row("drive:one", "Design Plan")
-        let second = row("drive:two", "Draft Plan")
+        let first = row("drive:one", "Draft Plan")
+        let second = row("drive:two", "Drive Plan")
         let third = row("drive:three", "Dispatch Plan")
         let renamed = row(second.id, "Other")
         var ranking = LauncherRanking()
