@@ -4,13 +4,21 @@ Keyline 0.6.4 is a keyboard-first launcher for iPhone and Mac. Search by title o
 
 ## Install on iPhone
 
-Use a Mac with Xcode 16 or newer and a signed-in Apple account. Connect and unlock your iPhone, trust the Mac, pair in Xcode and enable Developer Mode. From the repository, run the following command.
+Download **Keyline-iPhone-Installer.zip** from the latest successful [GitHub build](https://github.com/dpinney/keyline/actions/workflows/build.yml) on an Apple silicon Mac running macOS 14 or later. Unzip it and open **Keyline iPhone Installer**. This Mac utility is signed locally and isn’t notarized. macOS may ask for approval in System Settings → Privacy & Security.
 
-```bash
-bash script/install_iphone.sh
-```
+1. **First install.** Open Xcode 16 or newer and sign in with your Apple account. Use an Xcode version that supports your iPhone. Connect by cable, unlock the phone, trust the Mac, pair in Xcode and enable Developer Mode on the phone.
+2. **Click Install on iPhone.** Choose a phone or team if prompted. If a team is missing, click **Open Xcode Project**, select the Keyline target and choose your team under **Signing & Capabilities**. Save, return to the installer and click **Try Again**. If your team cannot register the default bundle ID, choose an available one that also matches your Google OAuth client.
+3. **Refresh.** Reopen the same installer and click **Install on iPhone** again. For a new version, download the new installer. Keep the same team and bundle ID to update the existing app. The installer remembers these identifiers locally when it can read the profile. Xcode handles credentials. The installer shows the profile’s actual expiry when available. Apple’s [free Personal Team profiles](https://developer.apple.com/help/account/basics/about-your-developer-account/) expire after seven days. There is no background service.
 
-The installer uses your configured Xcode team or detects a single Apple Development team on the Mac. If you have several, add `--team ABCDE12345` with your team ID. The installer selects a single available iPhone, provisions and signs the app, verifies the profile and launches Keyline. With multiple phones, pass `--device IPHONE_UDID` using the list it prints. Use your own bundle ID in Local.xcconfig if your team cannot register the default. This is a development install. A free Personal Team build needs periodic renewal. The unsigned CI archive is for inspection and cannot be installed through Files or TestFlight.
+The installer includes its own project. Xcode downloads package dependencies on the first build. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned iPhone archive in CI is for inspection only.
+
+### Automatic updates with TestFlight
+
+This requires [Apple Developer Program access](https://developer.apple.com/programs/whats-included/). Use a Git clone of this repository and a paid team in Xcode. Set the target bundle ID explicitly under Signing & Capabilities and confirm the matching iOS app record in App Store Connect. Use [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) with access limited to this repository. Check that Xcode’s generated `Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` is committed before the first cloud run.
+
+Create an internal TestFlight group for your account. Add an iOS Archive action for internal testing and [a TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight) targeting that group. Set a branch condition on `main` and a periodic build well within the 90-day build lifetime. Complete any Apple compliance prompts. Accept the invitation and enable Automatic Updates in TestFlight. This setup is separate from the local installer.
+
+## Try Keyline on iPhone
 
 1. Tap **Add Folder**. Pick a folder in iCloud Drive or On My iPhone. If a provider only offers individual documents, use **Pin Files**. Both choices keep the originals in place. No Google configuration is needed for Files.
 2. Type a few initials. Tap the eye for Quick Look. Tap a file to bring up iOS Open In, a folder to browse, or the arrow to send. Pull down on results to refresh. Long-press a result to assign a specific abbreviation.

@@ -70,6 +70,19 @@ jobs:
           path: ${{ runner.temp }}/Keyline-macOS-arm64.zip
           archive: false
           if-no-files-found: error
+      - name: Build, verify and launch the Mac installer for iPhone
+        env:
+          KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
+        run: |
+          bash script/package_iphone_installer.sh \
+            "$RUNNER_TEMP/Keyline/Build/Products/Release/Keyline.app" \
+            "$RUNNER_TEMP/Keyline-iPhone-Installer.zip"
+      - name: Upload the iPhone installer for Mac
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-iPhone-Installer.zip
+          archive: false
+          if-no-files-found: error
 
   ios:
     name: iPhone Release build and Simulator smoke test
