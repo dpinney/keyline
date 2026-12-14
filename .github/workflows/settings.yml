@@ -24,6 +24,7 @@ jobs:
                       if query.isStarted, !query.isStopped { query.stop() }
                       print("PROBE stopped", query.resultCount, "converted", items().count)
                       ''')
+          s=s.replace('case .home: [FolderCatalog.accountHome]', 'case .home: [UserDefaults.standard.bool(forKey: "narrow") ? FolderCatalog.accountHome.appendingPathComponent("KeylineFixture",isDirectory:true) : FolderCatalog.accountHome]')
           p.write_text(s)
           p=Path('Sources/KeylineApp.swift')
           s=p.read_text()
@@ -32,8 +33,11 @@ jobs:
           s=s.replace(mark, '''                #if os(macOS)
                           if ProcessInfo.processInfo.environment["KEYLINE_PROBE"] == "1" {
                               do {
+                                  print("PROBE existing grants", model.hasFileGrants, model.folderCount)
                                   print("PROBE access", FileManager.default.isReadableFile(atPath: FolderCatalog.accountHome.path + "/KeylineFixture/KeylineProbe6847C5.txt"))
-                                  for scope in [SpotlightScope.home, .computer] {
+                                  UserDefaults.standard.set(false, forKey: "narrow")
+                                  for scope in [SpotlightScope.home, .computer, .home] {
+                                  if scope == .computer {UserDefaults.standard.set(true, forKey: "narrow") }
                                   model.setSpotlightScope(scope)
                                   let result = try await model.checkSpotlight("KeylineProbe6847C5")
                                   print("Keyline matched known filename", result.items.contains { $0.title == "KeylineProbe6847C5.txt" })
@@ -46,24 +50,40 @@ jobs:
                           }
                           #endif
           ''' + mark)
+          s=s.replace('if let request = LauncherRequest(url: url) {', '''#if os(macOS)
+                          if CommandLine.arguments.contains("--fixture-for-test"), url.lastPathComponent == "KeylineFixture" {
+                              Task { @MainActor in
+                                  await model.addFolder(url)
+                                  print("PROBE added root", model.hasFileGrants, model.folderCount, "error", model.actionError ?? "none")
+                                  let result = try? await model.checkSpotlight("KeylineProbe6847C5")
+                                  print("PROBE selected found", result?.items.count ?? -1)
+                                  exit(0)
+                              }
+                          }
+                          #endif
+                          if let request = LauncherRequest(url: url) {''')
+          s=s.replace('await model.start()', '''await model.start()
+                          if CommandLine.arguments.contains("--fixture-for-test") {
+                              Task { try? await Task.sleep(for: .seconds(8)); exit(0) }
+                          }''')
           p.write_text(s)
           PY
           xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
           app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          for wait in {1..36}; do
+            if mdfind -onlyin "$HOME" "kMDItemFSName == '$unique.txt'c" | grep -q "$unique"; then break; fi
+            sleep 2
+          done
           echo "System match count $(mdfind -onlyin "$HOME" "kMDItemFSName == '$unique.txt'c" | wc -l)"
+          KEYLINE_PROBE=1 "$app/Contents/MacOS/Keyline"
+          echo 'Compare with a user-selected folder sent via Launch Services'
+          open -n -W --stdout "$RUNNER_TEMP/access.txt" --stderr "$RUNNER_TEMP/errors.txt" -a "$app" "$HOME/KeylineFixture" --args --fixture-for-test || true
+          cat "$RUNNER_TEMP/access.txt" || true
+          tail -3 "$RUNNER_TEMP/errors.txt" || true
+          echo 'Probe after relaunch with a saved folder'
           KEYLINE_PROBE=1 "$app/Contents/MacOS/Keyline"
           echo 'Compare the same sandbox with read access to the isolated fixture folder'
           cp Configuration/Keyline.macOS-Local.entitlements "$RUNNER_TEMP/fixture.plist"
           /usr/libexec/PlistBuddy -c 'Add :com.apple.security.temporary-exception.files.home-relative-path.read-only:0 string /KeylineFixture/' "$RUNNER_TEMP/fixture.plist"
           codesign -fs - --entitlements "$RUNNER_TEMP/fixture.plist" "$app"
           KEYLINE_PROBE=1 "$app/Contents/MacOS/Keyline"
-          echo 'Compare in the unit-test process'
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('Tests/KeylineCoreTests/SpotlightQueryTests.swift')
-          s=p.read_text().replace('let search = SpotlightFileSearch()', '''let search = SpotlightFileSearch()
-                  let outcome = try await search.search("KeylineProbe6847C5", fullText: false, scope: .home)
-                  print("PROBE known:", outcome.items.count)''')
-          p.write_text(s)
-          PY
-          swift test -j 2 --filter SpotlightQueryTests.testDisabledAndComputerSearch
