@@ -2,6 +2,10 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
+// Include the late-match ranking check on macOS with
+// swiftc -parse-as-library -D KEYLINE_RANKING_TESTS Sources/CoreModels.swift Sources/SearchIndex.swift \
+//     Sources/LauncherSearchField.swift script/tests/keyboard.swift -o /tmp/KeylineKeyboard
+// /tmp/KeylineKeyboard
 // Exercise the real search field and its field editor in an isolated process.
 // These events go only to this window and need no accessibility permission.
 @main
@@ -61,6 +65,64 @@ struct KeyboardTest {
         precondition(previews == 2 && opens == 0 && query == "monthly r", "Shift+Enter changed the query")
         send(kVK_Return, "\r")
         precondition(opens == 1 && previews == 2, "Plain Return should open")
+
+        #if KEYLINE_RANKING_TESTS
+        // Capture the action target from the current results without opening a real URL.
+        let budget = SearchItem(id: "drive:budget", title: "Microgrid Deployment Budget", detail: "",
+                                url: URL(string: "https://example.invalid/budget"), source: .drive, icon: "doc")
+        let roadmap = SearchItem(id: "drive:roadmap", title: "Microgrid Deployment Roadmap", detail: "",
+                                 url: URL(string: "https://example.invalid/roadmap"), source: .drive, icon: "doc")
+        let memo = SearchItem(id: "drive:memo", title: "Memo", detail: "", url: nil, source: .drive, icon: "doc")
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [budget, roadmap, memo])
+        var rows: [SearchItem] = []
+        var movedID: String?
+        var previewed: [SearchItem] = []
+        var opened: [SearchItem] = []
+
+        func actionTarget() -> SearchItem {
+            guard let movedID, let row = rows.first(where: { $0.id == movedID }) else {
+                fatalError("Arrow selection missing from the current matches")
+            }
+            return row
+        }
+
+        delegate.parent = LauncherSearchField(
+            text: Binding(get: { query }, set: { text in
+                query = text
+                rows = ranking.search(text)
+            }),
+            focusRequest: 0,
+            submit: { opened.append(actionTarget()) },
+            move: { offset in
+                precondition(offset == 1 && rows == [budget, roadmap], "Expected Down on the two Microgrid matches")
+                movedID = rows[offset].id
+            },
+            escape: {}, tab: { false }, enterFolder: { false }, leaveFolder: { false },
+            cancelSend: { false }, preview: { previewed.append(actionTarget()) }
+        )
+        field.preview = delegate.parent.preview
+        editor.selectAll(nil)
+        send(kVK_ANSI_M, "m")
+        precondition(query == "m" && rows.first == memo, "One-letter query did not reach the ranking engine")
+        send(kVK_ANSI_I, "i")
+        precondition(query == "mi" && rows == [budget, roadmap], "New query still has the previous winner")
+        send(kVK_DownArrow, "\u{F701}", [.function, .numericPad])
+        precondition(movedID == roadmap.id, "Down did not select the roadmap")
+
+        // Force the cutoff between Down and the next key, without timing a background task.
+        let late = (0..<31).map {
+            SearchItem(id: "spotlight:\($0)", title: "Microgrid.txt", detail: "", url: nil, source: .files, icon: "doc")
+        }
+        let baseline = ranking.search(query, indexedTitleMatches: late)
+        precondition(baseline.count == 32 && !baseline.contains(roadmap), "Fixture must push the roadmap out")
+        rows = ranking.search(query, indexedTitleMatches: late, retaining: movedID)
+        send(kVK_Return, "\r", .shift)
+        precondition(previewed == [roadmap] && opened.isEmpty, "Shift+Return targeted the wrong match")
+        send(kVK_Return, "\r")
+        precondition(opened == [roadmap] && previewed == [roadmap], "Return targeted the wrong match")
+        print("Keyline late-match keyboard checks passed")
+        #endif
         print("Keyline keyboard checks passed")
     }
 }

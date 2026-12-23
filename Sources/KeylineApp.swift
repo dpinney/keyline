@@ -128,10 +128,38 @@ private struct LauncherLifecycle: ViewModifier {
               model.selected?.id == row.id else { throw CocoaError(.fileReadUnknown) }
         FileHandle.standardOutput.write(Data("Keyline Spotlight scope checks passed\n".utf8))
         model.source = .drive
+        try await verifyLateSelection(in: folder)
         await model.forget(grant)
         guard model.results.isEmpty, !model.hasFileGrants else { throw CocoaError(.fileWriteUnknown) }
         model.reset()
         FileHandle.standardOutput.write(Data("Keyline local Drive checks passed\n".utf8))
+    }
+
+    // Force a real folder refresh after moving the selection, before the
+    // selected file is resolved for preview or opening.
+    @MainActor
+    private func verifyLateSelection(in folder: URL) async throws {
+        let roadmap = folder.appendingPathComponent("Microgrid Deployment Roadmap.txt")
+        try Data().write(to: folder.appendingPathComponent("Microgrid Deployment Budget.txt"))
+        try Data().write(to: roadmap)
+        await model.reloadFolders()
+        model.query = "m"
+        model.query = "microgrid"
+        model.move(1)
+        guard let chosen = model.selected, chosen.title == roadmap.lastPathComponent else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        for number in 0..<31 {
+            try Data().write(to: folder.appendingPathComponent("Microgrid \(number).txt"))
+        }
+        await model.reloadFolders()
+        guard model.query == "microgrid", model.results.count == 32, model.results.last?.id == chosen.id,
+              let target = model.selected, target.id == chosen.id else { throw CocoaError(.fileReadCorruptFile) }
+        let resolved = try await model.file(target)
+        guard resolved.fileURL.resolvingSymlinksInPath().path == roadmap.resolvingSymlinksInPath().path else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        FileHandle.standardOutput.write(Data("Keyline late selection checks passed\n".utf8))
     }
 
     // CI drives the actual launcher in the unzipped release, without UI scripting
