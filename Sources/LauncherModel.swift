@@ -1287,10 +1287,14 @@ final class LauncherModel: ObservableObject {
                     return
                 }
                 guard revision == navigationRevision else { return }
-                let actions = [
+                var actions = [
                     SendChoice.reference(isFile: payload.url.isFileURL),
                     SendChoice.share()
-                ] + PlatformHandoff.applications(for: payload).map(SendChoice.application)
+                ]
+                if let url = ApplicationSource.captureURL(title: item.title, link: payload.url) {
+                    actions.append(.capture(url))
+                }
+                actions += PlatformHandoff.applications(for: payload).map(SendChoice.application)
                 let send = PendingSend(origin: item, payload: payload, query: learningQuery,
                                        source: learningSource, fullText: learningFullText, choices: actions)
                 let shortcuts = actions.map(\.row) + roots
@@ -1427,6 +1431,19 @@ final class LauncherModel: ObservableObject {
                         }
                     } catch {
                         if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+                    }
+                }
+            case .capture(let url):
+                let revision = beginNavigationLoad()
+                Task {
+                    guard revision == navigationRevision else { return }
+                    let opened = await ApplicationSource.openURL(url)
+                    guard finishNavigationLoad(revision) else { return }
+                    if opened {
+                        _ = cancelSend()
+                        actionStatus = "Sent to Shortcuts"
+                    } else {
+                        actionError = "Couldn’t open 1THT. Check that the shortcut is installed."
                     }
                 }
             case .application(let app):
@@ -2362,7 +2379,7 @@ private struct PendingSend {
 
 private struct SendChoice {
     enum Action {
-        case reference, share, application(HandoffApplication)
+        case reference, share, capture(URL), application(HandoffApplication)
     }
 
     let row: SearchItem
@@ -2377,6 +2394,11 @@ private struct SendChoice {
 
     static func share() -> Self {
         Self(row: makeRow("share", "Share", "System share options", "square.and.arrow.up"), action: .share)
+    }
+
+    static func capture(_ url: URL) -> Self {
+        Self(row: makeRow("1tht", "1THT", "Send title and link to the THTZ inbox", "tray.and.arrow.down"),
+             action: .capture(url))
     }
 
     static func application(_ app: HandoffApplication) -> Self {
