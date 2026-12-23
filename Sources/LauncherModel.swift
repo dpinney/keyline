@@ -2054,7 +2054,8 @@ final class LauncherModel: ObservableObject {
             let titleMatches = searchesFullText ? [] : external
             let contents = searchesFullText ? contentMatches + external : []
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
-                                      contentMatches: contents, indexedTitleMatches: titleMatches)
+                                      contentMatches: contents, indexedTitleMatches: titleMatches,
+                                      retaining: movedSelection ? id : nil)
             if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
                 rows = SafariBookmarkSource.uniquePages(in: rows)
             }
