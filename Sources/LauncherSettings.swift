@@ -479,7 +479,7 @@ struct LauncherSettings: View {
         } else {
             Section("iCloud Mail · Optional") {
                 Button("Connect iCloud Mail directly…", systemImage: "icloud") { showMailSignIn = true }
-                Text("Only needed for server-side Inbox search. Full Text sends your query to iCloud when connected.")
+                Text("Search Inbox, Sent and Archive directly on iCloud. Full Text sends your query to iCloud when connected.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -493,9 +493,9 @@ struct LauncherSettings: View {
         Section("iCloud Mail") {
             if let username = model.mailUsername, !editingMail {
                 Label(username, systemImage: "envelope")
-                Text("\(model.mailCount.formatted()) inbox messages indexed")
+                Text("\(model.mailCount.formatted()) messages indexed across available mailboxes")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button("Refresh Inbox", systemImage: "arrow.clockwise") {
+                Button("Refresh iCloud Mail", systemImage: "arrow.clockwise") {
                     Task { await model.refreshMail(force: true) }
                 }
                 .disabled(model.mailBusy)
@@ -511,7 +511,7 @@ struct LauncherSettings: View {
                 }
                 .disabled(model.mailBusy)
             } else {
-                Text("Use your primary iCloud Mail address and an app-specific password. Keep your Apple Account password private.")
+                Text("Use your primary iCloud Mail address and an app-specific password to search Inbox, Sent and Archive. Keep your Apple Account password private.")
                     .font(.footnote).foregroundStyle(.secondary)
                 TextField("iCloud Mail address", text: $mailUsername)
                     .textContentType(.username)

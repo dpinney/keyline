@@ -43,6 +43,12 @@ struct MailSnapshot: Codable, Sendable {
     let updatedAt: Date
     let credentialsPersisted: Bool
     var credentialWarning: String? = nil
+    var coverageWarning: String? = nil
+
+    var statusMessage: String? {
+        let warnings = [credentialWarning, coverageWarning].compactMap { $0 }
+        return warnings.isEmpty ? nil : warnings.joined(separator: " ")
+    }
 }
 
 enum MailSourceError: LocalizedError, Equatable {
@@ -66,8 +72,8 @@ enum MailSourceError: LocalizedError, Equatable {
         case .invalidAppPassword: "Paste the 16-character app-specific password from Apple Account. Dashes and spaces between groups are optional."
         case .loginRejected: "iCloud rejected the sign-in. Check your primary iCloud Mail address and generate a new app-specific password if you changed your Apple Account password."
         case .unexpectedResponse: "iCloud Mail returned an unexpected IMAP response."
-        case .commandRejected: "iCloud Mail could not complete the Inbox request."
-        case .connectionClosed: "iCloud Mail closed the connection before the Inbox request completed."
+        case .commandRejected: "iCloud Mail could not complete the mailbox request."
+        case .connectionClosed: "iCloud Mail closed the connection before the mailbox request completed."
         case .responseTooLarge: "iCloud Mail returned more data than this request can handle."
         case .timeout: "Couldn’t reach iCloud Mail in time. Check your connection and try again."
         case .busy: "An iCloud Mail refresh is already running."
@@ -147,6 +153,10 @@ struct IMAPResponse {
             return Data()
         }
         guard content.first == "\"" else { return nil }
+        return Self.unquote(content).map { Data($0.utf8) }
+    }
+
+    private static func unquote(_ content: Substring) -> String? {
         var decoded = ""
         var escape = false
         for character in content.dropFirst() {
@@ -157,7 +167,7 @@ struct IMAPResponse {
             } else if character == "\\" {
                 escape = true
             } else if character == "\"" {
-                return Data(decoded.utf8)
+                return decoded
             } else {
                 decoded.append(character)
             }
@@ -248,7 +258,8 @@ struct IMAPResponseParser {
             // Only data responses can end in a literal length. A tagged status
             // line may contain arbitrary human-readable text, including braces.
             let firstWords = lines[0].split(separator: " ", maxSplits: 3)
-            if firstWords.count >= 3, firstWords[0] == "*", firstWords[2].uppercased() == "FETCH",
+            if firstWords.count >= 3, firstWords[0] == "*",
+               firstWords[2].uppercased() == "FETCH" || firstWords[1].uppercased() == "LIST",
                line.last == "}", let brace = line.lastIndex(of: "{") {
                 let lengthText = line[line.index(after: brace)..<line.index(before: line.endIndex)]
                 let digits = lengthText.last == "+" ? lengthText.dropLast() : lengthText
@@ -297,9 +308,195 @@ enum IMAPWire {
     }
 }
 
+struct IMAPMailbox: Equatable, Sendable {
+    enum Role: String, CaseIterable, Sendable {
+        case inbox = "Inbox", sent = "Sent", archive = "Archive"
+    }
+
+    let role: Role
+    let name: String
+    static let inbox = IMAPMailbox(role: .inbox, name: "INBOX")
+    static let defaults = [IMAPMailbox(role: .sent, name: "Sent Messages"),
+                           IMAPMailbox(role: .archive, name: "Archive")]
+
+    // Retain existing learned Inbox identifiers. UIDs and UIDVALIDITY are
+    // scoped to the concrete mailbox, even if another folder takes its role.
+    var identifier: String {
+        role == .inbox ? "INBOX" : role.rawValue.uppercased() + "." + Data(name.utf8).base64EncodedString()
+    }
+
+    static func discover(_ replies: [IMAPResponse]) -> [IMAPMailbox] {
+        var flagged: [Role: String] = [:]
+        var conventional: [Role: String] = [:]
+        for reply in replies {
+            guard let (flags, name) = reply.listEntry, name.uppercased() != "INBOX",
+                  !flags.contains("\\NOSELECT"), !flags.contains("\\NONEXISTENT") else { continue }
+            if flags.contains("\\SENT") {
+                flagged[.sent] = name
+            } else if flags.contains("\\ARCHIVE") {
+                flagged[.archive] = name
+            } else if flags.isDisjoint(with: ["\\TRASH", "\\JUNK", "\\DRAFTS", "\\ALL", "\\FLAGGED"]) {
+                switch name.lowercased() {
+                case "sent messages": conventional[.sent] = name
+                case "sent", "sent items": if conventional[.sent] == nil { conventional[.sent] = name }
+                case "archive": conventional[.archive] = name
+                default: break
+                }
+            }
+        }
+        var seen = Set<String>()
+        return Role.allCases.compactMap { role in
+            guard let name = flagged[role] ?? conventional[role], seen.insert(name).inserted else { return nil }
+            return IMAPMailbox(role: role, name: name)
+        }
+    }
+}
+
+extension IMAPResponse {
+    // Preserve the server's modified UTF-7 wire name. Requote it before
+    // EXAMINE, including when LIST supplied a literal instead of a string.
+    fileprivate var listEntry: (Set<String>, String)? {
+        guard let line = lines.first,
+              let prefix = line.range(of: #"^\* LIST \([^)]*\) (?:NIL|"(?:\\["\\]|[^"\\])") "#,
+                                      options: [.regularExpression, .caseInsensitive]),
+              let begin = line.firstIndex(of: "("), let end = line.firstIndex(of: ")") else { return nil }
+        let flags = Set(line[line.index(after: begin)..<end].uppercased().split(separator: " ").map(String.init))
+        let token = line[prefix.upperBound...]
+        let name: String
+        if token.first == "{" {
+            guard let literal = literals.first, let value = String(data: literal, encoding: .ascii) else { return nil }
+            name = value
+        } else if token.first == "\"" {
+            guard let value = Self.unquote(token) else { return nil }
+            name = value
+        } else {
+            name = String(token.prefix(while: { $0 != " " }))
+        }
+        guard (try? IMAPWire.quote(name)) != nil else { return nil }
+        return (flags, name)
+    }
+}
+
+struct IMAPMailResults: Sendable {
+    typealias Command = (String, Data?) async throws -> [IMAPResponse]
+    static let indexLimit = 1_000
+    static let searchLimit = 60
+    let items: [SearchItem]
+    let coverageWarning: String?
+    let partial: Bool
+
+    static func read(accountID: String, search: IMAPWire.SearchCommand?, command: Command) async throws -> Self {
+        // Validate the account with an actual Inbox read before accepting
+        // credentials or replacing a previously usable index.
+        let inbox = try await readFolder(.inbox, accountID: accountID, search: search, command: command)
+        var batches = [inbox]
+        var unavailable: [IMAPMailbox.Role] = [.sent, .archive]
+        do {
+            let folders: [IMAPMailbox]
+            do {
+                folders = IMAPMailbox.discover(try await command(#"LIST "" "*""#, nil))
+            } catch MailSourceError.commandRejected {
+                folders = IMAPMailbox.defaults
+            }
+            for folder in folders {
+                try Task.checkCancellation()
+                do {
+                    let items = try await readFolder(folder, accountID: accountID, search: search, command: command)
+                    batches.append(items)
+                    unavailable.removeAll { $0 == folder.role }
+                } catch MailSourceError.commandRejected {
+                    // A tagged NO/BAD ends this command. The next folder
+                    // starts with its own EXAMINE, never a reused UID range.
+                    continue
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch MailSourceError.loginRejected {
+            throw MailSourceError.loginRejected
+        } catch {
+            // A transport or protocol error can leave the stream out of sync.
+            // Keep completed folders and stop issuing commands on this session.
+        }
+        try Task.checkCancellation()
+        let warning = unavailable.isEmpty ? nil :
+            "iCloud Mail could not search " + unavailable.map(\.rawValue).joined(separator: " and ") + "."
+        var links = Set<URL>()
+        let unique = batches.map { rows in
+            rows.filter { item in
+                guard let url = item.url else { return true }
+                return links.insert(url).inserted
+            }
+        }
+        if search == nil {
+            return Self(items: unique.flatMap { $0 }, coverageWarning: warning, partial: warning != nil)
+        }
+        // Keep a busy Inbox from consuming every slot. UID order is only
+        // meaningful within one folder.
+        var hits: [SearchItem] = []
+        for offset in 0..<(unique.map(\.count).max() ?? 0) {
+            for rows in unique where offset < rows.count {
+                guard hits.count < searchLimit else {
+                    return Self(items: hits, coverageWarning: warning, partial: true)
+                }
+                hits.append(rows[offset])
+            }
+        }
+        return Self(items: hits, coverageWarning: warning, partial: warning != nil)
+    }
+
+    private static func readFolder(
+        _ mailbox: IMAPMailbox, accountID: String, search: IMAPWire.SearchCommand?, command: Command
+    ) async throws -> [SearchItem] {
+        let name = mailbox == .inbox ? "INBOX" : try IMAPWire.quote(mailbox.name)
+        let selected = try await command("EXAMINE " + name, nil)
+        guard let count = selected.compactMap(\.exists).last,
+              let validity = selected.compactMap(\.uidValidity).last, validity > 0
+        else { throw MailSourceError.unexpectedResponse }
+        guard count > 0 else { return [] }
+
+        let uidSet: String
+        let includesUID: (UInt32) -> Bool
+        let limit: Int
+        if let search {
+            // Fetch one extra to distinguish a complete page from a truncated one.
+            limit = searchLimit + 1
+            let replies = try await command(search.command, search.literal)
+            let matches = try replies.compactMap { try $0.searchUIDs(limit: limit) }
+            guard matches.count == 1, let uids = matches.first else { throw MailSourceError.unexpectedResponse }
+            guard !uids.isEmpty else { return [] }
+            uidSet = uids.map(String.init).joined(separator: ",")
+            includesUID = Set(uids).contains
+        } else {
+            limit = indexLimit
+            // UIDNEXT is not a count. Deleted messages can leave gaps.
+            let first = count - min(count, UInt32(limit)) + 1
+            let extremes = first == count ? "\(count)" : "\(first),\(count)"
+            let boundaries = try await command("FETCH \(extremes) (UID)", nil).compactMap(\.fetchUID)
+            guard let low = boundaries.first(where: { $0.sequence == first })?.uid,
+                  let high = boundaries.first(where: { $0.sequence == count })?.uid, low <= high
+            else { throw MailSourceError.unexpectedResponse }
+            uidSet = "\(low):\(high)"
+            includesUID = (low...high).contains
+        }
+
+        let fields = mailbox.role == .sent ? "SUBJECT FROM TO DATE MESSAGE-ID" : "SUBJECT FROM DATE MESSAGE-ID"
+        let fetched = try await command("UID FETCH \(uidSet) (UID BODY.PEEK[HEADER.FIELDS (\(fields))]<0.4096>)", nil)
+        var items: [UInt32: SearchItem] = [:]
+        for response in fetched {
+            guard let uid = response.fetchUID?.uid, includesUID(uid),
+                  let header = response.headerBytes else { continue }
+            items[uid] = IMAPHeader(header).searchItem(accountID: accountID, uidValidity: validity, uid: uid,
+                                                      mailbox: mailbox)
+        }
+        return items.keys.sorted(by: >).prefix(limit).compactMap { items[$0] }
+    }
+}
+
 struct IMAPHeader {
     let subject: String
     let sender: String
+    let recipient: String
     let date: String
     let messageURL: URL?
 
@@ -325,20 +522,25 @@ struct IMAPHeader {
         }
         subject = Self.display(headers["subject"] ?? "", limit: 500)
         sender = Self.display(headers["from"] ?? "", limit: 400)
+        recipient = Self.display(headers["to"] ?? "", limit: 400)
         date = Self.display(headers["date"] ?? "", limit: 100)
         let messageID = headers["message-id"]?.trimmingCharacters(in: .whitespaces) ?? ""
         messageURL = MailMessageLink.url(for: messageID)
     }
 
-    func searchItem(accountID: String, uidValidity: UInt32, uid: UInt32) -> SearchItem {
+    func searchItem(
+        accountID: String, uidValidity: UInt32, uid: UInt32, mailbox: IMAPMailbox = .inbox
+    ) -> SearchItem {
+        let folder = mailbox.role == .inbox ? "" : mailbox.role.rawValue
+        let correspondent = mailbox.role == .sent && !recipient.isEmpty ? "To \(recipient)" : sender
         return SearchItem(
-            id: "mail:\(accountID):INBOX:\(uidValidity):\(uid)",
+            id: "mail:\(accountID):\(mailbox.identifier):\(uidValidity):\(uid)",
             title: subject.isEmpty ? "(No subject)" : subject,
-            detail: [sender, date].filter { !$0.isEmpty }.joined(separator: " · "),
+            detail: [folder, correspondent, date].filter { !$0.isEmpty }.joined(separator: " · "),
             url: messageURL,
             source: .mail,
             icon: "envelope",
-            keywords: [sender, date].filter { !$0.isEmpty }
+            keywords: [sender, recipient, date, folder].filter { !$0.isEmpty }
         )
     }
 

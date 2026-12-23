@@ -746,7 +746,7 @@ final class LauncherModel: ObservableObject {
         mailItems = snapshot.items
         mailCount = snapshot.items.count
         mailRefreshedAt = snapshot.updatedAt
-        mailMessage = snapshot.credentialWarning
+        mailMessage = snapshot.statusMessage
     }
 
     private func startSafariBookmarks() async {
@@ -1976,7 +1976,7 @@ final class LauncherModel: ObservableObject {
             }
             if searchMail {
                 group.addTask { [mail] in
-                    await ContentSearchResult.search(.mail) { (try await mail.searchText(text), false) }
+                    await ContentSearchResult.search(.mail) { try await mail.searchText(text) }
                 }
             }
             #if os(iOS)
