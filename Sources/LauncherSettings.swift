@@ -352,6 +352,21 @@ struct LauncherSettings: View {
         }
         #if os(macOS)
         if let launcher {
+            Section("Keyline " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")) {
+                if launcher.canUpdate {
+                    Toggle("Install updates automatically", isOn: Binding(
+                        get: { launcher.automaticUpdates }, set: { launcher.setAutomaticUpdates($0) }
+                    ))
+                    HStack {
+                        Button("Check for Updates…") { launcher.checkForUpdate() }
+                        Button("GitHub access…") { launcher.checkForUpdate("account") }
+                    }
+                    .disabled(launcher.checkingUpdate)
+                    Text(launcher.updateStatus).font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
+                }
+            }
             Section("Mac shortcut") {
                 Picker("Show Keyline", selection: Binding(
                     get: { launcher.preferredShortcut },

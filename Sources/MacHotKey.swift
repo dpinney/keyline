@@ -50,6 +50,121 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         registerShortcut()
+        startUpdates()
+    }
+
+
+    // Launch Services gives the updater its own process. The launcher keeps
+    // its sandbox. No credential, path or download URL crosses this boundary.
+    var canUpdate: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "KeylineLocalUpdates") as? Bool == true &&
+            Bundle.main.bundleURL.path == "/Applications/Keyline.app"
+    }
+    @Published private(set) var automaticUpdates = UserDefaults.standard.object(forKey: "automaticUpdates") as? Bool ?? true
+    @Published private(set) var checkingUpdate = false
+    @Published private(set) var updateStatus = UserDefaults.standard.string(forKey: "macUpdateStatus")
+        ?? "Keyline checks daily and restarts when the launcher is hidden."
+    private var request: String?
+    private var mode = ""
+    private var hiddenSince: Date?
+    private var timer: Timer?
+    private let channel = Notification.Name("org.pinney.keyline.update.reply")
+
+    func setAutomaticUpdates(_ enabled: Bool) {
+        automaticUpdates = enabled
+        UserDefaults.standard.set(enabled, forKey: "automaticUpdates")
+        if enabled { UserDefaults.standard.removeObject(forKey: "macLastCheck") }
+    }
+
+    private func startUpdates() {
+        guard canUpdate else { return }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(updateReply(_:)),
+            name: channel, object: nil, suspensionBehavior: .deliverImmediately)
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--keyline-ready"), args.indices.contains(i+1),
+           let id = UUID(uuidString: args[i+1]) {
+            if args.contains("--keyline-background") { hide() }
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name("org.pinney.keyline.ready"), object: id.uuidString,
+                userInfo: nil, deliverImmediately: true)
+        }
+        if automaticUpdates && args.contains("--keyline-installed") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.checkForUpdate("setup") }
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkWhenIdle() }
+        }
+    }
+
+    private var inactive: Bool {
+        !NSApp.isActive && NSApp.modalWindow == nil &&
+            !(launcherWindow?.isVisible ?? false) &&
+            !NSApp.windows.contains(where: { $0.attachedSheet != nil })
+    }
+
+    private func checkWhenIdle() {
+        guard automaticUpdates, inactive else { hiddenSince = nil; return }
+        guard let since = hiddenSince else { hiddenSince = Date(); return }
+        let last = UserDefaults.standard.object(forKey: "macLastCheck") as? Date ?? .distantPast
+        if Date().timeIntervalSince(since) >= 30 && Date().timeIntervalSince(last) >= 86400 {
+            checkForUpdate("auto")
+        }
+    }
+
+    func checkForUpdate(_ kind: String = "manual") {
+        guard !checkingUpdate else { return }
+        guard canUpdate else {
+            NSWorkspace.shared.open(URL(string: "https://github.com/dpinney/keyline/releases/latest")!)
+            return
+        }
+        checkingUpdate = true
+        updateStatus = "Checking GitHub…"
+        let id = UUID().uuidString
+        request = id
+        mode = kind
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Keyline Updater.app")
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        let url = URL(string: "keyline-update://\(kind)/\(id)")!
+        NSWorkspace.shared.open([url], withApplicationAt: helper, configuration: config) { [weak self] _, error in
+            if error != nil {
+                DispatchQueue.main.async { self?.finishCheck(id, "The updater couldn’t open. Try the Mac installer again.", success: false) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak self] in
+            self?.finishCheck(id, "The update check timed out. Try again.", success: false)
+        }
+    }
+
+    @objc private func updateReply(_ note: Notification) {
+        guard let id = request, let message = note.object as? String, message.hasPrefix(id + "/") else { return }
+        switch message.dropFirst(id.count + 1) {
+        case "quit":
+            if mode == "manual" || (mode == "auto" && automaticUpdates && inactive && hiddenSince != nil) {
+                NSApp.terminate(nil)
+            } else {
+                finishCheck(id, "Update deferred until the launcher is hidden.", success: false)
+            }
+        case "ok":
+            finishCheck(id, "Up to date. Checked " + Date.now.formatted(date: .abbreviated, time: .shortened) + ".", success: true)
+        case "login":
+            finishCheck(id, "Connect GitHub access to check this private repository.", success: true)
+        case "later":
+            finishCheck(id, "Update postponed. Check again when you’re ready.", success: true)
+        case "blocked":
+            finishCheck(id, "An update failed to start. Check manually to retry.", success: true)
+        default:
+            finishCheck(id, "Couldn’t update. Check manually for details.", success: false)
+        }
+    }
+
+    private func finishCheck(_ id: String, _ message: String, success: Bool) {
+        guard request == id else { return }
+        request = nil
+        checkingUpdate = false
+        updateStatus = message
+        UserDefaults.standard.set(message, forKey: "macUpdateStatus")
+        UserDefaults.standard.set(Date().addingTimeInterval(success ? 0 : -23 * 3600), forKey: "macLastCheck")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -74,6 +189,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     }
 
     func show() {
+        hiddenSince = nil
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         NSApp.activate()
         guard let launcherWindow else {
@@ -106,6 +222,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     }
 
     @objc private func windowDidBecomeKey(_ notification: Notification) {
+        hiddenSince = nil
         postWindowDidShow()
     }
 

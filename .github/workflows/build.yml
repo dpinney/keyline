@@ -30,7 +30,6 @@ jobs:
           "$RUNNER_TEMP/KeylineReleaseTest" --live
 
   macos:
-    if: github.ref != 'refs/heads/codex/mac-update-checks'
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
