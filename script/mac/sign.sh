@@ -139,7 +139,7 @@ stage_release() {
     codesign "${args[@]}" "$app/$helper"
     codesign "${args[@]}" --entitlements "$(dirname "$0")/Keyline.entitlements" "$app"
     verify "$app" "$identifier" Keyline
-    codesign -d --entitlements - "$app" > "$stage/entitlements.plist" 2>/dev/null
+    codesign -d --entitlements - --xml "$app" > "$stage/entitlements.plist" 2>/dev/null
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$stage/entitlements.plist")" == true ]] || fail "App sandbox verification failed."
     printf '%s\n' "$identity" > "$stage/signature"
     check_identity "$app" >> "$stage/signature"

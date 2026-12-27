@@ -1,5 +1,6 @@
 import AppKit
 import Security
+import LocalAuthentication
 
 // Keep private repository credentials separate from the launcher's accounts.
 // An existing GitHub CLI login is used in place, never copied into this item.
@@ -13,7 +14,11 @@ enum UpdateAccess {
     static func load(silent: Bool) throws -> String? {
         var request = query
         request[kSecReturnData as String] = true
-        if silent { request[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
+        if silent {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            request[kSecUseAuthenticationContext as String] = context
+        }
         var value: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &value)
         if status == errSecItemNotFound { return nil }
