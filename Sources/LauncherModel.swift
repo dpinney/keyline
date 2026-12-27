@@ -317,10 +317,10 @@ final class LauncherModel: ObservableObject {
     }
 
     var searchPlaceholder: String {
-        if isChoosingCopyFolder { return "Filter destination folders" }
-        if sendTitle != nil { return "Find an app, folder, or action" }
+        if isChoosingCopyFolder { return "Destination folder" }
+        if sendTitle != nil { return "App, folder or action" }
         if browsing { return "Filter this folder" }
-        return searchesFullText ? "Search titles and contents" : "Search titles or initials"
+        return searchesFullText ? "Title or contents" : "Title or initials"
     }
 
     var isReturnTarget: Bool {
@@ -1827,6 +1827,9 @@ final class LauncherModel: ObservableObject {
             }
         } catch is CancellationError {
             return
+        } catch GoogleOAuth.Failure.connection {
+            // On a cold launch the first network request refreshes the token.
+            driveNotice = .offline
         } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
             driveNotice = .offline
         } catch {

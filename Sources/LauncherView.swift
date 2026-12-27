@@ -8,6 +8,16 @@ import QuickLookUI
 import QuickLook
 #endif
 
+private let launcherTeal = Color(red: 0.09, green: 0.39, blue: 0.38)
+
+private extension View {
+    // Filled buttons use white text even in dark mode. Keep the lighter
+    // foreground accent for links and icons on a dark background.
+    func launcherPrimaryButton() -> some View {
+        buttonStyle(.borderedProminent).tint(launcherTeal)
+    }
+}
+
 struct LauncherView: View {
     @ObservedObject var model: LauncherModel
     var hotKeyLabel: String? = nil
@@ -110,7 +120,7 @@ struct LauncherView: View {
         colorScheme == .dark ? Color(red: 0.12, green: 0.16, blue: 0.19) : .white
     }
     private var accent: Color {
-        colorScheme == .dark ? Color(red: 0.52, green: 0.85, blue: 0.80) : Color(red: 0.09, green: 0.39, blue: 0.38)
+        colorScheme == .dark ? Color(red: 0.52, green: 0.85, blue: 0.80) : launcherTeal
     }
 
     private var launcher: some View {
@@ -261,7 +271,7 @@ struct LauncherView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 28, height: 28)
-                .background(Color(red: 0.09, green: 0.39, blue: 0.38), in: RoundedRectangle(cornerRadius: 8))
+                .background(launcherTeal, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
             Text("Keyline")
                 .font(.system(.headline, design: .monospaced))
@@ -422,7 +432,7 @@ struct LauncherView: View {
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
-                    .buttonStyle(.borderedProminent)
+                    .launcherPrimaryButton()
                 Button("Pin Files", systemImage: "pin") { pick(.documents) }
                     .buttonStyle(.bordered)
             }
@@ -774,14 +784,14 @@ struct LauncherView: View {
                 Button("Search live Safari bookmarks") {
                     Task { await model.setLiveSafariBookmarks(true) }
                 }
-                .buttonStyle(.borderedProminent)
+                .launcherPrimaryButton()
             }
             #else
             Text("Import your bookmarks and Favorites from a Safari export.").foregroundStyle(.secondary)
             #endif
             Button("Bookmark settings") { settings(.bookmark) }
                 #if os(iOS)
-                .buttonStyle(.borderedProminent)
+                .launcherPrimaryButton()
                 #endif
         }
     }
@@ -827,14 +837,14 @@ struct LauncherView: View {
                 #endif
                 if !model.safariBusy {
                     Button("Open settings") { settings() }
-                        .buttonStyle(.borderedProminent)
+                        .launcherPrimaryButton()
                 }
             } else if model.source == .calendar {
                 if model.calendarAccess != .fullAccess {
                     Text("Search Calendar").font(.headline)
                     Text("Keyline needs Full Access to read event titles. It never edits your events.")
                         .foregroundStyle(.secondary)
-                    CalendarControls(model: model).buttonStyle(.borderedProminent)
+                    CalendarControls(model: model).launcherPrimaryButton()
                 } else if model.calendarBusy {
                     ProgressView("Reading calendar events…")
                 } else {
@@ -847,11 +857,11 @@ struct LauncherView: View {
             } else if model.source == .contacts && !model.contactsAllowed {
                 Text("Enable Contacts search").font(.headline)
                 Button("Allow Contacts access") { Task { await model.enableContacts() } }
-                    .buttonStyle(.borderedProminent)
+                    .launcherPrimaryButton()
             } else if model.source == .reminders && !model.remindersAllowed {
                 Text("Enable Reminders search").font(.headline)
                 Button("Allow Reminders access") { Task { await model.enableReminders() } }
-                    .buttonStyle(.borderedProminent)
+                    .launcherPrimaryButton()
             } else if model.source == .shortcuts && model.shortcutCount == 0 {
                 Text("Search Apple Shortcuts").font(.headline)
                 #if os(macOS)
@@ -866,7 +876,7 @@ struct LauncherView: View {
                             else { await model.setShortcutIndexing(true) }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .launcherPrimaryButton()
                 }
                 #else
                 Text("Add names from the Shortcuts app, then tap a result to run it.").foregroundStyle(.secondary)
@@ -875,7 +885,7 @@ struct LauncherView: View {
             } else if model.source == .apps && !model.hasQuery {
                 Text("No apps indexed").font(.headline)
                 Button("Open settings") { settings() }
-                    .buttonStyle(.borderedProminent)
+                    .launcherPrimaryButton()
             } else if model.source == .drive && model.account == nil {
                 if model.driveBusy {
                     ProgressView("Connecting Google Drive…")
@@ -895,7 +905,7 @@ struct LauncherView: View {
                         .foregroundStyle(.secondary)
                     #endif
                     Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
-                        .buttonStyle(.borderedProminent)
+                        .launcherPrimaryButton()
                 }
             } else if model.initialLoad || model.folderBusy && model.hasFileGrants && model.source == .files {
                 ProgressView("Loading indexed items…").controlSize(.small)
@@ -968,18 +978,26 @@ struct LauncherView: View {
                 Text(model.showingCachedFiles ? "Searching saved titles · Refreshing…" : "Refreshing Files…")
                     .foregroundStyle(.secondary)
             } else if model.driveOffline, model.source == nil || model.source == .drive || model.source == .files {
-                Button("Drive offline · Retry") { Task { await model.refreshDrive() } }
-                    .buttonStyle(.plain)
-                    .disabled(model.driveBusy)
-                    .help(model.driveMessage ?? "")
-                    .foregroundStyle(accent)
+                Button {
+                    Task { await model.refreshDrive() }
+                } label: {
+                    Text("Drive offline · Retry")
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
+                }
+                .buttonStyle(.plain)
+                .disabled(model.driveBusy)
+                .help(model.driveMessage ?? "")
+                .foregroundStyle(accent)
             } else if !model.driveOffline, let message = model.driveMessage, model.source != .drive || model.account != nil {
                 Button("Drive needs attention") { settings(.drive) }
                     .buttonStyle(.plain)
                     .help(message)
                     .foregroundStyle(.secondary)
             } else if model.account != nil && model.source == .drive {
-                Text("\(model.driveCount.formatted()) Drive items")
+                Text(model.driveCount == 1 ? "1 Drive item" : "\(model.driveCount.formatted()) Drive items")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -1012,7 +1030,7 @@ struct LauncherView: View {
             #else
             Text("Connect Fastmail or iCloud Mail to search your messages.").foregroundStyle(.secondary)
             #endif
-            Button("Mail settings") { settings(.mail) }.buttonStyle(.borderedProminent)
+            Button("Mail settings") { settings(.mail) }.launcherPrimaryButton()
         }
     }
 

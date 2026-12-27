@@ -50,7 +50,7 @@ for test in json.loads(manifest.read_text()):
         if re.fullmatch(r'Keyline-iPhone-[-A-Za-z0-9]+', name):
             shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
 PY
-    echo "Passed ${#tests[@]} $config UI tests on $model ($runtime, $profile)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "$config UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
 # Only create disposable simulators. Never reuse a developer's phone, accounts
@@ -58,8 +58,10 @@ PY
 run_phone() (
     set -euo pipefail
     local profile=$1 runtime=$2 model=$3
-    local udid work
+    local work
     work=$(mktemp -d "$derived/Phone-$profile.XXXXXX")
+    # Keep the ID in this subshell. Bash drops function locals before the
+    # EXIT trap when a nested command fails.
     udid=$(xcrun simctl create "Keyline-$profile-$$" "$model" "$runtime")
     cleanup() {
         xcrun simctl shutdown "$udid" || true
@@ -74,15 +76,15 @@ run_phone() (
         xcrun simctl ui "$udid" content_size extra-large
     fi
     run_tests Debug
+    # Check the real Send To handoff for the synthetic spreadsheet without
+    # visiting a Google URL. Never print pasteboard contents in build logs.
+    if [[ "$(xcrun simctl pbpaste "$udid")" != "https://docs.google.com/spreadsheets/d/doc/edit" ]]; then
+        echo "::error::Copy link did not copy the expected Google Sheets URL"
+        exit 1
+    fi
     if [[ "$profile" == compact ]]; then
         run_tests Release
-        # Keep the fake account and file seeding out of shipped builds.
-        python3 - "$derived/Build/Products/Release-iphonesimulator/Keyline.app/Keyline" <<'PY'
-import pathlib, sys
-app = pathlib.Path(sys.argv[1]).read_bytes()
-if any(marker in app for marker in [b"KEYLINE_UI_DRIVE", b"--keyline-smoke-test"]):
-    sys.exit("Simulator fixture present in Release app")
-PY
+        python3 script/verify_iphone.py "$derived/Build/Products/Release-iphonesimulator/Keyline.app"
     fi
 )
 

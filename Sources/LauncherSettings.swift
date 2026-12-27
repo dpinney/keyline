@@ -255,7 +255,7 @@ struct LauncherSettings: View {
     private func summary(_ pane: Pane) -> String {
         switch pane {
         case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
-        case .drive: model.account == nil ? "Not connected" : "\(model.driveCount.formatted()) items"
+        case .drive: model.account == nil ? "Not connected" : driveItemCount
         case .mail: model.mailUsername == nil && model.fastmail.username == nil
             ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
         case .bookmarks: model.searchableBookmarks > 0 ? "\(model.searchableBookmarks.formatted()) indexed" : "Import bookmarks and Favorites"
@@ -765,6 +765,10 @@ struct LauncherSettings: View {
         }
     }
 
+    private var driveItemCount: String {
+        model.driveCount == 1 ? "1 item" : "\(model.driveCount.formatted()) items"
+    }
+
     @ViewBuilder
     private var drive: some View {
         Section("Google Drive") {
@@ -783,7 +787,7 @@ struct LauncherSettings: View {
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
                 if let updated = model.driveUpdatedAt {
-                    Text("\(model.driveCount.formatted()) items · Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
+                    Text("\(driveItemCount) · Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("Rebuild Drive index", systemImage: "arrow.clockwise") {

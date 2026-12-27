@@ -25,6 +25,7 @@ final class GoogleAuth {
     private static let sessionKey = "keyline.google.session"
     private let builtIn: GoogleClient?
     private let defaults: UserDefaults
+    private let makeOAuth: (GoogleClient) -> GoogleOAuth
     private(set) var imported: GoogleClient?
     var client: GoogleClient? { imported ?? builtIn }
     private var credential: DriveCredential?
@@ -35,8 +36,10 @@ final class GoogleAuth {
         client != nil && client == builtIn && defaults.string(forKey: Self.sessionKey) == nil
     }
 
-    init(bundle: Bundle = .main, defaults: UserDefaults = .standard) {
+    init(bundle: Bundle = .main, defaults: UserDefaults = .standard,
+         makeOAuth: @escaping (GoogleClient) -> GoogleOAuth = { GoogleOAuth(client: $0) }) {
         self.defaults = defaults
+        self.makeOAuth = makeOAuth
         let bundleID = bundle.bundleIdentifier ?? ""
         let configured = bundle.object(forInfoDictionaryKey: "GIDClientID") as? String ?? ""
         builtIn = try? GoogleClient.parse(Data(configured.utf8), bundleID: bundleID)
@@ -90,7 +93,7 @@ final class GoogleAuth {
 
     func signIn() async throws -> Account {
         guard let client else { throw AccessError.configuration }
-        let flow = GoogleOAuth(client: client)
+        let flow = makeOAuth(client)
         let browser = try SignInBrowser.active()
         let callback = try await browser.open(flow.authorizationURL, scheme: client.scheme)
         let tokens = try await flow.exchange(callback: callback)
@@ -160,7 +163,7 @@ final class GoogleAuth {
                 guard let self else { throw CancellationError() }
                 defer { if self.credential?.id == saved.id { self.pendingRefresh = nil } }
 
-                let tokens = try await GoogleOAuth(client: client).refresh(saved.refresh)
+                let tokens = try await self.makeOAuth(client).refresh(saved.refresh)
                 guard self.credential?.id == saved.id else { throw AccessError.reconnect }
                 if let rotated = tokens.refreshToken, !rotated.isEmpty, saved.refresh != rotated {
                     var replacement = saved
@@ -273,16 +276,15 @@ private final class SignInBrowser: NSObject, ASWebAuthenticationPresentationCont
 extension GoogleAuth {
     // An in-memory sign-in for the disposable simulator. Do not read or
     // write a Google credential in the simulator's Keychain.
-    static func simulatedDrive(permissionID: String) -> GoogleAuth {
+    static func simulatedDrive(permissionID: String, transport: @escaping GoogleOAuth.Transport) -> GoogleAuth {
         let defaults = UserDefaults(suiteName: "org.pinney.keyline.drive-fixture")!
         let account = Account(id: "drive:" + permissionID, email: "fixture@example.invalid")
         let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8), bundleID: "")
         let id = UUID()
         defaults.setVolatileDomain([sessionKey: id.uuidString], forName: UserDefaults.argumentDomain)
-        let auth = GoogleAuth(defaults: defaults)
+        let auth = GoogleAuth(defaults: defaults) { GoogleOAuth(client: $0, transport: transport) }
         auth.imported = client
-        auth.credential = DriveCredential(id: id, account: account, clientID: client.id, refresh: "")
-        auth.bearer = ("fixture", .distantFuture)
+        auth.credential = DriveCredential(id: id, account: account, clientID: client.id, refresh: "fixture")
         return auth
     }
 }

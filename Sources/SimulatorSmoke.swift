@@ -348,7 +348,17 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
         guard let scenario, ["online", "offline", "other"].contains(scenario) else { return nil }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SimulatorDrive.self]
-        let auth = GoogleAuth.simulatedDrive(permissionID: scenario == "other" ? "second" : "sample")
+        let auth = GoogleAuth.simulatedDrive(permissionID: scenario == "other" ? "second" : "sample") { request in
+            guard request.url?.host == "oauth2.googleapis.com", request.httpMethod == "POST" else {
+                throw URLError(.badServerResponse)
+            }
+            let offline = scenario == "offline" && firstRequest.withLock { first in
+                defer { first = false }
+                return first
+            }
+            if offline { throw URLError(.notConnectedToInternet) }
+            return (Data(#"{"access_token":"fixture","expires_in":3600,"token_type":"Bearer"}"#.utf8), 200)
+        }
         return (auth, DriveSync(session: URLSession(configuration: config)))
     }
 
@@ -357,11 +367,7 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     override func startLoading() {
-        let offline = Self.scenario == "offline" && Self.firstRequest.withLock { first in
-            defer { first = false }
-            return first
-        }
-        guard !offline, Self.scenario != "other" else {
+        guard Self.scenario != "other" else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }

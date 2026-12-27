@@ -17,11 +17,14 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(files.isSelected)
         XCTAssertEqual(mode.value as? String, "On")
         app.buttons["Sources and settings"].tap()
-        XCTAssertTrue(app.buttons["settings-files"].waitForExistence(timeout: 8))
+        // From Files, Settings opens directly to Folders & Pins.
+        let back = app.buttons["settings-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["Pin Files"].exists)
 
         let url = try XCTUnwrap(URL(string: "keyline://search?q=Caf%C3%A9%20%26%20Tea"))
         app.open(url)
-        XCTAssertTrue(app.buttons["settings-files"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(back.waitForNonExistence(timeout: 10), app.debugDescription)
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "Café & Tea")
@@ -217,8 +220,16 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(renamed.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(budget.exists)
         XCTAssertFalse(retry.exists)
+        XCTAssertTrue(app.staticTexts["1 Drive item"].exists)
         XCTAssertEqual(field.value as? String, "juniper")
         capture("Keyline-iPhone-Drive-Recovered")
+        app.buttons["Send Juniper Forecast"].tap()
+        let copy = app.buttons["Copy link"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
+        XCTAssertTrue(renamed.isSelected)
+        XCTAssertEqual(field.value as? String, "juniper")
         app.terminate()
 
         // Neither title should be visible to a different account while offline.

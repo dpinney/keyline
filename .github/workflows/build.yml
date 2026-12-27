@@ -134,7 +134,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Exercise signing, device selection and installation with fixtures
-        run: bash script/tests/install_iphone.sh
+        run: |
+          python3 -B script/tests/test_iphone_simulators.py
+          bash script/tests/install_iphone.sh
       - name: Build, verify and launch the Mac installer for iPhone
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
@@ -179,6 +181,7 @@ jobs:
           /usr/bin/ditto -x -k "$archive" "$unpacked"
           bundle="$unpacked/Keyline.app"
           test -x "$bundle/Keyline"
+          python3 script/verify_iphone.py "$bundle"
           bash script/configure_google.sh --verify "$bundle/Info.plist"
           lipo "$bundle/Keyline" -verify_arch arm64
           test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$bundle/Info.plist")" = iPhoneOS
