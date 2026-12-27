@@ -127,11 +127,13 @@ struct LauncherView: View {
 
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
-            if !compact { header }
+            if model.sendTitle != nil { navigationBar }
+            else if !compact { header }
             search
-            if model.isGlobalSearch { sourcePicker } else { navigationBar }
+            if model.isGlobalSearch { sourcePicker }
+            else if model.sendTitle == nil { navigationBar }
             resultList
-            footer
+            controls
         }
         .padding(.horizontal, 16)
         .padding(.vertical, spacing)
@@ -175,6 +177,9 @@ struct LauncherView: View {
             #if os(iOS)
             recordCard = nil
             #endif
+        }
+        .sheet(item: $model.planDraft, onDismiss: model.refocus) { draft in
+            PlanEditor(draft: draft, saved: model.didCreatePlan)
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
             #if os(macOS)
@@ -494,6 +499,58 @@ struct LauncherView: View {
         }
     }
 
+    @ViewBuilder
+    private var controls: some View {
+        #if os(iOS)
+        if !compact && !model.results.isEmpty && (model.hasQuery || model.sendTitle != nil)
+            && !dynamicTypeSize.isAccessibilitySize {
+            HStack(spacing: 0) {
+                footer
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                stepButton(-1, icon: "chevron.up", label: "Previous result")
+                stepButton(1, icon: "chevron.down", label: "Next result")
+                let choosing = model.sendTitle != nil
+                Button {
+                    _ = request(choosing ? .open : .send)
+                } label: {
+                    Image(systemName: choosing ? "return" : "arrow.right.to.line")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 48, height: 36)
+                        .foregroundStyle(accent)
+                        .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 52, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choosing ? "Choose destination" : "Tab to destinations")
+                .disabled(model.navigationLoading || model.selected == nil ||
+                          (!choosing && !(model.selected.map(model.canSend) ?? false)))
+            }
+        } else { footer }
+        #else
+        footer
+        #endif
+    }
+
+    #if os(iOS)
+    private func stepButton(_ offset: Int, icon: String, label: String) -> some View {
+        Button {
+            cancelPending()
+            model.move(offset)
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .buttonStyle(.plain)
+        .disabled(model.selectedID != nil &&
+                  model.selectedID == (offset < 0 ? model.results.first?.id : model.results.last?.id))
+    }
+    #endif
+
     private var navigationBar: some View {
         HStack(spacing: 9) {
             Button {
@@ -509,18 +566,30 @@ struct LauncherView: View {
             .accessibilityLabel("Back")
             .disabled(!model.canGoBack)
             if let sendTitle = model.sendTitle {
+                Image(systemName: model.sendIcon ?? "doc")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 32, height: 32)
+                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.isChoosingCopyFolder ? model.browseTitle : "Send To")
-                        .font(.subheadline.weight(.semibold))
                     Text(sendTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Label(model.destinationTitle, systemImage: "arrow.turn.down.right")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(accent)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 2)
+                if model.navigationLoading { ProgressView().controlSize(.small) }
                 Button("Cancel") { _ = model.cancelSend() }
                     .buttonStyle(.plain)
                     .foregroundStyle(accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .fixedSize()
             } else {
                 Text(model.browseTitle)
                     .font(.subheadline.weight(.semibold))
@@ -609,6 +678,9 @@ struct LauncherView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 4) {
+                    if let incoming = model.incomingItem, model.isGlobalSearch, model.source == nil, !model.hasQuery {
+                        handoffRow(incoming)
+                    }
                     if showFileSetup {
                         fileOnboarding.padding(.bottom, 8).id("source-setup")
                     }
@@ -634,6 +706,32 @@ struct LauncherView: View {
                 }
             }
         }
+    }
+
+    private func handoffRow(_ item: SearchItem) -> some View {
+        HStack(spacing: 8) {
+            Button(action: model.revealHandoff) {
+                HStack(spacing: 11) {
+                    Image(systemName: "arrow.right.square")
+                        .foregroundStyle(accent)
+                        .frame(width: 35, height: 35)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("From \(model.peerLabel)").font(.caption.weight(.semibold)).foregroundStyle(accent)
+                        Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .accessibilityLabel("Show \(item.title) from \(model.peerLabel)")
+            Button(action: model.dismissHandoff) {
+                Image(systemName: "xmark").foregroundStyle(.secondary).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Dismiss handoff")
+        }
+        .padding(8)
+        .buttonStyle(.plain)
+        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.3)).allowsHitTesting(false))
     }
 
     private func resultTint(_ source: SearchSource) -> Color {
@@ -690,7 +788,7 @@ struct LauncherView: View {
                             .foregroundStyle(accent)
                             .accessibilityHidden(true)
                     }
-                    if canEnter {
+                    if canEnter || model.hasNextStep(item) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(accent)
@@ -859,7 +957,7 @@ struct LauncherView: View {
             } else if model.source == .calendar {
                 if model.calendarAccess != .fullAccess {
                     Text("Search Calendar").font(.headline)
-                    Text("Keyline needs Full Access to read event titles. It never edits your events.")
+                    Text("Allow access to search events. New events are saved only when you choose Create.")
                         .foregroundStyle(.secondary)
                     CalendarControls(model: model).launcherPrimaryButton()
                 } else if model.calendarBusy {
@@ -980,7 +1078,11 @@ struct LauncherView: View {
             } else if model.isChoosingCopyFolder {
                 Text("Choose Copy here to confirm").foregroundStyle(.secondary)
             } else if model.sendTitle != nil {
-                Text("Apps, folders, and share actions").foregroundStyle(.secondary)
+                #if os(iOS)
+                Text(model.destinationHint).foregroundStyle(.secondary)
+                #else
+                Text("Type to filter").foregroundStyle(.secondary)
+                #endif
             } else if model.fullTextSearching {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
             } else if searchingMail {
@@ -1025,7 +1127,7 @@ struct LauncherView: View {
             Spacer()
             #if os(macOS)
             if model.sendTitle != nil {
-                Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
+                Text("↑↓ select  ·  ← back  ·  ↵ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil, let selected = model.selected {
@@ -1132,7 +1234,7 @@ struct LauncherView: View {
     }
 
     private func request(_ action: SelectionAction) -> Bool {
-        guard previewURL == nil, abbreviationItem == nil else { return false }
+        guard previewURL == nil, abbreviationItem == nil, model.planDraft == nil else { return false }
         // Ignore repeated shortcuts while a document is being prepared.
         if activeOperation != nil { return action == .preview || action == .send }
         // Keyboard actions must never fall through to a temporary first row
@@ -1159,8 +1261,13 @@ struct LauncherView: View {
         switch action {
         case .open: open(item); return true
         case .preview: return preview(item)
-        case .send: cancelPending(); return model.beginSend(item)
-        case .browse: cancelPending(); return model.enterFolder(item)
+        case .send:
+            cancelPending()
+            return model.sendTitle == nil ? model.beginSend(item) : model.advanceDestination(item)
+        case .browse:
+            cancelPending()
+            if model.hasNextStep(item) { return model.advanceDestination(item) }
+            return model.enterFolder(item)
         }
     }
 

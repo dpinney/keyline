@@ -408,6 +408,18 @@ struct SearchIndex: Sendable {
     }
     func contains(id: String) -> Bool { offsetsByID[id] != nil }
 
+    func uniqueItem(in source: SearchSource, matching: (SearchItem) -> Bool) -> SearchItem? {
+        var result: SearchItem?
+        for index in filters.indices where filters[index].source == source {
+            if Task.isCancelled { return nil }
+            let row = entries[index].item
+            guard matching(row) else { continue }
+            if result != nil { return nil }
+            result = row
+        }
+        return result
+    }
+
     /// Reused sources precede the new rows. As in a fresh index, the first copy of each ID wins.
     init(items: [SearchItem], reusing sources: [SearchIndex] = []) {
         if items.isEmpty, sources.count == 1 {

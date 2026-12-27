@@ -20,12 +20,15 @@ struct ContactDetail: Identifiable, Sendable {
 struct ContactSnapshot: Sendable {
     let items: [SearchItem]
     let details: [String: ContactDetail]
+    let recipients: [DestinationPerson]
 }
 
 @MainActor
 final class ContactSource {
     private let reader = ContactReader()
     private var details: [String: ContactDetail] = [:]
+    private var recipients: [DestinationPerson] = []
+    var emailDestinations: [DestinationPerson] { canRead ? recipients : [] }
 
     var status: CNAuthorizationStatus {
         CNContactStore.authorizationStatus(for: .contacts)
@@ -49,6 +52,7 @@ final class ContactSource {
     func items() async throws -> [SearchItem] {
         guard canRead else {
             details.removeAll()
+            recipients.removeAll()
             return []
         }
 
@@ -59,15 +63,18 @@ final class ContactSource {
             throw CancellationError()
         } catch {
             details.removeAll()
+            recipients.removeAll()
             throw error
         }
         try Task.checkCancellation()
         guard canRead else {
             details.removeAll()
+            recipients.removeAll()
             return []
         }
 
         details = snapshot.details
+        recipients = snapshot.recipients
         return snapshot.items
     }
 
@@ -120,7 +127,11 @@ private actor ContactReader {
         }
 
         try Task.checkCancellation()
-        return ContactSnapshot(items: items, details: details)
+        let recipients = items.compactMap { item -> DestinationPerson? in
+            guard let detail = details[item.id] else { return nil }
+            return DestinationPerson(detail.id, name: detail.name, addresses: detail.emails.map(\.value))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return ContactSnapshot(items: items, details: details, recipients: recipients)
     }
 }
 

@@ -116,6 +116,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var showExamples = UserDefaults.standard.bool(forKey: "showExamples")
     @Published private(set) var focusRequest = 0
     @Published var actionError: String?
+    @Published var planDraft: PlanDraft?
     @Published private(set) var actionStatus: String?
     private enum NavigationLoad { case folder, send, action }
     @Published private var navigationLoad: NavigationLoad?
@@ -146,6 +147,9 @@ final class LauncherModel: ObservableObject {
     private var deviceRevision = 0
     private var shortcutAliases: [String: String] = [:]
     private var pendingLearning: SearchUsage?
+    private var handoff: DeviceHandoff?
+    private var handoffTask: Task<Void, Never>?
+    @Published private(set) var incomingItem: SearchItem?
     private var devicePending = false
     private var deviceDebounce: Task<Void, Never>?
     private var lastDeviceCheck: ContinuousClock.Instant?
@@ -313,6 +317,26 @@ final class LauncherModel: ObservableObject {
     }
 
     var sendTitle: String? { page.send?.origin.title }
+    var sendIcon: String? { page.send?.origin.icon }
+    var destinationTitle: String {
+        if isChoosingCopyFolder { return browseTitle }
+        return page.send?.step ?? "Send To"
+    }
+    var destinationHint: String {
+        guard let send = page.send else { return "" }
+        if send.step != nil { return "Filter or choose a destination" }
+        return send.origin.source == .files ? "Search actions, people or folders" : "Search actions or people"
+    }
+
+    func hasNextStep(_ item: SearchItem) -> Bool {
+        guard let send = page.send, let choice = send.actions[item.id] else { return false }
+        switch choice {
+        case .group: return true
+        case .person(let person): return person.addresses.count > 1
+        case .plan: return true
+        default: return false
+        }
+    }
 
     var isChoosingCopyFolder: Bool {
         if case .folders(_, _, _, let send, _) = page { return send != nil }
@@ -321,7 +345,7 @@ final class LauncherModel: ObservableObject {
 
     var searchPlaceholder: String {
         if isChoosingCopyFolder { return "Destination folder" }
-        if sendTitle != nil { return "App, folder or action" }
+        if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Find a destination" }
         if browsing { return "Filter this folder" }
         return searchesFullText ? "Title or contents" : "Title or initials"
     }
@@ -428,6 +452,7 @@ final class LauncherModel: ObservableObject {
             searchesFullText = false
             Task { await localText.clear() }
         }
+        planDraft = nil
         reset(refocusSearch: false, query: text)
         launchRequest += 1
         refocus()
@@ -1376,8 +1401,14 @@ final class LauncherModel: ObservableObject {
     }
 
     func canSend(_ item: SearchItem) -> Bool {
-        guard sendTitle == nil else { return false }
-        return item.source == .files || item.url?.isWebLink == true
+        sendTitle == nil && item.source != .sample && !item.title.isEmpty
+    }
+
+    private var planningKinds: Set<PlanningKind> {
+        var kinds: Set<PlanningKind> = []
+        if [.fullAccess, .notDetermined].contains(calendar.status) { kinds.insert(.event) }
+        if [.fullAccess, .notDetermined].contains(reminders.status) { kinds.insert(.reminder) }
+        return kinds
     }
 
     @discardableResult
@@ -1388,44 +1419,89 @@ final class LauncherModel: ObservableObject {
         let learningQuery = isGlobalSearch ? query : ""
         let learningSource = source
         let learningFullText = searchesFullText
-        let knownFolders = folderItems // writableFolders filters on the folder actor.
+        let knownFolders = folderItems
+        // Touch can select a different row than the keyboard had highlighted.
+        if results.contains(where: { $0.id == item.id }) {
+            chosenID = item.id
+            selectedID = item.id
+        }
         navigationTask = Task {
             do {
-                let payload: HandoffPayload
+                try Task.checkCancellation()
+                var file: AppleFolderFile?
                 var roots: [SearchItem] = []
                 var destinations: [SearchItem] = []
                 if item.source == .files {
-                    let file = try await self.file(item)
-                    payload = HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+                    file = try await self.file(item)
                     roots = await folders.roots(writableOnly: true)
                     destinations = await folders.writableFolders(knownFolders)
-                } else if let url = item.url, url.isWebLink {
-                    payload = HandoffPayload(url: url, rootURL: nil)
-                } else {
-                    _ = finishNavigationLoad(revision)
-                    return
                 }
                 guard revision == navigationRevision else { return }
-                var actions = [
-                    SendChoice.reference(isFile: payload.url.isFileURL),
-                    SendChoice.share()
-                ]
-                if let url = ApplicationSource.captureURL(title: item.title, link: payload.url) {
-                    actions.append(.capture(url))
-                }
-                actions += PlatformHandoff.applications(for: payload).map(SendChoice.application)
-                let send = PendingSend(origin: item, payload: payload, query: learningQuery,
-                                       source: learningSource, fullText: learningFullText, choices: actions)
-                let shortcuts = actions.map(\.row) + roots
-                let available = actions.map(\.row) + destinations + roots
-                let sendIndex = await Task.detached(priority: .userInitiated) {
-                    SearchIndex(items: available)
+                let input = ActionInput(item, file: file?.fileURL)
+                let payload = input.link.map { HandoffPayload(url: $0, rootURL: file?.rootURL) }
+                let apps: [SendChoice]
+                if platformExtras, let payload {
+                    apps = PlatformHandoff.applications(for: payload).map(SendChoice.application)
+                } else { apps = [] }
+                let people = contacts.emailDestinations
+                let names = shortcutItems + appItems.filter { $0.shortcutName != nil }
+                let mail = PlatformHandoff.canCompose(input)
+                let plans = planningKinds
+                let peer = peerName(for: item)
+                let page = await Task.detached(priority: .userInitiated) { [roots, destinations] in
+                    let catalog = DestinationCatalog(input: input, people: people, shortcuts: names,
+                                                     canCompose: mail, canPlan: plans, peer: peer)
+                    let commands = catalog.primary + apps
+                    let choices = commands + catalog.contacts + catalog.shortcuts
+                    let send = PendingSend(input: input, payload: payload, query: learningQuery,
+                                           source: learningSource, fullText: learningFullText, choices: choices)
+                    let available = (destinations + roots).filter { send.acceptsFolder($0) }
+                    let first = commands.map(\.row) + roots.filter { send.acceptsFolder($0) }
+                    return LauncherPage.send(send, first, SearchIndex(items: choices.map(\.row) + available))
                 }.value
                 guard finishNavigationLoad(revision) else { return }
-                push(.send(send, shortcuts, sendIndex))
+                push(page)
             } catch {
                 if finishNavigationLoad(revision) { actionError = error.localizedDescription }
             }
+        }
+        return true
+    }
+
+    // A second Tab descends into the selected group without ever executing
+    // a shortcut, sending a message or saving a draft.
+    func advanceDestination(_ row: SearchItem) -> Bool {
+        guard let send = page.send else { return false }
+        if canEnterFolder(row) { return enterFolder(row) }
+        guard !navigationLoading, let action = send.actions[row.id] else { return true }
+        let title: String
+        let children: [SendChoice]
+        switch action {
+        case .group(let group):
+            title = group.title
+            children = send.choices.filter { choice in
+                switch (group, choice.action) {
+                case (.contacts, .person(let person)): return choice.row.id == person.id
+                case (.shortcuts, .shortcut): return true
+                default: return false
+                }
+            }
+        case .person(let person) where person.addresses.count > 1:
+            title = person.name
+            children = SendChoice.addresses(person)
+        default: return true
+        }
+        let revision = beginNavigationLoad(.send)
+        chosenID = row.id
+        navigationTask = Task {
+            let next = await Task.detached(priority: .userInitiated) {
+                let sub = PendingSend(input: send.input, payload: send.payload, query: send.query,
+                                      source: send.source, fullText: send.fullText, choices: children, step: title)
+                let rows = children.map(\.row)
+                return LauncherPage.send(sub, rows, SearchIndex(items: rows))
+            }.value
+            guard finishNavigationLoad(revision) else { return }
+            push(next)
         }
         return true
     }
@@ -1434,7 +1510,7 @@ final class LauncherModel: ObservableObject {
     func cancelSend() -> Bool {
         if navigationLoad == .send {
             cancelNavigationLoad()
-            return true
+            if page.send == nil { return true }
         }
         guard page.send != nil, let index = history.lastIndex(where: { $0.page.send == nil }) else { return false }
         restorePosition(at: index)
@@ -1464,6 +1540,7 @@ final class LauncherModel: ObservableObject {
 
     func canEnterFolder(_ item: SearchItem) -> Bool {
         guard item.isFolder else { return false }
+        if let send = page.send { return send.acceptsFolder(item) }
         if item.source == .drive { return driveBrowser?.containsFolder(id: item.id) ?? false }
         return item.source == .files || item.source == .sample
     }
@@ -1515,16 +1592,22 @@ final class LauncherModel: ObservableObject {
         if case .folders(let destination, _, _, _, true) = page,
            row.id == SendChoice.copyHere.id, let destination {
             action = .copy(to: destination.id)
-        } else if let choice = send.choices.first(where: { $0.row.id == row.id }) {
-            action = choice.action
+        } else if let choice = send.actions[row.id] {
+            action = choice
         } else {
             return true
         }
 
+        switch action {
+        case .group: return advanceDestination(row)
+        case .person(let person) where person.addresses.count > 1: return advanceDestination(row)
+        default: break
+        }
         let revision = beginNavigationLoad()
         navigationTask = Task {
             do {
                 try Task.checkCancellation()
+                try validateOrigin(send.origin)
                 let status: String?
                 switch action {
                 case .copy(let destination):
@@ -1533,16 +1616,48 @@ final class LauncherModel: ObservableObject {
                     let copy = try await folders.copy(file, to: destination)
                     status = "Copied \(copy.lastPathComponent)"
                 case .reference:
-                    try PlatformHandoff.copyReference(send.payload)
-                    status = send.payload.url.isFileURL ? "Path copied" : "Link copied"
+                    try PlatformHandoff.copyText(send.input.reference)
+                    status = send.input.isFile ? "Path copied" : send.input.link == nil ? "Title copied" : "Link copied"
                 case .share:
-                    let payload = try await preparedPayload(for: send)
-                    try Task.checkCancellation()
-                    try PlatformHandoff.share(payload) { [weak self] error in
-                        self?.actionError = error.localizedDescription
+                    let failure: (Error) -> Void = { [weak self] error in self?.actionError = error.localizedDescription }
+                    if let payload = send.payload, payload.url.isFileURL || payload.url.isWebLink {
+                        let prepared = try await preparedPayload(for: send)
+                        try Task.checkCancellation()
+                        try PlatformHandoff.share(prepared, onFailure: failure)
+                    } else {
+                        try PlatformHandoff.shareText(send.input.text, onFailure: failure)
                     }
                     finishNavigationLoad(revision)
                     return
+                case .group: return
+                case .compose, .person, .address:
+                    let recipient: String?
+                    var blank = false
+                    switch action {
+                    case .person(let person):
+                        recipient = try checkedEmail(person, address: person.addresses[0])
+                        blank = person.id == send.origin.id
+                    case .address(let person, let address):
+                        recipient = try checkedEmail(person, address: address)
+                        blank = person.id == send.origin.id
+                    default: recipient = nil
+                    }
+                    let attachment = send.input.canAttach ? try await preparedPayload(for: send) : nil
+                    try Task.checkCancellation()
+                    try await PlatformHandoff.compose(send.input, to: recipient, blank: blank, attachment: attachment)
+                    status = nil
+                case .plan(let kind):
+                    guard finishNavigationLoad(revision) else { return }
+                    planDraft = PlanDraft(kind: kind, input: send.input)
+                    return
+                case .handoff:
+                    try await offerToPeer(send.origin)
+                    status = "Ready on your other device after sync"
+                case .shortcut(let name):
+                    guard (shortcutItems + appItems).contains(where: { $0.id == row.id && $0.shortcutName == name }),
+                          let url = send.input.runURL(name), await ApplicationSource.openURL(url)
+                    else { throw DestinationFailure.shortcut }
+                    status = "Sent to Shortcuts"
                 case .capture(let url):
                     guard await ApplicationSource.openURL(url) else {
                         if finishNavigationLoad(revision) {
@@ -1571,9 +1686,38 @@ final class LauncherModel: ObservableObject {
     }
 
     private func preparedPayload(for send: PendingSend) async throws -> HandoffPayload {
-        guard send.origin.source == .files, !send.origin.isFolder else { return send.payload }
+        guard let payload = send.payload else { throw DestinationFailure.unavailable }
+        guard send.input.canAttach else { return payload }
         let file = try await self.file(send.origin).preparedForAccess()
         return HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+    }
+
+    private func checkedEmail(_ person: DestinationPerson, address: String) throws -> String {
+        guard let current = contacts.detail(for: person.id), current.name == person.name,
+              current.emails.contains(where: { $0.value == address }), ActionInput.validAddress(address)
+        else { throw DestinationFailure.unavailable }
+        return address
+    }
+
+    private func validateOrigin(_ item: SearchItem) throws {
+        switch item.source {
+        case .contacts: guard contact(item) != nil else { throw DestinationFailure.unavailable }
+        case .calendar: guard event(item) != nil else { throw DestinationFailure.unavailable }
+        case .reminders: guard reminder(item) != nil else { throw DestinationFailure.unavailable }
+        case .drive: guard driveCache != nil, ranking.index.contains(id: item.id) else { throw DestinationFailure.unavailable }
+        case .mail: guard mailAvailable(item) else { throw DestinationFailure.unavailable }
+        default: break
+        }
+    }
+
+    func didCreatePlan(_ kind: PlanningKind) {
+        planDraft = nil
+        _ = cancelSend()
+        actionStatus = kind == .event ? "Event created" : "Reminder created"
+        Task {
+            if kind == .event { await reloadCalendar() }
+            else { await reloadReminders() }
+        }
     }
 
     private func browseRoots() async -> [SearchItem] {
@@ -1616,10 +1760,9 @@ final class LauncherModel: ObservableObject {
     private func folderPage(
         _ item: SearchItem?, items: [SearchItem], send: PendingSend?, canCopyHere: Bool
     ) async -> LauncherPage {
-        let destinationsOnly = send != nil
         let alreadyOrdered = item?.source == .drive
         let (rows, pageIndex) = await Task.detached(priority: .userInitiated) {
-            let visible = destinationsOnly ? items.filter(\.isFolder) : items
+            let visible = send.map { subject in items.filter { subject.acceptsFolder($0) } } ?? items
             let rows = alreadyOrdered ? visible : Self.orderedFolders(visible)
             return (rows, SearchIndex(items: rows))
         }.value
@@ -2137,6 +2280,7 @@ final class LauncherModel: ObservableObject {
         }.value
         guard revision == buildRevision else { return }
         ranking.index = rebuilt
+        resolveHandoff()
         // The Drive and mail indexes may finish after the first pairing
         // refresh. Resolve newly available targets before the next keystroke.
         mergePairedLearning()
@@ -2184,7 +2328,7 @@ final class LauncherModel: ObservableObject {
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
             results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
         case .send(_, let shortcuts, let sendIndex):
-            results = hasQuery ? sendIndex.search(query, limit: sendIndex.count) : shortcuts
+            results = hasQuery ? sendIndex.search(query, usage: usage, limit: 64) : shortcuts
         }
         var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         // A hidden provider should not block Return in shared search. Retain
@@ -2256,6 +2400,62 @@ extension LauncherModel {
         #endif
     }
 
+    var peerLabel: String { Self.publishesIndex ? "iPhone" : "Mac" }
+    private var sharedOptions: DeviceSyncOptions? {
+        Self.publishesIndex ? deviceOptions : deviceIndex?.options
+    }
+
+    private func peerName(for item: SearchItem) -> String? {
+        guard pairing.connected, let options = sharedOptions, DeviceHandoff.supports(item, options: options)
+        else { return nil }
+        return peerLabel
+    }
+
+    private func offerToPeer(_ item: SearchItem) async throws {
+        guard let exchange = deviceExchange, peerName(for: item) != nil else { throw DestinationFailure.unavailable }
+        try await exchange.sendHandoff(item, options: deviceOptions)
+        guard deviceExchange === exchange else { throw CancellationError() }
+    }
+
+    private func resolveHandoff() {
+        handoffTask?.cancel()
+        guard let offer = handoff, let options = sharedOptions, offer.isCurrent(),
+              offer.id.uuidString != UserDefaults.standard.string(forKey: "lastDismissedHandoff") else {
+            if incomingItem != nil { incomingItem = nil }
+            return
+        }
+        let index = ranking.index
+        if let current = incomingItem, index.item(withID: current.id) != current { incomingItem = nil }
+        let resolution = Task.detached(priority: .utility) { offer.resolve(in: index, options: options) }
+        handoffTask = Task { [weak self] in
+            let row = await withTaskCancellationHandler { await resolution.value } onCancel: { resolution.cancel() }
+            guard !Task.isCancelled, let self, self.handoff?.id == offer.id else { return }
+            self.incomingItem = row
+            self.handoffTask = nil
+        }
+    }
+
+    func dismissHandoff() {
+        if let handoff { UserDefaults.standard.set(handoff.id.uuidString, forKey: "lastDismissedHandoff") }
+        handoffTask?.cancel()
+        incomingItem = nil
+        handoff = nil
+    }
+
+    // Leave opening the local record to a separate tap or Return. Never
+    // change the current selection simply because a remote offer arrived.
+    func revealHandoff() {
+        guard let item = incomingItem, let handoff, handoff.isCurrent(),
+              ranking.index.item(withID: item.id) == item, peerName(for: item) != nil else {
+            dismissHandoff()
+            return
+        }
+        dismissHandoff()
+        launchSearch(item.title)
+        filter = item.source
+        updateSearch(restoring: item.id)
+    }
+
     func restorePairing() async {
         guard !pairing.busy, !pairing.connected else { return }
         pairing.busy = true
@@ -2314,6 +2514,8 @@ extension LauncherModel {
             lastDeviceCheck = nil
             deviceIndex = nil
             pendingLearning = nil
+            handoff = nil
+            resolveHandoff()
             pairing = DeviceSyncStatus()
             deviceOptions = DeviceSyncOptions()
             deviceOptions.save()
@@ -2330,6 +2532,7 @@ extension LauncherModel {
         guard deviceOptions != options else { return }
         deviceOptions = options
         if !options.learning { pendingLearning = nil }
+        resolveHandoff()
         options.save()
         if deviceExchange != nil {
             Task { await refreshPairing(immediate: true) }
@@ -2406,6 +2609,11 @@ extension LauncherModel {
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pendingLearning = settings.learning ? update.learning : nil
+            if handoff != update.handoff {
+                incomingItem = nil
+                handoff = update.handoff
+                resolveHandoff()
+            }
         }
         if let index = update.received { await installIndex(index) }
         guard deviceExchange === exchange else { return }
@@ -2420,7 +2628,7 @@ extension LauncherModel {
     }
 }
 
-private enum LauncherPage {
+private enum LauncherPage: Sendable {
     case search
     case folders(SearchItem?, [SearchItem], SearchIndex, PendingSend?, Bool)
     case send(PendingSend, [SearchItem], SearchIndex)
@@ -2461,46 +2669,45 @@ private struct LauncherPosition {
     let selectedID: String?
 }
 
-private struct PendingSend {
-    let origin: SearchItem
-    let payload: HandoffPayload
+private struct PendingSend: Sendable {
+    let input: ActionInput
+    let payload: HandoffPayload?
     let query: String
     let source: SearchSource?
     let fullText: Bool
     let choices: [SendChoice]
+    let step: String?
+    let actions: [String: SendChoice.Action]
+    var origin: SearchItem { input.item }
+
+    init(input: ActionInput, payload: HandoffPayload?, query: String, source: SearchSource?,
+         fullText: Bool, choices: [SendChoice], step: String? = nil) {
+        self.input = input
+        self.payload = payload
+        self.query = query
+        self.source = source
+        self.fullText = fullText
+        self.choices = choices
+        self.step = step
+        actions = Dictionary(choices.map { ($0.row.id, $0.action) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func acceptsFolder(_ folder: SearchItem) -> Bool {
+        guard input.isFile, folder.source == .files, folder.isFolder, folder.id != origin.id else { return false }
+        guard origin.isFolder else { return true }
+        return !folder.id.hasPrefix(origin.id.hasSuffix(":") ? origin.id : origin.id + "/")
+    }
 }
 
-private struct SendChoice {
-    enum Action {
-        case reference, share, capture(URL), application(HandoffApplication), copy(to: String)
-    }
-
-    let row: SearchItem
-    let action: Action
-
-    static let copyHere = makeRow("copy-here", "Copy here", "Copy into the current folder", "doc.on.doc")
-
-    static func reference(isFile: Bool) -> Self {
-        Self(row: makeRow("clipboard", isFile ? "Copy path" : "Copy link", "Clipboard", "clipboard"),
-             action: .reference)
-    }
-
-    static func share() -> Self {
-        Self(row: makeRow("share", "Share", "System share options", "square.and.arrow.up"), action: .share)
-    }
-
-    static func capture(_ url: URL) -> Self {
-        Self(row: makeRow("1tht", "1THT", "Send title and link to the THTZ inbox", "tray.and.arrow.down"),
-             action: .capture(url))
-    }
-
-    static func application(_ app: HandoffApplication) -> Self {
-        Self(row: makeRow("app:" + app.id.absoluteString, app.name, "Open with this app", "app"),
-             action: .application(app))
-    }
-
-    private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
-        SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: .files, icon: icon)
+enum DestinationFailure: LocalizedError {
+    case unavailable, shortcut, mail, attachment
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "This item or destination has changed. Go back and choose it again."
+        case .shortcut: "Check that the shortcut is installed and accepts text."
+        case .mail: "Couldn’t open a draft. Check your Mail setup or use Share."
+        case .attachment: "Use Share for folders and files larger than 20 MB."
+        }
     }
 }
 

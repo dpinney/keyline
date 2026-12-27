@@ -152,6 +152,7 @@ actor DeviceExchange {
     struct Update: Sendable {
         var received: ReceivedIndex?
         var learning: SearchUsage?
+        var handoff: DeviceHandoff?
         var notice: String?
     }
 
@@ -226,6 +227,20 @@ actor DeviceExchange {
         _ = try exchangeLearning(usage, options: options, force: false, sendOnly: true)
     }
 
+    func sendHandoff(_ item: SearchItem, options: DeviceSyncOptions) throws {
+        guard let allowed = mac ? options : receivedOptions,
+              let offer = DeviceHandoff(item, options: allowed) else { throw Failure.invalid }
+        try Task.checkCancellation()
+        try folder.write(JSONEncoder().encode(offer), named: mac ? "offer-mac" : "offer-iphone")
+    }
+
+    private func receiveHandoff() throws -> DeviceHandoff? {
+        guard let data = try folder.read(mac ? "offer-iphone" : "offer-mac"),
+              data.count <= 8192 else { return nil }
+        let offer = try JSONDecoder().decode(DeviceHandoff.self, from: data)
+        return offer.isCurrent() ? offer : nil
+    }
+
     func refresh(offer: DeviceOffer?, options: DeviceSyncOptions, usage: SearchUsage,
                  force: Bool = false) -> Update {
         var update = Update()
@@ -239,6 +254,8 @@ actor DeviceExchange {
                 throw Failure.waiting
             }
             update.learning = try exchangeLearning(usage, options: options, force: force)
+            // A missing or damaged one-off offer must not block learning sync.
+            update.handoff = try? receiveHandoff()
         } catch {
             update.notice = (error as? LocalizedError)?.errorDescription ?? Failure.offline.localizedDescription
         }

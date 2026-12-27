@@ -280,6 +280,15 @@
 		CEC91421B9F1E190F0779B06 /* KeylineApp.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeylineApp.swift; sourceTree = "<group>";
 		};
+		E01100000000000000000D01 /* Destinations.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Destinations.swift; sourceTree = "<group>";
+		};
+		E01100000000000000000D02 /* PlanEditor.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanEditor.swift; sourceTree = "<group>";
+		};
+		E01100000000000000000D03 /* DeviceHandoff.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceHandoff.swift; sourceTree = "<group>";
+		};
 		00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherModel.swift; sourceTree = "<group>";
 		};
@@ -337,6 +346,15 @@
 		ED99329732A88BEB909306DF /* KeylineApp.swift in build */ = {
 			isa = PBXBuildFile; fileRef = CEC91421B9F1E190F0779B06 /* KeylineApp.swift */;
 		};
+		A01100000000000000000D01 /* Destinations.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D01 /* Destinations.swift */;
+		};
+		A01100000000000000000D02 /* PlanEditor.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D02 /* PlanEditor.swift */;
+		};
+		A01100000000000000000D03 /* DeviceHandoff.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D03 /* DeviceHandoff.swift */;
+		};
 		47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */;
 		};
@@ -388,6 +406,9 @@
 			    A20CBF005D2848E25BEAA64C /* DriveSync.swift */,
 			    B94A5025E5085E41CBC651ED /* GoogleAuth.swift */,
 			    CEC91421B9F1E190F0779B06 /* KeylineApp.swift */,
+			    E01100000000000000000D01 /* Destinations.swift */,
+			    E01100000000000000000D02 /* PlanEditor.swift */,
+			    E01100000000000000000D03 /* DeviceHandoff.swift */,
 			    00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */,
 			    71CD5BD279112AA61EB53A4F /* LauncherSearchField.swift */,
 			    A9E2890EAE810BBE8839C5CA /* LauncherSettings.swift */,
@@ -459,6 +480,9 @@
 			    3C96B35736A2D49E6465EC85 /* DriveSync.swift in build */,
 			    6833BCA0D9A195BCACC03E8A /* GoogleAuth.swift in build */,
 			    ED99329732A88BEB909306DF /* KeylineApp.swift in build */,
+			    A01100000000000000000D01 /* Destinations.swift in build */,
+			    A01100000000000000000D02 /* PlanEditor.swift in build */,
+			    A01100000000000000000D03 /* DeviceHandoff.swift in build */,
 			    47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */,
 			    7CBD8B254F40B74CCE4D31E4 /* LauncherSearchField.swift in build */,
 			    5E38483B2F5EE94385ADCF89 /* LauncherSettings.swift in build */,
