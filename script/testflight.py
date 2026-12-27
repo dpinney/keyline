@@ -1,0 +1,90 @@
+"""Check a Keyline device archive. Only an explicit main dispatch may upload it."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+
+from verify_iphone import verify
+
+
+def check_archive(archive):
+    metadata = plistlib.loads((archive / "Info.plist").read_bytes())
+    path = metadata.get("ApplicationProperties", {}).get("ApplicationPath")
+    if path != "Applications/Keyline.app":
+        raise SystemExit("Select a Keyline iPhone Xcode archive.")
+    app = archive / "Products" / path
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != "org.pinney.keyline" or info["CFBundleSupportedPlatforms"] != ["iPhoneOS"]:
+        raise SystemExit("Expected the org.pinney.keyline iPhoneOS app.")
+    verify(app)
+    print(f"Checked {info['CFBundleIdentifier']} {info['CFBundleShortVersionString']} ({info['CFBundleVersion']}).")
+
+
+def require_dispatch():
+    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.environ.get("GITHUB_REF") != "refs/heads/main":
+        raise SystemExit("TestFlight requires a manual run on main.")
+    inputs = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("inputs", {})
+    if inputs.get("testflight") not in ("true", True) or inputs.get("iphone_only") not in ("false", False, None):
+        raise SystemExit("Select the TestFlight option only.")
+
+
+def required(name, pattern):
+    value = os.environ.get(name, "").strip()
+    if not re.fullmatch(pattern, value):
+        raise SystemExit(f"Check {name} in the testflight GitHub environment.")
+    return value
+
+
+def upload(archive):
+    require_dispatch()
+    team = required("APPLE_TEAM_ID", r"[A-Z0-9]{10}")
+    key_id = required("ASC_KEY_ID", r"[A-Z0-9]{10}")
+    issuer = required("ASC_ISSUER_ID", r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+    # The .p8 is only available for this step. Keep it out of subprocess
+    # environments, arguments, logs, the checkout and downloadable artifacts.
+    key = os.environ.pop("ASC_PRIVATE_KEY", "").strip().replace("\r\n", "\n")
+    if not re.fullmatch(r"-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PRIVATE KEY-----", key):
+        raise SystemExit("Set ASC_PRIVATE_KEY to the contents of Apple's .p8 file in the testflight environment.")
+
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as work:
+        directory = Path(work)
+        key_path = directory / f"AuthKey_{key_id}.p8"
+        with os.fdopen(os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+            stream.write(key + "\n")
+        options = directory / "ExportOptions.plist"
+        options.write_bytes(plistlib.dumps({
+            "method": "app-store-connect",
+            "destination": "upload",
+            "signingStyle": "automatic",
+            "teamID": team,
+            "testFlightInternalTestingOnly": True,
+            "manageAppVersionAndBuildNumber": True,
+            "uploadSymbols": True,
+        }))
+        subprocess.run([
+            "xcodebuild", "-exportArchive", "-archivePath", str(archive),
+            "-exportPath", str(directory / "Export"), "-exportOptionsPlist", str(options),
+            "-allowProvisioningUpdates", "-authenticationKeyPath", str(key_path),
+            "-authenticationKeyID", key_id, "-authenticationKeyIssuerID", issuer,
+        ], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--upload", action="store_true", help="Sign and upload for internal testing on GitHub.")
+    args = parser.parse_args()
+    check_archive(args.archive)
+    if args.upload:
+        upload(args.archive)
+        print("Upload finished. Check processing and export compliance in App Store Connect > TestFlight.")
+    else:
+        help_text = subprocess.check_output(["xcodebuild", "-help"], stderr=subprocess.STDOUT, text=True)
+        if "testFlightInternalTestingOnly" not in help_text:
+            raise SystemExit("Use an Xcode version with the TestFlight Internal Only export option.")
+        print("Xcode supports internal-only distribution. No Apple credentials used or build uploaded.")

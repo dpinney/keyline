@@ -14,6 +14,10 @@ on:
         description: "Test the iPhone app and installer without publishing"
         type: boolean
         default: false
+      testflight:
+        description: "Upload to internal TestFlight after iPhone tests (main only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +52,7 @@ jobs:
           bash script/mac/test-install.sh "$archive"
 
   macos:
-    if: ${{ !inputs.iphone_only }}
+    if: ${{ !inputs.iphone_only && !inputs.testflight }}
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
@@ -132,10 +136,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 12
     steps:
+      - name: Check TestFlight request
+        if: inputs.testflight && (github.ref != 'refs/heads/main' || inputs.iphone_only)
+        run: |
+          echo "::error::For TestFlight, select main and leave the test-only option off."
+          exit 1
       - uses: actions/checkout@v5
       - name: Exercise signing, device selection and installation with fixtures
         run: |
           python3 -B script/tests/test_iphone_simulators.py
+          python3 -B script/tests/test_testflight.py
           bash script/tests/install_iphone.sh
       - name: Build, verify and launch the Mac installer for iPhone
         env:
@@ -150,6 +160,7 @@ jobs:
 
   ios:
     name: iPhone UI tests (${{ matrix.profile }})
+    if: ${{ !inputs.testflight || (github.ref == 'refs/heads/main' && !inputs.iphone_only) }}
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +168,9 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Configure Google sign-in when a public iOS client is available
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
@@ -171,7 +184,7 @@ jobs:
             -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
             -archivePath "$RUNNER_TEMP/Keyline-iPhone.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO archive
+            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf-with-dsym archive
       - name: Verify the iPhone archive
         if: matrix.profile == 'large'
         run: |
@@ -191,6 +204,21 @@ jobs:
           cmp "$app/Keyline" "$bundle/Keyline"
           shasum -a 256 "$archive"
           echo "The iPhone Release bundle is unsigned. Installation requires Apple signing." >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the Xcode archive for internal testing
+        if: matrix.profile == 'large'
+        run: |
+          archive="$RUNNER_TEMP/Keyline-iPhone.xcarchive"
+          test -f "$archive/dSYMs/Keyline.app.dSYM/Contents/Resources/DWARF/Keyline"
+          python3 -B script/testflight.py "$archive"
+          /usr/bin/ditto -c -k --keepParent "$archive" "$RUNNER_TEMP/TestFlight-Keyline.xcarchive.zip"
+      - name: Retain the unsigned Xcode archive with symbols
+        if: matrix.profile == 'large'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/TestFlight-Keyline.xcarchive.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload the unsigned iPhone build for inspection
         if: matrix.profile == 'large'
         uses: actions/upload-artifact@v7
@@ -226,6 +254,41 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
+  testflight:
+    name: Upload to TestFlight Internal Only
+    needs: [installer, ios]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.testflight && !inputs.iphone_only
+    environment: testflight
+    concurrency: keyline-testflight
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: script
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: TestFlight-Keyline.xcarchive.zip
+          path: incoming
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Check the archive from this run
+        run: |
+          zip="$(find incoming -type f -print -quit)"
+          /usr/bin/ditto -x -k "$zip" "$RUNNER_TEMP"
+          python3 -B script/testflight.py "$RUNNER_TEMP/Keyline-iPhone.xcarchive"
+      - name: Cloud sign and upload to Apple
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: python3 -B script/testflight.py "$RUNNER_TEMP/Keyline-iPhone.xcarchive" --upload
+
   mac_digest:
     name: Mac SHA256 ${{ needs.macos.outputs.archive }}
     needs: macos
@@ -240,7 +303,7 @@ jobs:
   publish:
     name: Tag and publish verified downloads
     needs: [macos, mac_digest, mac_update, installer, ios]
-    if: ${{ !inputs.iphone_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    if: ${{ !inputs.iphone_only && !inputs.testflight && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency: keyline-release
