@@ -203,9 +203,15 @@ struct SearchUsage: Codable, Equatable, Sendable {
         }
     }
 
+    // The original iCloud store only carries learning records. Favorites
+    // and recency stamps participate in encrypted pairing separately.
     func hasSameRecords(as other: Self) -> Bool {
-        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs &&
-            (stars ?? [:]) == (other.stars ?? [:]) && (recentOpens ?? [:]) == (other.recentOpens ?? [:])
+        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs
+    }
+
+    func hasSamePairedRecords(as other: Self) -> Bool {
+        hasSameRecords(as: other) && (stars ?? [:]) == (other.stars ?? [:])
+            && (recentOpens ?? [:]) == (other.recentOpens ?? [:])
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {

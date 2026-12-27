@@ -52,6 +52,11 @@ struct KeylineApp: App {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.selected == nil || !model.hasQuery || !model.isGlobalSearch)
+                Button(model.selected.map { model.isFavorite($0) } == true ? "Remove from Favorites" : "Add to Favorites") {
+                    if let item = model.selected { model.toggleFavorite(item) }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(model.selected == nil || !model.isGlobalSearch)
                 Button("Refresh Drive Index") { Task { await model.refreshDrive(force: true) } }
                     .disabled(model.account == nil || model.driveBusy)
             }
@@ -221,6 +226,9 @@ private struct LauncherLifecycle: ViewModifier {
                 #if os(macOS)
                 if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
                     if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+                        guard !model.platformExtras, !model.useAppleMail, !model.spotlightSearching else { return }
+                        await model.setPlatformExtras(true)
+                        guard model.platformExtras else { return }
                         do { try await verifyLocalDrive() }
                         catch {
                             let code = (error as NSError).code

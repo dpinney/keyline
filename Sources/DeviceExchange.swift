@@ -206,7 +206,7 @@ actor DeviceExchange {
         guard let allowed else { return nil }
         let enabled = options.learning && allowed.learning
         let share = enabled ? local.pairedLearning(include: allowed.includes) : SearchUsage()
-        if force || lastSent?.hasSameRecords(as: share) != true {
+        if force || lastSent?.hasSamePairedRecords(as: share) != true {
             let bytes = try JSONEncoder().encode(Learning(version: 1, records: share))
             guard bytes.count <= 8 * 1024 * 1024 else { throw Failure.oversized }
             try folder.write(bytes, named: owner)

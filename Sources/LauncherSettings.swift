@@ -209,7 +209,7 @@ struct LauncherSettings: View {
             row(.files)
             row(.drive)
             #if os(macOS)
-            row(.spotlight)
+            if model.platformExtras { row(.spotlight) }
             #endif
         }
         Section("Sources") {
@@ -323,6 +323,18 @@ struct LauncherSettings: View {
     @ViewBuilder
     private var otherSettings: some View {
         Section("Search") {
+            Toggle("Include device-only sources", isOn: Binding(
+                get: { model.platformExtras },
+                set: { enabled in Task { await model.setPlatformExtras(enabled) } }
+            ))
+            .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
+            #if os(macOS)
+            Text("Adds installed apps, Spotlight, local Drive discovery and Mac app destinations. Also shows settings for local Mail, live Safari and automatic Shortcut indexing.")
+                .font(.footnote).foregroundStyle(.secondary)
+            #else
+            Text("Adds iPhone links for Google Maps and Chrome. Leave off for the same built-in launchers as your Mac.")
+                .font(.footnote).foregroundStyle(.secondary)
+            #endif
             Toggle("Show example files", isOn: Binding(
                 get: { model.showExamples },
                 set: { enabled in Task { await model.setExamples(enabled) } }
@@ -388,7 +400,7 @@ struct LauncherSettings: View {
             Text("Choose a folder in iCloud Drive or On My iPhone. If a provider only offers individual files, pin the ones you use.")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
-            Text("Keyline indexes filenames here, even with Spotlight off. For Google Drive, select My Drive or a shared folder in Finder. No Google sign-in is required.")
+            Text("Choose a folder in iCloud Drive or on this Mac. Search by filename, or use Full Text for available documents.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
             Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
@@ -422,7 +434,7 @@ struct LauncherSettings: View {
                     Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
                         .font(.footnote).foregroundStyle(.secondary)
                     #if os(macOS)
-                    if let count = model.localDriveCount, !model.folderBusy {
+                    if model.platformExtras, let count = model.localDriveCount, !model.folderBusy {
                         Text("Google Drive for desktop · \(count.formatted()) local titles")
                             .font(.footnote).foregroundStyle(.secondary)
                         if count == 0 {
@@ -438,10 +450,12 @@ struct LauncherSettings: View {
                 .disabled(model.refreshingFiles)
             }
             #if os(macOS)
-            Text("Choosing your home folder or disk discovers Google Drive accounts. Add individual folders to index their contents by name.")
-                .font(.footnote).foregroundStyle(.secondary)
-            Button("Spotlight scope · " + model.spotlightScope.label, systemImage: "magnifyingglass") {
-                select(.spotlight)
+            if model.platformExtras {
+                Text("Choosing your home folder or disk discovers Google Drive accounts. Add individual folders to index their contents by name.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Spotlight scope · " + model.spotlightScope.label, systemImage: "magnifyingglass") {
+                    select(.spotlight)
+                }
             }
             #endif
             if let warning = model.folderWarning {
@@ -454,7 +468,7 @@ struct LauncherSettings: View {
     private var mail: some View {
         FastmailSettings(model: model)
         #if os(macOS)
-        AppleMailSettings(model: model)
+        if model.platformExtras { AppleMailSettings(model: model) }
         #endif
         if model.mailUsername != nil || editingMail {
             cloudMail
@@ -563,32 +577,36 @@ struct LauncherSettings: View {
     private var bookmarks: some View {
         Section {
             #if os(macOS)
-            Toggle("Search live Safari bookmarks", isOn: Binding(
-                get: { model.liveSafariBookmarks },
-                set: { enabled in Task { await model.setLiveSafariBookmarks(enabled) } }
-            ))
-            .disabled(model.bookmarkBusy)
-            if model.liveSafariBookmarks {
-                if let issue = model.bookmarkIssue {
-                    Text(issue.localizedDescription).foregroundStyle(.secondary)
-                    if issue == .permission,
-                       let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                        Link("Open Full Disk Access settings", destination: url)
-                    }
-                    Text("You can also turn off live search and import a Safari export.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    bookmarkStatus
-                    Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshSafariBookmarks(force: true) }
-                }
+            if model.platformExtras {
+                Toggle("Search live Safari bookmarks", isOn: Binding(
+                    get: { model.liveSafariBookmarks },
+                    set: { enabled in Task { await model.setLiveSafariBookmarks(enabled) } }
+                ))
                 .disabled(model.bookmarkBusy)
+                if model.liveSafariBookmarks {
+                    if let issue = model.bookmarkIssue {
+                        Text(issue.localizedDescription).foregroundStyle(.secondary)
+                        if issue == .permission,
+                           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                            Link("Open Full Disk Access settings", destination: url)
+                        }
+                        Text("You can also turn off live search and import a Safari export.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        bookmarkStatus
+                        Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshSafariBookmarks(force: true) }
+                    }
+                    .disabled(model.bookmarkBusy)
+                } else {
+                    Text("Live search reads this Mac’s Safari bookmarks without changing them. macOS may ask for access.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    bookmarkImport
+                }
             } else {
-                Text("Live search reads this Mac’s Safari bookmarks without changing them. macOS may ask for access.")
-                    .font(.footnote).foregroundStyle(.secondary)
                 bookmarkImport
             }
             #else
@@ -649,36 +667,40 @@ struct LauncherSettings: View {
     private var safari: some View {
         Section("Safari History") {
             #if os(macOS)
-            Toggle("Search live Safari history", isOn: Binding(
-                get: { model.liveSafariHistory },
-                set: { enabled in Task { await model.setLiveSafariHistory(enabled) } }
-            ))
-            .disabled(model.safariBusy)
+            if model.platformExtras {
+                Toggle("Search live Safari history", isOn: Binding(
+                    get: { model.liveSafariHistory },
+                    set: { enabled in Task { await model.setLiveSafariHistory(enabled) } }
+                ))
+                .disabled(model.safariBusy)
 
-            if model.liveSafariHistory {
-                if model.safariBusy && model.safariCount == 0 && model.safariLiveMessage == nil {
-                    ProgressView("Reading Safari history").controlSize(.small)
-                } else if model.safariCount > 0 || model.safariLiveMessage == nil {
-                    Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
-                }
-                if let message = model.safariLiveMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                if model.safariNeedsPermission,
-                   let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                    Link("Open Full Disk Access settings", destination: settings)
-                    Text("Add Keyline.app in Privacy & Security. If macOS offers folder-specific access, select Safari’s history folders.")
+                if model.liveSafariHistory {
+                    if model.safariBusy && model.safariCount == 0 && model.safariLiveMessage == nil {
+                        ProgressView("Reading Safari history").controlSize(.small)
+                    } else if model.safariCount > 0 || model.safariLiveMessage == nil {
+                        Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
+                    }
+                    if let message = model.safariLiveMessage {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if model.safariNeedsPermission,
+                       let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        Link("Open Full Disk Access settings", destination: settings)
+                        Text("Add Keyline.app in Privacy & Security. If macOS offers folder-specific access, select Safari’s history folders.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Refresh Safari history", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshLiveSafariHistory(force: true) }
+                    }
+                    .disabled(model.safariBusy)
+                } else {
+                    Text("Read Safari’s current history on this Mac. macOS may ask you to grant Full Disk Access.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    safariImport
                 }
-                Button("Refresh Safari history", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshLiveSafariHistory(force: true) }
-                }
-                .disabled(model.safariBusy)
             } else {
-                Text("Read Safari’s current history on this Mac. macOS may ask you to grant Full Disk Access.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 safariImport
             }
             #else
@@ -718,8 +740,10 @@ struct LauncherSettings: View {
                     .foregroundStyle(.secondary)
             }
             #if os(macOS)
-            Button("Refresh installed apps", systemImage: "arrow.clockwise") {
-                Task { await model.reloadApplications() }
+            if model.platformExtras {
+                Button("Refresh installed apps", systemImage: "arrow.clockwise") {
+                    Task { await model.reloadApplications() }
+                }
             }
             #else
             Text("For an app without a built-in link, create an Open App shortcut in Shortcuts and add its exact shortcut name here.")
@@ -775,12 +799,14 @@ struct LauncherSettings: View {
             Text("Connect an account to sync titles to this device. Full Text can also search Google’s index.")
                 .font(.footnote).foregroundStyle(.secondary)
             #if os(macOS)
-            if let count = model.localDriveCount, count > 0 {
-                Label("\(count.formatted()) local Drive titles", systemImage: "folder")
-                Button("Manage local folders", systemImage: "folder") { select(.files) }
-            } else if model.account == nil {
-                Button("Use a local Google Drive folder", systemImage: "folder.badge.plus") {
-                    select(.files)
+            if model.platformExtras {
+                if let count = model.localDriveCount, count > 0 {
+                    Label("\(count.formatted()) local Drive titles", systemImage: "folder")
+                    Button("Manage local folders", systemImage: "folder") { select(.files) }
+                } else if model.account == nil {
+                    Button("Use a local Google Drive folder", systemImage: "folder.badge.plus") {
+                        select(.files)
+                    }
                 }
             }
             #endif
@@ -1113,34 +1139,36 @@ private struct ShortcutSettings: View {
     var body: some View {
         Section("Apple Shortcuts") {
             #if os(macOS)
-            Toggle("Index my shortcuts", isOn: Binding(
-                get: { model.shortcutCatalog.automatic },
-                set: { value in Task { await model.setShortcutIndexing(value) } }
-            ))
-            if model.shortcutCatalog.automatic {
-                if model.shortcutBusy {
-                    ProgressView("Reading shortcut names…").controlSize(.small)
-                } else if let checked = model.shortcutCatalog.refreshedAt {
-                    Text("\(model.shortcutCatalog.library.count.formatted()) found · Checked \(checked.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.footnote).foregroundStyle(.secondary)
+            if model.platformExtras {
+                Toggle("Index my shortcuts", isOn: Binding(
+                    get: { model.shortcutCatalog.automatic },
+                    set: { value in Task { await model.setShortcutIndexing(value) } }
+                ))
+                if model.shortcutCatalog.automatic {
+                    if model.shortcutBusy {
+                        ProgressView("Reading shortcut names…").controlSize(.small)
+                    } else if let checked = model.shortcutCatalog.refreshedAt {
+                        Text("\(model.shortcutCatalog.library.count.formatted()) found · Checked \(checked.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let message = model.shortcutMessage {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshShortcuts(force: true) }
+                    }
+                    .disabled(model.shortcutBusy)
                 }
-                if let message = model.shortcutMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshShortcuts(force: true) }
-                }
-                .disabled(model.shortcutBusy)
             }
             Text("Return runs the selected shortcut. Shift+Return previews its name without running it.")
                 .font(.footnote).foregroundStyle(.secondary)
-            if !model.shortcutCatalog.entries.isEmpty {
+            if !model.activeShortcuts.entries.isEmpty {
                 Button(copied ? "Names copied" : "Copy names for iPhone", systemImage: "doc.on.doc") {
-                    let names = model.shortcutCatalog.entries.map(\.name).joined(separator: "\n")
+                    let names = model.activeShortcuts.entries.map(\.name).joined(separator: "\n")
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(names, forType: .string)
                 }
-                .onChange(of: model.shortcutCatalog.entries) { _, _ in copied = false }
+                .onChange(of: model.activeShortcuts.entries) { _, _ in copied = false }
                 Text("Use Device Sync for automatic updates, or paste the names into Shortcuts settings on iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -1230,7 +1258,7 @@ private struct SpotlightSettings: View {
                     .textSelection(.enabled)
             }
             Text(model.spotlightScope == .off
-                 ? "Keyline still searches its own index. Full Text in Files needs Spotlight."
+                 ? "Keyline still searches titles and supported document contents in folders and pins."
                  : "Spotlight adds filenames to All and Files. Turn on Full Text in the launcher to include document contents.")
                 .font(.footnote).foregroundStyle(.secondary)
         }

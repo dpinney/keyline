@@ -25,6 +25,8 @@ final class LauncherModel: ObservableObject {
             updateSearch()
         }
     }
+    @Published private(set) var platformExtras = UserDefaults.standard.bool(forKey: "platformExtras")
+    @Published private(set) var changingSources = false
     @Published private(set) var searchesFullText = false
     @Published private(set) var fullTextSearching = false
     @Published private(set) var fullTextStatus: String?
@@ -89,10 +91,12 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var safariCount = 0
     @Published private(set) var safariBusy = false
     #if os(macOS)
-    @Published private(set) var liveSafariBookmarks = UserDefaults.standard.bool(forKey: "liveSafariBookmarks")
+    @Published private var liveBookmarksEnabled = UserDefaults.standard.bool(forKey: "liveSafariBookmarks")
+    var liveSafariBookmarks: Bool { platformExtras && liveBookmarksEnabled }
     @Published private(set) var bookmarkIssue: SafariBookmarkSource.Failure?
     private var bookmarkStamp: SafariBookmarkSource.Stamp?
-    @Published private(set) var liveSafariHistory = UserDefaults.standard.bool(forKey: "liveSafariHistory")
+    @Published private var liveHistoryEnabled = UserDefaults.standard.bool(forKey: "liveSafariHistory")
+    var liveSafariHistory: Bool { platformExtras && liveHistoryEnabled }
     @Published private(set) var safariLiveMessage: String?
     @Published private(set) var safariNeedsPermission = false
     #endif
@@ -149,9 +153,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var deviceOptions = DeviceSyncOptions.saved
     var searchableBookmarks: Int { bookmarkCount + pairing.bookmarks }
     var searchableHistory: Int { safariCount + pairing.history }
-    #if os(iOS)
     private let localText = LocalTextSearch()
-    #endif
     private var driveCache: DriveCache? {
         didSet {
             guard driveCache?.snapshot.hasSameIndex(as: oldValue?.snapshot) != true else { return }
@@ -179,7 +181,8 @@ final class LauncherModel: ObservableObject {
     private var safariItems: [SearchItem] = []
     private var safariIndex: Task<SearchIndex, Never>?
     #if os(macOS)
-    @Published private(set) var useAppleMail = UserDefaults.standard.bool(forKey: "useAppleMail")
+    @Published private var appleMailEnabled = UserDefaults.standard.bool(forKey: "useAppleMail")
+    var useAppleMail: Bool { platformExtras && appleMailEnabled }
     @Published private(set) var appleMailCount = 0
     @Published private(set) var appleMailOlder = false
     @Published private(set) var appleMailBusy = false
@@ -338,7 +341,13 @@ final class LauncherModel: ObservableObject {
     func start() async {
         guard !ready else { return }
         ready = true
-        ranking.usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+        // Give the native field a frame to request focus. Disk reads and
+        // decoding must not block the first keystroke on a cold launch.
+        let saved = await Task.detached(priority: .userInitiated) { [storage] in
+            (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+        }.value
+        ranking.usage = saved
+        if hasQuery { rank() }
         #if os(macOS)
         Task { await refreshShortcuts() }
         Task { await refreshAppleMail() }
@@ -354,9 +363,11 @@ final class LauncherModel: ObservableObject {
         // Keep provider access off the first keystroke. On Mac publish only
         // after the two Safari sources have finished their initial read.
         async let restoreBrowsing: Void = restoreBrowsingSources()
+        // Slow file providers must not hold up Contacts, Calendar or Drive.
+        async let personal: Void = refreshAppleSources(restoreCache: true)
         pinnedFiles = await pins.items()
-        await rebuild()
-        await refreshAppleSources(restoreCache: true)
+        if !pinnedFiles.isEmpty { await rebuild() }
+        await personal
         initialLoad = false
         await restore
         await restoreMail
@@ -415,9 +426,7 @@ final class LauncherModel: ObservableObject {
         // launchers can never start a network text search on the user's behalf.
         if searchesFullText {
             searchesFullText = false
-            #if os(iOS)
             Task { await localText.clear() }
-            #endif
         }
         reset(refocusSearch: false, query: text)
         launchRequest += 1
@@ -438,9 +447,7 @@ final class LauncherModel: ObservableObject {
         guard isGlobalSearch else { return }
         searchesFullText.toggle()
         updateSearch()
-        #if os(iOS)
         if !searchesFullText { Task { await localText.clear() } }
-        #endif
         refocus()
     }
 
@@ -461,6 +468,16 @@ final class LauncherModel: ObservableObject {
         }
         chosenID = selectedID
         if loadingPage && selectedID != previous { cancelNavigationLoad() }
+    }
+
+    func isFavorite(_ item: SearchItem) -> Bool { usage.isFavorite(item.id) }
+    func isRecent(_ item: SearchItem) -> Bool { usage.isRecent(item.id) }
+
+    func toggleFavorite(_ item: SearchItem) {
+        guard isGlobalSearch, results.contains(where: { $0.id == item.id }) else { return }
+        ranking.usage.setFavorite(!isFavorite(item), for: item)
+        persistLearning()
+        rank(retaining: selectedID)
     }
 
     func prefer(_ item: SearchItem, abbreviation: String? = nil) {
@@ -579,7 +596,7 @@ final class LauncherModel: ObservableObject {
     #if os(macOS)
     func setAppleMail(_ enabled: Bool) async {
         guard useAppleMail != enabled else { return }
-        useAppleMail = enabled
+        appleMailEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "useAppleMail")
         appleMailChecked = nil
         appleMailIssue = nil
@@ -853,7 +870,7 @@ final class LauncherModel: ObservableObject {
     #if os(macOS)
     func setLiveSafariBookmarks(_ enabled: Bool) async {
         guard !bookmarkBusy, liveSafariBookmarks != enabled else { return }
-        liveSafariBookmarks = enabled
+        liveBookmarksEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "liveSafariBookmarks")
         bookmarkStamp = nil
         bookmarkIssue = nil
@@ -953,7 +970,7 @@ final class LauncherModel: ObservableObject {
     #if os(macOS)
     func setLiveSafariHistory(_ enabled: Bool) async {
         guard !safariBusy, liveSafariHistory != enabled else { return }
-        liveSafariHistory = enabled
+        liveHistoryEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "liveSafariHistory")
         safariLastChecked = nil
         safariLiveMessage = nil
@@ -1069,10 +1086,64 @@ final class LauncherModel: ObservableObject {
         await rebuild()
     }
 
+    func setPlatformExtras(_ enabled: Bool) async {
+        guard !changingSources, !safariBusy, !bookmarkBusy, enabled != platformExtras else { return }
+        changingSources = true
+        defer { changingSources = false }
+        if !isGlobalSearch { reset() }
+        platformExtras = enabled
+        UserDefaults.standard.set(enabled, forKey: "platformExtras")
+        #if os(macOS)
+        cancelSpotlight()
+        shortcutRevision += 1
+        shortcutBusy = false
+        shortcutCheckedAt = nil
+        appleMailRevision += 1
+        appleMailLoading?.cancel()
+        appleMailLoading = nil
+        appleMailBusy = false
+        appleMailIssue = nil
+        appleMailChecked = nil
+        bookmarkStamp = nil
+        safariLastChecked = nil
+        bookmarkIssue = nil
+        safariLiveMessage = nil
+        folderRevision += 1
+        folderScan?.cancel()
+        if !enabled { folderItems.removeAll { $0.desktopDrive == true } }
+        await clearAppleMail()
+        async let personalFolders: Void = reloadFolders()
+        async let mailRefresh: Void = refreshAppleMail(force: true)
+        async let bookmarkRefresh: Void = startSafariBookmarks()
+        async let historyRefresh: Void = startSafariHistory()
+        async let shortcutRefresh: Void = refreshShortcuts(force: true)
+        #endif
+        await reloadApplications()
+        #if os(macOS)
+        await personalFolders
+        await mailRefresh
+        await bookmarkRefresh
+        await historyRefresh
+        await shortcutRefresh
+        indexChangedForPairing()
+        #endif
+        updateSearch()
+    }
+
+    var activeShortcuts: ShortcutCatalog {
+        #if os(macOS)
+        var result = shortcutCatalog
+        if !platformExtras { result.setAutomatic(false) }
+        return result
+        #else
+        return shortcutCatalog
+        #endif
+    }
+
     func reloadApplications(reindex: Bool = true) async {
         appRefreshRevision += 1
         let revision = appRefreshRevision
-        let items = await ApplicationSource.items(custom: appShortcuts)
+        let items = await ApplicationSource.items(custom: appShortcuts, platformExtras: platformExtras)
         guard revision == appRefreshRevision, !Task.isCancelled else { return }
         appItems = items
         appsCount = items.count
@@ -1082,7 +1153,7 @@ final class LauncherModel: ObservableObject {
 
     private func rebuildShortcutItems() {
         shortcutAliases = deviceIndex?.shortcutAliases(local: shortcutCatalog.saved) ?? [:]
-        shortcutItems = shortcutCatalog.items(alongside: appItems)
+        shortcutItems = activeShortcuts.items(alongside: appItems)
         if let deviceIndex {
             shortcutItems += deviceIndex.shortcutItems(excluding: shortcutItems + appItems)
         }
@@ -1130,7 +1201,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func refreshShortcuts(force: Bool = false) async {
-        guard shortcutCatalog.automatic, !shortcutBusy else { return }
+        guard platformExtras, shortcutCatalog.automatic, !shortcutBusy else { return }
         guard force || shortcutCheckedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
         shortcutRevision += 1
         let revision = shortcutRevision
@@ -1224,9 +1295,7 @@ final class LauncherModel: ObservableObject {
 
     private func refreshPins() async {
         pinnedFiles = await pins.items()
-        #if os(iOS)
         await localText.clear()
-        #endif
         refreshFullText(for: .files)
         await rebuild()
     }
@@ -1243,9 +1312,8 @@ final class LauncherModel: ObservableObject {
                 try await folders.remove(grant)
                 if !isGlobalSearch { reset() }
                 folderItems.removeAll { FolderCatalog.grantID(for: $0) == grant }
-                #if os(iOS)
                 await localText.clear()
-                #else
+                #if os(macOS)
                 localDriveCount = nil
                 scheduleSpotlight()
                 #endif
@@ -1621,10 +1689,8 @@ final class LauncherModel: ObservableObject {
     }
 
     func refreshFiles() async {
-        #if os(iOS)
         // A provider can replace contents without changing a title, size or date.
         await localText.clear()
-        #endif
         async let pinsRefreshed: Void = refreshPinnedDocuments()
         await reloadFolders(refreshContents: true)
         await pinsRefreshed
@@ -1660,7 +1726,10 @@ final class LauncherModel: ObservableObject {
         guard revision == folderRevision else { return }
         folderRoots = roots
         if restoreCache {
-            let saved = await folderCache.load(grants: await folders.grantIDs())
+            var saved = await folderCache.load(grants: await folders.grantIDs())
+            #if os(macOS)
+            if !platformExtras { saved.removeAll { $0.desktopDrive == true } }
+            #endif
             guard revision == folderRevision else { return }
             if !saved.isEmpty {
                 showingCachedFiles = true
@@ -1670,7 +1739,7 @@ final class LauncherModel: ObservableObject {
                 guard revision == folderRevision else { return }
             }
         }
-        let scan = Task { [folders] in try await folders.scan() }
+        let scan = Task { [folders, platformExtras] in try await folders.scan(platformExtras: platformExtras) }
         folderScan = scan
         do {
             let fresh = try await scan.value
@@ -1678,7 +1747,7 @@ final class LauncherModel: ObservableObject {
             let updatedRoots = await folders.roots()
             #if os(macOS)
             let localCount = await folders.localDriveCount
-            let limit = FolderCatalog.macScanLimit
+            let limit = platformExtras ? FolderCatalog.macScanLimit : FolderCatalog.scanLimit
             #else
             let limit = FolderCatalog.scanLimit
             #endif
@@ -1697,11 +1766,9 @@ final class LauncherModel: ObservableObject {
             #endif
             showingCachedFiles = merged.count > fresh.count
             if changed { folderItems = merged }
-            #if os(iOS)
             if changed || (refreshContents && hasFileGrants) {
                 refreshFullText(for: .files)
             }
-            #endif
             if changed {
                 // Indexing and cache encoding can run concurrently. Never hold
                 // back fresh search results on a cache write.
@@ -1905,7 +1972,7 @@ final class LauncherModel: ObservableObject {
         let fullText = searchesFullText
         let scopes: [SearchSource?] = source == nil ? [nil] : [source, nil]
         let learned = Set(scopes.compactMap { usage.preferredID(for: text, source: $0, fullText: fullText) })
-        let scope = spotlightScope
+        let scope: SpotlightScope = platformExtras ? spotlightScope : .off
         let paths = learned.compactMap { usage.spotlightURL(for: $0) }.filter { scope.includes($0) }
         let bookmarkIDs = Set(learned.filter { $0.hasPrefix("file:") })
         spotlightSearching = scope != .off || !bookmarkIDs.isEmpty
@@ -1977,14 +2044,9 @@ final class LauncherModel: ObservableObject {
         let scope = source
         let cache = (scope == nil || scope == .drive) ? driveCache : nil
         let searchMail = (scope == nil || scope == .mail) && mailUsername != nil
-        #if os(iOS)
         let searchFiles = scope == nil || scope == .files
         let documents = searchFiles ? pinnedFiles : []
         let files = searchFiles ? folderItems : []
-        #else
-        let documents: [SearchItem] = []
-        let files: [SearchItem] = []
-        #endif
         guard cache != nil || searchMail || !files.isEmpty || !documents.isEmpty else { return }
         guard text.count >= 2 else {
             if !text.isEmpty { fullTextStatus = "Type at least two characters to search contents." }
@@ -2016,7 +2078,6 @@ final class LauncherModel: ObservableObject {
                     await ContentSearchResult.search(.mail) { try await mail.searchText(text) }
                 }
             }
-            #if os(iOS)
             if !files.isEmpty || !documents.isEmpty {
                 group.addTask { [localText, folders, pins] in
                     await ContentSearchResult.search(.files) {
@@ -2029,7 +2090,6 @@ final class LauncherModel: ObservableObject {
                     }
                 }
             }
-            #endif
 
             var partial: [String] = []
             var unavailable: [String] = []
@@ -2126,7 +2186,14 @@ final class LauncherModel: ObservableObject {
         case .send(_, let shortcuts, let sendIndex):
             results = hasQuery ? sendIndex.search(query, limit: sendIndex.count) : shortcuts
         }
-        let target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
+        var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
+        // A hidden provider should not block Return in shared search. Retain
+        // the assignment so it works again if its owner opts back in.
+        if !platformExtras, let id = target, !ranking.index.contains(id: id),
+           id.hasPrefix("spotlight:") || id.hasPrefix("mail:local:") ||
+           (id.hasPrefix("app:") && !id.hasPrefix("app:link:")) {
+            target = nil
+        }
         if learnedTarget != target { learnedTarget = target }
         // A provider may still be resolving the chosen or learned item.
         // Never arm Return on a different result while that ID is missing.
@@ -2301,7 +2368,7 @@ extension LauncherModel {
         merged.mergePaired(incoming.translatingShortcuts(localIDs)) { id in
             index.contains(id: id) || fastmailStore.canResolve(id)
         }
-        guard !merged.hasSameRecords(as: usage) else { return false }
+        guard !merged.hasSamePairedRecords(as: usage) else { return false }
         ranking.usage = merged
         do { try storage.write(usage, name: "learning.json") }
         catch { actionError = "Keyline couldn’t save the shared abbreviations." }
@@ -2331,7 +2398,7 @@ extension LauncherModel {
         pairing.busy = true
         let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
             revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
-            shortcuts: shortcutCatalog.entries
+            shortcuts: activeShortcuts.entries
         ) : nil
         let settings = deviceOptions
         let shared = usage.translatingShortcuts(shortcutAliases)

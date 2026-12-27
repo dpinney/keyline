@@ -7,6 +7,19 @@ final class SharedSearchTests: XCTestCase {
         SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
     }
 
+    @MainActor
+    func testSharedLauncherCatalogAndPrivatePairingChanges() async throws {
+        let common = await ApplicationSource.items(custom: [])
+        XCTAssertEqual(common.map(\.title), ["Maps", "Shortcuts", "Compose Email", "Compose Message"])
+        var a = SearchUsage()
+        let b = a
+        a.setFavorite(true, for: common[0])
+        XCTAssertTrue(a.hasSameRecords(as: b))
+        XCTAssertFalse(a.hasSamePairedRecords(as: b))
+        XCTAssertTrue(a.forCloudSync().hasSamePairedRecords(as: b))
+        XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
+    }
+
     func testShortcutsAndTitleQualityOutrankBoundedCorrections() {
         let invoice = item("drive:inv", "Invoice 2026.pdf")
         let exact = item("drive:name", "Invocie")

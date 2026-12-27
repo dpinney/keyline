@@ -85,7 +85,7 @@ enum ApplicationSource {
     }
 
     @MainActor
-    static func items(custom shortcuts: [ApplicationShortcut]) async -> [SearchItem] {
+    static func items(custom shortcuts: [ApplicationShortcut], platformExtras: Bool = false) async -> [SearchItem] {
         let custom = shortcuts.compactMap { shortcut -> SearchItem? in
             guard isSupportedShortcutURL(shortcut.url) else { return nil }
             return SearchItem(
@@ -95,12 +95,30 @@ enum ApplicationSource {
             )
         }
         #if os(macOS)
-        return await installedMacApps() + custom
+        if platformExtras {
+            let installed = await installedMacApps()
+            let known = Set(installed.map(\.id))
+            return installed + sharedApps.filter { !known.contains($0.id) } + custom
+        }
         #elseif os(iOS)
-        return mobileApps + custom
-        #else
-        return custom
+        if platformExtras { return sharedApps + phoneLinks + custom }
         #endif
+        return sharedApps + custom
+    }
+
+    // Stable titles and identifiers on both devices. Platform-specific app
+    // discovery and optional links are kept out of the shared search.
+    static var sharedApps: [SearchItem] {
+        [
+            SearchItem(id: appleMapsID, title: "Maps", detail: "Apple Maps", url: URL(string: "maps://"),
+                       source: .apps, icon: "map", keywords: ["Apple Maps", "directions"]),
+            SearchItem(id: "app:com.apple.shortcuts", title: "Shortcuts", detail: "Apple Shortcuts",
+                       url: URL(string: "shortcuts://"), source: .apps, icon: "app", keywords: ["automation"]),
+            SearchItem(id: "app:compose-email", title: "Compose Email", detail: "Default mail app",
+                       url: URL(string: "mailto:"), source: .apps, icon: "envelope", keywords: ["mail", "new message"]),
+            SearchItem(id: "app:compose-message", title: "Compose Message", detail: "Messages",
+                       url: URL(string: "sms:"), source: .apps, icon: "message", keywords: ["text", "sms"])
+        ]
     }
 
     // Rebuild the URL from the displayed name instead of dispatching
@@ -229,19 +247,12 @@ enum ApplicationSource {
         "com.google.chrome": ["Chrome"]
     ]
     #elseif os(iOS)
-    private static var mobileApps: [SearchItem] {
+    private static var phoneLinks: [SearchItem] {
         let links: [(String, String, String, String, [String])] = [
-            ("app:com.apple.shortcuts", "Shortcuts", "shortcuts://", "Apple Shortcuts", ["automation"]),
             ("app:google-maps", "Google Maps", "comgooglemaps://", "App link", ["maps", "directions"]),
-            ("app:com.google.chrome", "Google Chrome", "googlechromes://www.google.com", "App link", ["browser"]),
-            ("app:compose-email", "Compose Email", "mailto:", "Default mail app", ["mail", "new message"]),
-            ("app:compose-message", "Compose Message", "sms:", "Messages", ["text", "sms"])
+            ("app:com.google.chrome", "Google Chrome", "googlechromes://www.google.com", "App link", ["browser"])
         ]
-        let maps = SearchItem(
-            id: appleMapsID, title: "Maps", detail: "Apple Maps", url: nil,
-            source: .apps, icon: "map", keywords: ["Apple Maps", "directions"]
-        )
-        return [maps] + links.map { id, title, link, detail, keywords in
+        return links.map { id, title, link, detail, keywords in
             SearchItem(
                 id: id, title: title, detail: detail, url: URL(string: link),
                 source: .apps, icon: "app", keywords: keywords

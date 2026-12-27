@@ -93,6 +93,8 @@ struct LauncherView: View {
     private var showFileSetup: Bool {
         guard !model.hasFileGrants else { return false }
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
+        if model.source == nil, let first = model.results.first,
+           model.isFavorite(first) || model.isRecent(first) { return false }
         #if os(iOS)
         return model.isGlobalSearch && ((model.source == .files && model.results.isEmpty) ||
             (model.source == nil && !model.hasQuery && model.account == nil))
@@ -646,6 +648,8 @@ struct LauncherView: View {
     private func resultRow(_ item: SearchItem) -> some View {
         let selected = model.selectedID == item.id
         let learned = selected && model.learnedTarget == item.id
+        let favorite = model.isGlobalSearch && model.isFavorite(item)
+        let recent = model.isGlobalSearch && !model.hasQuery && !favorite && model.isRecent(item)
         let canSend = model.canSend(item)
         let canEnter = model.canEnterFolder(item)
         let tint = resultTint(item.source)
@@ -674,6 +678,12 @@ struct LauncherView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if favorite || recent {
+                        Image(systemName: favorite ? "star.fill" : "clock")
+                            .font(.caption)
+                            .foregroundStyle(favorite ? accent : .secondary)
+                            .accessibilityHidden(true)
+                    }
                     if learned {
                         Image(systemName: "pin.fill")
                             .font(.caption)
@@ -695,7 +705,8 @@ struct LauncherView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(item.title)
-            .accessibilityValue(learned ? detail + ", learned abbreviation" : detail)
+            .accessibilityValue(detail + (favorite ? ", favorite" : recent ? ", recent" : "")
+                                + (learned ? ", learned abbreviation" : ""))
             #if os(iOS)
             if model.sendTitle == nil && !item.isFolder && item.source != .apps &&
                 (!dynamicTypeSize.isAccessibilitySize || selected) {
@@ -745,6 +756,11 @@ struct LauncherView: View {
                 }
             }
             if model.isGlobalSearch {
+                Button(favorite ? "Remove from Favorites" : "Add to Favorites",
+                       systemImage: favorite ? "star.slash" : "star") {
+                    cancelPending()
+                    model.toggleFavorite(item)
+                }
                 if model.learnedTarget == item.id {
                     Button("Forget abbreviation", systemImage: "pin.slash") { forgetAbbreviation() }
                 } else if model.hasQuery {
@@ -780,7 +796,7 @@ struct LauncherView: View {
             if model.liveSafariBookmarks {
                 Text(model.bookmarkIssue?.localizedDescription ?? "Save a bookmark in Safari to find it here.")
                     .foregroundStyle(.secondary)
-            } else {
+            } else if model.platformExtras {
                 Text("Include bookmarks and Favorites from this Mac.").foregroundStyle(.secondary)
                 Button("Search live Safari bookmarks") {
                     Task { await model.setLiveSafariBookmarks(true) }
@@ -807,10 +823,10 @@ struct LauncherView: View {
                     .font(.headline)
             } else if model.source == .files && !model.hasQuery {
                 #if os(macOS)
-                Text("Search this Mac").font(.headline)
-                Text(model.spotlightScope == .off
-                     ? "Spotlight is off. Search indexed titles or add a folder."
-                     : "Search by name or initials. Add a folder to include files Spotlight misses.")
+                Text("Search Files").font(.headline)
+                Text(model.platformExtras && model.spotlightScope != .off
+                     ? "Search by name or initials. Add a folder to include files Spotlight misses."
+                     : "Choose the same iCloud Drive folder on both devices to search its files.")
                     .foregroundStyle(.secondary)
                 #else
                 if model.folderBusy {
@@ -831,7 +847,7 @@ struct LauncherView: View {
                         Text(message).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("Enable Safari history search").font(.headline)
+                    Text(model.platformExtras ? "Enable Safari history search" : "Import Safari history").font(.headline)
                 }
                 #else
                 Text("Import Safari history").font(.headline)
@@ -866,7 +882,9 @@ struct LauncherView: View {
             } else if model.source == .shortcuts && model.shortcutCount == 0 {
                 Text("Search Apple Shortcuts").font(.headline)
                 #if os(macOS)
-                if model.shortcutBusy {
+                if !model.platformExtras {
+                    Text("Add the names of shortcuts you use on both devices.").foregroundStyle(.secondary)
+                } else if model.shortcutBusy {
                     ProgressView("Reading shortcut names…")
                 } else {
                     Text(model.shortcutMessage ?? "Index your shortcuts by name. Return runs the selected shortcut.")
@@ -892,7 +910,10 @@ struct LauncherView: View {
                     ProgressView("Connecting Google Drive…")
                 } else {
                     #if os(macOS)
-                    if model.folderBusy && model.hasFileGrants {
+                    if !model.platformExtras {
+                        Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
+                            .foregroundStyle(.secondary)
+                    } else if model.folderBusy && model.hasFileGrants {
                         ProgressView("Reading local Drive titles…").controlSize(.small)
                     } else {
                         Text(model.hasQuery ? "No matching local Drive titles" : "Search Google Drive for desktop")
@@ -1024,7 +1045,7 @@ struct LauncherView: View {
         } else {
             Text("Search Mail").font(.headline)
             #if os(macOS)
-            Text(model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
+            Text(!model.platformExtras ? "Connect Fastmail or iCloud Mail to search your messages." : model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
                  ? "Open Mail and let it sync, then refresh the index."
                  : "Search Apple Mail on this Mac or connect Fastmail or iCloud Mail directly."))
                 .foregroundStyle(.secondary)
@@ -1067,9 +1088,6 @@ struct LauncherView: View {
         #if os(macOS)
         if model.source == .mail {
             return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription
-        }
-        if model.spotlightScope == .off && model.source == .files && model.searchesFullText && model.isGlobalSearch {
-            return "Spotlight is off. Searching titles only."
         }
         return model.spotlightStatus
         #else

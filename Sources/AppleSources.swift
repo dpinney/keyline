@@ -319,7 +319,7 @@ actor AppleFolderSource {
         scanWarning = nil
     }
 
-    func scan() async throws -> [SearchItem] {
+    func scan(platformExtras: Bool = false) async throws -> [SearchItem] {
         invalidateScan()
         let revision = scanRevision
         defer { if revision == scanRevision { activeScan = nil } }
@@ -367,7 +367,8 @@ actor AppleFolderSource {
                 // the provider enumerates a large tree in the background.
                 #if os(macOS)
                 let work = Task.detached(priority: .utility) { [coveredRoots] in
-                    try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
+                    guard platformExtras else { return try Self.readFolder(root, limit: FolderCatalog.scanLimit) }
+                    return try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
                                               excluding: coveredRoots, read: Self.readFolder)
                 }
                 #else

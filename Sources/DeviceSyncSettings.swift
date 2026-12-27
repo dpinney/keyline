@@ -96,7 +96,7 @@ struct DeviceSyncSettings: View {
         #if os(macOS)
         Section {
             Toggle("Safari bookmarks (\(model.bookmarkCount))", isOn: option(\.bookmarks))
-            if model.deviceOptions.bookmarks && !model.liveSafariBookmarks && model.bookmarkCount == 0 {
+            if model.platformExtras && model.deviceOptions.bookmarks && !model.liveSafariBookmarks && model.bookmarkCount == 0 {
                 Button("Enable live bookmark search") {
                     Task { await model.setLiveSafariBookmarks(true) }
                 }
@@ -105,7 +105,7 @@ struct DeviceSyncSettings: View {
                 Text(issue.localizedDescription).foregroundStyle(.secondary).font(.footnote)
             }
             Toggle("Safari history (\(model.safariCount))", isOn: option(\.history))
-            if model.deviceOptions.history && !model.liveSafariHistory && model.safariCount == 0 {
+            if model.platformExtras && model.deviceOptions.history && !model.liveSafariHistory && model.safariCount == 0 {
                 Button("Enable live history search") {
                     Task { await model.setLiveSafariHistory(true) }
                 }
@@ -113,11 +113,11 @@ struct DeviceSyncSettings: View {
             } else if model.deviceOptions.history, let issue = model.safariLiveMessage {
                 Text(issue).foregroundStyle(.secondary).font(.footnote)
             }
-            Toggle("Shortcut names (\(model.shortcutCatalog.entries.count))", isOn: option(\.shortcuts))
+            Toggle("Shortcut names (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
         } header: {
             Text("Send to iPhone")
         } footer: {
-            Text("Only indexed items are included. Enable live search in the Safari sections to keep the phone up to date. Shortcuts must also exist on your phone to run.")
+            Text("Only indexed items are included. To refresh automatically, enable device-only sources in General and turn on live Safari or Shortcut indexing. Shortcuts must also exist on your phone.")
         }
         #else
         if status.indexDate != nil {
@@ -130,12 +130,12 @@ struct DeviceSyncSettings: View {
         #endif
 
         Section {
-            Toggle("Sync learned abbreviations", isOn: option(\.learning))
+            Toggle("Sync favorites, recents and abbreviations", isOn: option(\.learning))
             if status.macLearning == false {
                 Text("Enable learning sync on your Mac, too.").foregroundStyle(.secondary)
             }
         } footer: {
-            Text("Merge open counts and title abbreviations for shared items. File paths, contact details, mail contents and Full Text queries stay out of the shared files.")
+            Text("Merge favorites, recent opens and title abbreviations for shared items. File paths, contact details, mail contents and Full Text queries stay out of the shared files.")
         }
 
         if status.connected {
