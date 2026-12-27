@@ -297,6 +297,7 @@ actor AppleFolderSource {
 
     func writableFolders(_ candidates: [SearchItem]) -> [SearchItem] {
         let writableIDs = Set(savedFolders().filter { $0.allowsWrites == true }.map(\.id))
+        guard !writableIDs.isEmpty else { return [] }
         return candidates.filter { item in
             guard item.source == .files, item.icon == "folder",
                   let (id, _) = FolderCatalog.location(item.id) else { return false }

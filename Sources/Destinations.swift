@@ -110,7 +110,7 @@ enum DestinationGroup: String, Sendable {
 
 struct SendChoice: Sendable {
     enum Action: Sendable {
-        case reference, share, capture(URL), copy(to: String)
+        case reference, share, copy(to: String)
         case compose, person(DestinationPerson), address(DestinationPerson, String)
         case shortcut(String), run(String, String, ActionInput.Format), plan(PlanningKind), group(DestinationGroup), handoff
         #if !SWIFT_PACKAGE
@@ -166,7 +166,7 @@ struct DestinationCatalog: Sendable {
     let shortcuts: [SendChoice]
 
     init(input: ActionInput, people: [DestinationPerson], shortcuts items: [SearchItem],
-         canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?) {
+         inputs: [String: ShortcutInput] = [:], canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?) {
         let item = input.item
         let reference = input.isFile ? "Copy path" : input.link == nil ? "Copy title" : "Copy link"
         var main: [SendChoice] = [
@@ -174,10 +174,6 @@ struct DestinationCatalog: Sendable {
             .command("share", "Share", input.link == nil ? "Share title" : "System share options",
                      "square.and.arrow.up", .share)
         ]
-        if input.link != nil, let url = input.runURL("1THT") {
-            main.append(.command("1tht", "1THT", "Send \(input.inputLabel) to 1THT", "tray.and.arrow.down", .capture(url)))
-        }
-
         var recipients: [SendChoice] = []
         if canCompose && !item.isFolder {
             if item.source == .contacts, let person = people.first(where: { $0.id == item.id }) {
@@ -205,17 +201,34 @@ struct DestinationCatalog: Sendable {
             main.append(.command("peer", "Continue on \(peer)", "Offer this item to your paired device",
                                  "arrow.right.square", .handoff))
         }
-        var names: Set<String> = ["1tht"]
+        var names = Set<String>()
         var runs: [SendChoice] = []
-        if input.runURL("1THT", format: .title) != nil {
-            for item in items where item.id != input.item.id {
-                guard let name = item.shortcutName, name.utf8.count <= 1024,
-                      names.insert(name.lowercased()).inserted else { continue }
-                let detail = input.link == nil ? "Run with title" : "Choose text for this Shortcut"
-                let row = SearchItem(id: item.id, title: item.title, detail: detail, url: nil,
-                                     source: .shortcuts, icon: "square.stack.3d.up")
-                runs.append(SendChoice(row: row, action: .shortcut(name)))
+        for entry in items where entry.id != input.item.id {
+            guard let name = entry.shortcutName, name.utf8.count <= 1024,
+                  let policy = inputs[name], policy != .off,
+                  names.insert(name.lowercased()).inserted else { continue }
+            let detail: String
+            let action: SendChoice.Action
+            if policy == .text {
+                if name.lowercased() == "1tht" {
+                    guard input.link != nil, input.runURL(name) != nil else { continue }
+                    main.insert(.command("1tht", name, "Send \(input.inputLabel) to 1THT",
+                                         "tray.and.arrow.down", .run(entry.id, name, .automatic)), at: 2)
+                    continue
+                }
+                guard input.runURL(name, format: .title) != nil else { continue }
+                detail = input.link == nil ? "Run with title" : "Choose text for this Shortcut"
+                action = .shortcut(name)
+            } else {
+                guard policy.accepts(input, format: .reference), input.runURL(name, format: .reference) != nil else {
+                    continue
+                }
+                detail = policy.label
+                action = .run(entry.id, name, .reference)
             }
+            let row = SearchItem(id: entry.id, title: entry.title, detail: detail, url: nil,
+                                 source: .shortcuts, icon: "square.stack.3d.up")
+            runs.append(SendChoice(row: row, action: action))
         }
         shortcuts = runs
         if !runs.isEmpty {

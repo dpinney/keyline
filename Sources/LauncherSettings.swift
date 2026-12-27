@@ -1188,6 +1188,15 @@ private struct ShortcutSettings: View {
             }
             #endif
         }
+        Section("Send To") {
+            #if os(macOS)
+            Text("Right-click a shortcut in search and choose Input from Tab. Pick the kind of text it accepts.")
+            #else
+            Text("Touch and hold a shortcut in search and choose Input from Tab. Pick the kind of text it accepts.")
+            #endif
+            Text("Web links and file URLs are passed as text. Add the name 1THT to use the built-in title and link format.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         Section("Add by name") {
             TextField("One shortcut name per line", text: $input, axis: .vertical)
                 .lineLimit(2...5)

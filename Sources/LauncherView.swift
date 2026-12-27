@@ -181,7 +181,7 @@ struct LauncherView: View {
             recordCard = nil
             #endif
         }
-        .sheet(item: $model.planDraft, onDismiss: model.refocus) { draft in
+        .sheet(item: $model.planDraft, onDismiss: model.planDismissed) { draft in
             PlanEditor(draft: draft, saved: model.didCreatePlan)
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
@@ -506,25 +506,36 @@ struct LauncherView: View {
     @ViewBuilder
     private var controls: some View {
         #if os(iOS)
-        if !compact && !model.preparingDestinations && !model.results.isEmpty && (model.hasQuery || model.sendTitle != nil)
-            && !dynamicTypeSize.isAccessibilitySize {
+        if !compact && !model.preparingDestinations && !model.results.isEmpty &&
+            (model.hasQuery || model.sendTitle != nil || !showFileSetup) && !dynamicTypeSize.isAccessibilitySize {
+            let single = model.results.count == 1 && model.selected != nil
             HStack(spacing: 0) {
                 footer
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                stepButton(-1, icon: "chevron.up", label: "Previous result")
-                stepButton(1, icon: "chevron.down", label: "Next result")
+                if !single {
+                    stepButton(-1, icon: "chevron.up", label: "Previous result")
+                    stepButton(1, icon: "chevron.down", label: "Next result")
+                }
                 let choosing = model.sendTitle != nil
                 Button {
                     _ = request(choosing ? .open : .send)
                 } label: {
-                    Image(systemName: choosing ? "return" : "arrow.right.to.line")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: 48, height: 36)
-                        .foregroundStyle(accent)
-                        .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
-                        .frame(width: 52, height: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 7) {
+                        if single {
+                            Text(choosing ? "Choose" : "Send To")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Image(systemName: choosing ? "return" : "arrow.right.to.line")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .padding(.horizontal, single ? 13 : 0)
+                    .frame(minWidth: 48, minHeight: 36)
+                    .foregroundStyle(accent)
+                    .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                    .frame(minWidth: 52, minHeight: 44)
+                    .fixedSize()
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(choosing ? "Choose destination" : "Tab to destinations")
@@ -854,6 +865,26 @@ struct LauncherView: View {
                 }
                 if let name = item.shortcutName, let editor = ShortcutCatalog.editorURL(for: name) {
                     Link("Show in Shortcuts", destination: editor)
+                    if name.lowercased() == "1tht" {
+                        Toggle("Use 1THT for links", isOn: Binding(
+                            get: { model.shortcutInput(for: name) == .text },
+                            set: { model.setShortcutInput($0 ? .text : .off, for: name) }
+                        ))
+                    } else {
+                        Menu("Input from Tab", systemImage: "arrow.right.to.line") {
+                            ForEach(ShortcutInput.allCases, id: \.rawValue) { policy in
+                                Button {
+                                    model.setShortcutInput(policy, for: name)
+                                } label: {
+                                    if model.shortcutInput(for: name) == policy {
+                                        Label(policy.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(policy.label)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 if canEnter {
                     Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
@@ -1129,6 +1160,11 @@ struct LauncherView: View {
             } else if model.account != nil && model.source == .drive {
                 Text(model.driveCount == 1 ? "1 Drive item" : "\(model.driveCount.formatted()) Drive items")
                     .foregroundStyle(.secondary)
+            } else if model.hasQuery, let position = model.results.firstIndex(where: { $0.id == model.selectedID }) {
+                #if os(iOS)
+                Text(model.results.count == 1 ? "1 result" : "\(position + 1) of \(model.results.count)")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                #endif
             }
             Spacer()
             #if os(macOS)

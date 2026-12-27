@@ -151,6 +151,11 @@ struct SearchUsage: Codable, Equatable, Sendable {
         return preferences[key]?.itemID
     }
 
+    func learnedDesktopDrive(for query: String, source: SearchSource?, fullText: Bool) -> Bool {
+        guard let key = learnedKey(for: query, source: source, fullText: fullText) else { return false }
+        return preferences[key]?.desktopDrive == true
+    }
+
     /// A global shortcut still applies in the matching source tab, even when
     /// that source is offline and the item is absent from the current index.
     private func learnedKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
@@ -226,7 +231,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
         (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
         id.hasPrefix("reminder:server:") || id.hasPrefix("safari:") ||
         id.hasPrefix("bookmark:") || id.hasPrefix("shortcut:") ||
-        ["app:com.apple.maps", "app:com.apple.shortcuts", "app:com.google.chrome"].contains(id)
+        ["app:com.apple.maps", "app:com.apple.shortcuts", "app:compose-email", "app:compose-message",
+         "app:com.google.chrome"].contains(id)
     }
 
     // A previously pasted shortcut name on the phone has its own UUID.

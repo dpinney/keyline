@@ -160,6 +160,7 @@ enum SimulatorSmoke {
             }
             for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
             guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
+            guard await model.addShortcutNames("1THT") == 1 else { throw Failure(message: "1THT setup") }
             // Check the real Send To menu without running the user's shortcut.
             guard model.beginSend() else { throw Failure(message: "Send To unavailable") }
             model.editorText = "1tht"
@@ -262,7 +263,7 @@ enum SimulatorSmoke {
             .init(title: "Boston Atlas", url: "https://atlas.example/map", folders: ["Favorites"])
         ])
         let offer = DeviceOffer(revision: 1, bookmarks: bookmarks, history: [],
-                                shortcuts: [.init(id: UUID(), name: "Harbor Planner")])
+                                shortcuts: [.init(id: UUID(), name: "Harbor Planner", tabInput: ShortcutInput.text.rawValue)])
         var learning = SearchUsage()
         learning.setPreferred(bookmarks[0], for: "geog")
         learning.setFavorite(true, for: bookmarks[0])
@@ -398,8 +399,9 @@ enum SimulatorSmoke {
             guard model.beginSend(row) else { throw Failure(message: "Send To copy did not start") }
             try await waitUntil { !model.navigationLoading }
             guard model.results.contains(grant), model.enterFolder(grant) else { throw Failure(message: "Copy root") }
+            model.editorText = "nest"
             try await waitUntil { !model.navigationLoading }
-            guard let folder = model.results.first(where: { $0.title == child.lastPathComponent }),
+            guard model.query == "nest", let folder = model.results.first(where: { $0.title == child.lastPathComponent }),
                   model.enterFolder(folder) else { throw Failure(message: "Copy folder") }
             try await waitUntil { !model.navigationLoading }
             guard let copy = model.selected, copy.title == "Copy here", model.activateNavigationItem(copy) else {

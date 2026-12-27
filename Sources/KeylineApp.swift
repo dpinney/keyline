@@ -112,7 +112,9 @@ private struct LauncherLifecycle: ViewModifier {
         guard let file = model.selected, file.title == title,
               await model.addShortcutNames("Juniper Review") == 1,
               let shortcut = model.shortcutCatalog.saved.first(where: { $0.name == "Juniper Review" }),
-              model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
+              model.shortcutInput(for: shortcut.name) == .off else { throw CocoaError(.fileReadCorruptFile) }
+        model.setShortcutInput(.text, for: shortcut.name)
+        guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
         model.editorText = "jr"
         try await waitForLauncher()
         guard let action = model.selected, action.title == shortcut.name,

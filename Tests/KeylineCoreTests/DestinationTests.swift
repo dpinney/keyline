@@ -10,8 +10,11 @@ final class DestinationTests: XCTestCase {
 
     private func actions(_ input: ActionInput, mail: Bool = true, plans: Set<PlanningKind> = [.event, .reminder],
                          peer: String? = nil, shortcuts: [SearchItem] = []) -> DestinationCatalog {
-        DestinationCatalog(input: input, people: [person], shortcuts: shortcuts, canCompose: mail,
-                           canPlan: plans, peer: peer)
+        let capture = SearchItem(id: "shortcut:inbox", title: "1THT", detail: "",
+                                 url: ApplicationSource.shortcutURL(named: "1THT"), source: .shortcuts, icon: "square")
+        return DestinationCatalog(input: input, people: [person], shortcuts: shortcuts + [capture],
+                                  inputs: ["1THT": .text, "Save + Share": .text], canCompose: mail,
+                                  canPlan: plans, peer: peer)
     }
 
     func testFileRecipientsCanBeFoundByInitialsAndRefinedWithoutPickingAnAddress() throws {
@@ -105,6 +108,42 @@ final class DestinationTests: XCTestCase {
         XCTAssertNil(plain.runURL("Review", format: .reference))
         XCTAssertEqual(SendChoice.formats(plain, for: "Review", id: "shortcut:x").map(\.row.id), ["send:title"])
         XCTAssertFalse(actions(plain).primary.contains { $0.row.id == "send:1tht" })
+    }
+
+    func testOnlyDeclaredCompatibleShortcutsAppearAndLocalChoiceOverridesMac() throws {
+        let names = ["Email Review", "Read Site", "Convert File", "Launch Only", "1THT"]
+        var catalog = ShortcutCatalog()
+        try catalog.add(names)
+        let items = catalog.items(alongside: [])
+        XCTAssertEqual(catalog.input(for: names[3]), .off)
+        XCTAssertEqual(catalog.input(for: names[3], fromMac: .web), .web)
+        try catalog.setInput(.off, for: names[3])
+        XCTAssertEqual(catalog.input(for: names[3], fromMac: .web), .off)
+        try catalog.setInput(.text, for: names[0])
+        try catalog.setInput(.web, for: names[1])
+        try catalog.setInput(.file, for: names[2])
+        let restored = try JSONDecoder().decode(ShortcutCatalog.self, from: JSONEncoder().encode(catalog))
+        XCTAssertEqual(restored.sharedEntries.first { $0.name == "Convert File" }?.tabInput, "file")
+        let rules = Dictionary(uniqueKeysWithValues: names.map { ($0, restored.input(for: $0)) })
+        let web = SearchItem(id: "drive:folder", title: "Board", detail: "", url: URL(string: "https://example.org"),
+                             source: .drive, icon: "doc")
+        func choices(_ input: ActionInput) -> [String] {
+            DestinationCatalog(input: input, people: [], shortcuts: items, inputs: rules,
+                               canCompose: false, canPlan: [], peer: nil).shortcuts.map(\.row.title)
+        }
+        let local = ActionInput(file, file: URL(fileURLWithPath: "/tmp/A.pdf"))
+        XCTAssertEqual(choices(local), ["Convert File", "Email Review"])
+        XCTAssertEqual(choices(ActionInput(web)), ["Email Review", "Read Site"])
+        XCTAssertEqual(choices(ActionInput(file)), ["Email Review"])
+        XCTAssertFalse(ShortcutInput.web.accepts(local, format: .reference))
+        XCTAssertFalse(ShortcutInput.file.accepts(local, format: .automatic))
+        let unknown = DestinationCatalog(input: local, people: [], shortcuts: items,
+                                         canCompose: false, canPlan: [], peer: nil)
+        XCTAssertTrue(unknown.shortcuts.isEmpty)
+        XCTAssertFalse(unknown.primary.contains { $0.row.id == "send:1tht" })
+        let removed = try XCTUnwrap(restored.saved.first { $0.name == "Convert File" })
+        catalog.remove(removed.id)
+        XCTAssertEqual(catalog.input(for: removed.name), .off)
     }
 
     func testMetadataNeverForwardsActionURLsOrImplicitCredentials() throws {
