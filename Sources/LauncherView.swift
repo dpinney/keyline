@@ -177,7 +177,19 @@ struct LauncherView: View {
     }
 
     var body: some View {
-        launcher
+        #if os(iOS)
+        // Keep the text field mounted while installing the document picker,
+        // Quick Look and sheets after the initial settings read.
+        launcher.background {
+            if model.ready { presentations(Color.clear) }
+        }
+        #else
+        presentations(launcher)
+        #endif
+    }
+
+    private func presentations<Content: View>(_ content: Content) -> some View {
+        content
         .fileImporter(isPresented: $pickingFiles,
                       allowedContentTypes: fileChoice == .documents ? [.data, .package] : [.folder],
                       allowsMultipleSelection: fileChoice == .documents, onCompletion: handleSelection)
@@ -301,52 +313,58 @@ struct LauncherView: View {
                 .accessibilityValue(model.smokeTiming)
                 #endif
             Spacer()
-            if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
-            }
-            if model.sendTitle == nil {
-                Menu {
-                    sourceActions
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                #endif
-                .fixedSize()
-                .accessibilityLabel("Add or refresh files")
-                .help("Add or refresh files")
-                Button {
-                    cancelPending()
-                    model.toggleBrowse()
-                } label: {
-                    Image(systemName: model.browsing ? "magnifyingglass" : "folder")
-                        .font(.system(size: 17))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.browsing ? accent : .secondary)
-                #if os(iOS)
-                .keyboardShortcut("b", modifiers: .command)
-                #endif
-                .help(model.browsing ? "Back to search" : "Browse folders")
-                .accessibilityLabel(model.browsing ? "Back to search" : "Browse folders")
-            }
-            Button {
-                settings()
+            if model.ready { headerControls }
+        }
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var headerControls: some View {
+        if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
+        }
+        if model.sendTitle == nil {
+            Menu {
+                sourceActions
             } label: {
-                Image(systemName: "gearshape")
+                Image(systemName: "plus").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .fixedSize()
+            .accessibilityLabel("Add or refresh files")
+            .help("Add or refresh files")
+            Button {
+                cancelPending()
+                model.toggleBrowse()
+            } label: {
+                Image(systemName: model.browsing ? "magnifyingglass" : "folder")
                     .font(.system(size: 17))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .keyboardShortcut(",", modifiers: .command)
-            .help("Sources and settings")
-            .accessibilityLabel("Sources and settings")
+            .foregroundStyle(model.browsing ? accent : .secondary)
+            #if os(iOS)
+            .keyboardShortcut("b", modifiers: .command)
+            #endif
+            .help(model.browsing ? "Back to search" : "Browse folders")
+            .accessibilityLabel(model.browsing ? "Back to search" : "Browse folders")
         }
+        Button {
+            settings()
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 17))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .keyboardShortcut(",", modifiers: .command)
+        .help("Sources and settings")
+        .accessibilityLabel("Sources and settings")
     }
 
     private var search: some View {
@@ -374,7 +392,7 @@ struct LauncherView: View {
                 preview: { _ = request(.preview) }
             )
             .fixedSize(horizontal: false, vertical: true)
-            .frame(minWidth: 44, minHeight: 40)
+            .frame(minWidth: 44, minHeight: 44)
             if !model.editorText.isEmpty {
                 Button {
                     cancelPending()
@@ -388,7 +406,7 @@ struct LauncherView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
-            if model.isGlobalSearch && !model.preparingDestinations {
+            if model.ready && model.isGlobalSearch && !model.preparingDestinations {
                 Button(action: model.toggleFullText) {
                     HStack(spacing: 4) {
                         if dynamicTypeSize.isAccessibilitySize {
@@ -415,7 +433,7 @@ struct LauncherView: View {
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
                 .help("Include document text and other searchable fields. Drive and Mail search their connected accounts.")
             }
-            if compact {
+            if compact && model.ready {
                 Menu {
                     if model.sendTitle == nil {
                         Button(model.browsing ? "Back to search" : "Browse folders", systemImage: "folder") {

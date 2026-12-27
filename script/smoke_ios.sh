@@ -95,6 +95,7 @@ run_phone() (
         xcrun simctl ui "$udid" content_size extra-large
     fi
     run_tests "$config"
+    local bundle service
     if [[ "$config" == Release ]]; then
         python3 script/verify_iphone.py "$derived/Build/Products/Release-iphonesimulator/Keyline.app"
     elif [[ "$(xcrun simctl pbpaste "$udid")" != "https://docs.google.com/spreadsheets/d/doc/edit" ]]; then
@@ -106,7 +107,6 @@ run_phone() (
     if [[ "$profile" == large && "$config" == Debug ]]; then
         # Check both sides of the privacy boundary. Only grant the named
         # simulator access after testing search with no permissions.
-        local bundle service
         bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist")
         for service in contacts calendar reminders; do
             xcrun simctl privacy "$udid" grant "$service" "$bundle"
@@ -119,10 +119,25 @@ run_phone() (
     fi
     # Diagnostic timings across real launches, including the optimized app.
     # Ignore availability of the simulator log store when judging pass/fail.
+    local predicate='subsystem == "org.pinney.keyline" AND category == "SearchFocus"'
     echo "Search field timings ($profile $config)"
-    xcrun simctl spawn "$udid" log show --last 30m --style compact \
-        --predicate 'subsystem == "org.pinney.keyline" AND category == "SearchFocus"' \
+    xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate "$predicate" \
         | grep 'First focus' || true
+    if [[ "$config" == Release ]]; then
+        # Measure fresh processes without the XCTest runner as well. Keep the
+        # installed app and its saved pin. Only count PIDs from these launches.
+        bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Release-iphonesimulator/Keyline.app/Info.plist")
+        local pass launch pid pids=""
+        for pass in 1 2 3 4 5 6 7; do
+            launch=$(xcrun simctl launch --terminate-running-process "$udid" "$bundle")
+            pid=${launch##*: }
+            if [[ "$pid" =~ ^[0-9]+$ ]]; then pids="${pids:+$pids|}$pid"; fi
+            sleep 2
+        done
+        echo "Search field timings ($profile Release standalone)"
+        xcrun simctl spawn "$udid" log show --last 2m --style compact --predicate "$predicate" \
+            | grep -E "Keyline\\[($pids):.*First focus" || true
+    fi
 )
 
 while read -r profile runtime model; do

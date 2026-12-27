@@ -80,7 +80,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var contactsCount = 0
     @Published private(set) var remindersCount = 0
     @Published private(set) var appsCount = 0
-    @Published private(set) var shortcutCatalog = ShortcutCatalog.load()
+    @Published private(set) var shortcutCatalog = ShortcutCatalog()
     @Published private(set) var shortcutCount = 0
     private var shortcutItems: [SearchItem] = []
     private var shortcutInputs: [String: ShortcutInput] = [:]
@@ -130,7 +130,7 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var safariLiveMessage: String?
     @Published private(set) var safariNeedsPermission = false
     #endif
-    @Published private(set) var appShortcuts = ApplicationSource.loadShortcuts()
+    @Published private(set) var appShortcuts: [ApplicationShortcut] = []
     @Published private(set) var folderRoots: [SearchItem] = []
     @Published private(set) var pinnedFiles: [SearchItem] = []
     @Published private(set) var folderBusy = false
@@ -139,7 +139,10 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var localDriveCount: Int?
     #endif
     @Published private(set) var showingCachedFiles = false
-    @Published private(set) var initialLoad = true
+    private enum Startup { case idle, loadingSettings, loadingSources, running }
+    @Published private var startup = Startup.idle
+    var ready: Bool { startup == .loadingSources || startup == .running }
+    var initialLoad: Bool { startup != .running }
     @Published private(set) var launchRequest = 0
     var hasFileGrants: Bool { !folderRoots.isEmpty || !pinnedFiles.isEmpty }
     @Published private(set) var folderWarning: String?
@@ -259,7 +262,6 @@ final class LauncherModel: ObservableObject {
     private var chosenID: String?
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
-    @Published private(set) var ready = false
     private var refreshedAt: Date?
     private var folderRefreshedAt: Date?
     private var cloudObserver: NSObjectProtocol?
@@ -400,14 +402,19 @@ final class LauncherModel: ObservableObject {
     }
 
     func start() async {
-        guard !ready else { return }
-        ready = true
-        // Give the native field a frame to request focus. Disk reads and
-        // decoding must not block the first keystroke on a cold launch.
+        guard startup == .idle else { return }
+        startup = .loadingSettings
+        // Even a large Shortcuts library should leave the first keystroke
+        // free of file reads and JSON decoding.
         let saved = await Task.detached(priority: .userInitiated) { [storage] in
-            (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+            let usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+            return (usage: usage, shortcuts: ShortcutCatalog.load(), apps: ApplicationSource.loadShortcuts())
         }.value
-        ranking.usage = saved
+        ranking.usage = saved.usage
+        // An App Intent can import names while the initial read is in flight.
+        if shortcutCatalog == ShortcutCatalog() { shortcutCatalog = saved.shortcuts }
+        appShortcuts = saved.apps
+        startup = .loadingSources
         if hasQuery { rank() }
         #if os(macOS)
         Task { await refreshShortcuts() }
@@ -429,7 +436,7 @@ final class LauncherModel: ObservableObject {
         pinnedFiles = await pins.items()
         if !pinnedFiles.isEmpty { await rebuild() }
         await personal
-        initialLoad = false
+        startup = .running
         await restore
         await restoreMail
         await restoreFastmail
@@ -1303,7 +1310,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func refreshShortcuts(force: Bool = false) async {
-        guard platformExtras, shortcutCatalog.automatic, !shortcutBusy else { return }
+        guard ready, platformExtras, shortcutCatalog.automatic, !shortcutBusy else { return }
         guard force || shortcutCheckedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
         shortcutRevision += 1
         let revision = shortcutRevision
