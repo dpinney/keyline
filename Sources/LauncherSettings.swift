@@ -392,9 +392,9 @@ struct LauncherSettings: View {
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
             Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
-            Button("Pin Files", systemImage: "pin") {
-                pick(.documents)
-            }
+                .accessibilityIdentifier("settings-add-folder")
+            Button("Pin Files", systemImage: "pin") { pick(.documents) }
+                .accessibilityIdentifier("settings-pin-files")
             Button("Add a copy destination", systemImage: "folder.badge.gearshape") {
                 pick(.copyFolder)
             }

@@ -20,7 +20,7 @@ final class KeylineUITests: XCTestCase {
         // From Files, Settings opens directly to Folders & Pins.
         let back = app.buttons["settings-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["Pin Files"].exists)
+        XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
 
         let url = try XCTUnwrap(URL(string: "keyline://search?q=Caf%C3%A9%20%26%20Tea"))
         app.open(url)
@@ -64,8 +64,9 @@ final class KeylineUITests: XCTestCase {
         tapButton("settings-back", in: app)
         tapButton("settings-files", in: app)
         XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Add Folder"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Pin Files"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["settings-pin-files"].label, "Pin Files")
         tapButton("settings-back", in: app)
         tapButton("settings-drive", in: app)
         // Exercise the same editor on a preconfigured build. Never start
@@ -326,7 +327,8 @@ final class KeylineUITests: XCTestCase {
 
         launchSettings(app)
         tapButton("settings-files", in: app)
-        tapButton("Pin Files", in: app)
+        // On a fresh install the launcher also offers Pin Files behind this sheet.
+        tapButton("settings-pin-files", in: app)
         let exported = NSPredicate(format: "label BEGINSWITH %@", "Keyline-Learning")
         let file = app.descendants(matching: .any).matching(exported).firstMatch
         if !file.waitForExistence(timeout: 4), app.tabBars.buttons["Browse"].exists {
