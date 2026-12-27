@@ -14,7 +14,37 @@ permissions:
   contents: read
 
 jobs:
+  mac_update:
+    name: Test local signing and automatic restart
+    needs: macos
+    runs-on: macos-26
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test release selection, integrity checks and redirect handling
+        run: |
+          swiftc -O -parse-as-library script/mac/GitHubRelease.swift script/mac/TestGitHubRelease.swift -o "$RUNNER_TEMP/KeylineReleaseTest"
+          "$RUNNER_TEMP/KeylineReleaseTest"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Keyline-macOS-arm64.zip
+          path: incoming
+          skip-decompress: true
+      - name: Rehearse signed Mac update
+        run: |
+          archive="$(find "$PWD/incoming" -type f | head -1)"
+          test "$(shasum -a 256 "$archive" | cut -d' ' -f1)" = "${{ needs.macos.outputs.archive }}"
+          bash script/mac/test-install.sh "$archive"
+
   macos:
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -45,20 +75,21 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/Keyline" \
             ONLY_ACTIVE_ARCH=YES build
       - name: Package and verify Keyline.app
+        id: package
         run: |
           app="$RUNNER_TEMP/Keyline/Build/Products/Release/Keyline.app"
           archive="$RUNNER_TEMP/Keyline-macOS-arm64.zip"
           test -x "$app/Contents/MacOS/Keyline"
           test "$(lipo -archs "$app/Contents/MacOS/Keyline")" = arm64
           codesign --verify --deep --strict "$app"
-          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          bash script/mac/package.sh "$app" "$RUNNER_TEMP"
 
           unpacked="$(mktemp -d "$RUNNER_TEMP/Keyline-package.XXXXXX")"
           /usr/bin/ditto -x -k "$archive" "$unpacked"
           test -x "$unpacked/Keyline.app/Contents/MacOS/Keyline"
           bash script/configure_google.sh --verify "$unpacked/Keyline.app/Contents/Info.plist"
           codesign --verify --deep --strict "$unpacked/Keyline.app"
-          shasum -a 256 "$archive"
+          echo "archive=$(shasum -a 256 "$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "UNPACKED_APP=$unpacked/Keyline.app" >> "$GITHUB_ENV"
       - name: Exercise local Drive and Spotlight in the packaged Mac app
         run: |
@@ -77,6 +108,12 @@ jobs:
           cat "$log"
           echo "::error::Keyline quit or failed to complete its file searches."
           exit 1
+      - name: Upload the locally signing Mac installer
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Keyline-Mac-Installer.zip
+          archive: false
+          if-no-files-found: error
       - name: Upload the Mac download
         uses: actions/upload-artifact@v7
         with:
@@ -155,9 +192,20 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
+  mac_digest:
+    name: Mac SHA256 ${{ needs.macos.outputs.archive }}
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Retain the approved archive digest in the build record
+        env:
+          DIGEST: ${{ needs.macos.outputs.archive }}
+        run: '[[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]'
+
   publish:
     name: Tag and publish verified downloads
-    needs: [macos, installer, ios]
+    needs: [macos, mac_digest, mac_update, installer, ios]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 8

@@ -6,10 +6,24 @@ Keyline is a keyboard-first launcher for iPhone and Mac. Search by title or init
 
 | Device | [Latest release](https://github.com/dpinney/keyline/releases/latest) |
 | --- | --- |
-| Mac | [Keyline-macOS-arm64.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-macOS-arm64.zip) — unzip and move Keyline to Applications. |
+| Mac | [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip) — open **Install Keyline** once to enable automatic updates. |
 | iPhone | [Keyline-iPhone-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-iPhone-Installer.zip) — open this installer on your Mac. It signs and installs Keyline using Xcode. |
 
 Both ZIPs run on Apple silicon Macs with macOS 14 or later. Each [release](https://github.com/dpinney/keyline/releases) also includes a SHA-256 checksum list and an unsigned IPA for use with an iOS signing tool. The IPA cannot be installed directly from Files.
+
+## Install on Mac
+
+1. Download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip), unzip it, open **Install Keyline** and choose **Install and Open**. This also upgrades earlier ad hoc installations. You need write access to Applications. Keep the app at `/Applications/Keyline.app`.
+2. Allow Keychain access if prompted. The installer creates a dedicated, non-exportable **Keyline Local Signing** key in your login Keychain. This is a local signature. Apple has not notarized the download. macOS may require approval in **System Settings → Privacy & Security** or ask for permissions again after the first change of signer.
+3. Keyline checks private releases using an existing GitHub CLI login at `/opt/homebrew/bin/gh` or `/usr/local/bin/gh`. If prompted, choose **Create Token…**, select **Only select repositories → dpinney/keyline**, and give **Contents** and **Actions** read-only access. Paste the token in the updater. Keyline checks access before saving it to Keychain. Renew expired tokens or forget a saved token in **Settings → Other → General → GitHub access**.
+
+### Automatic Mac updates
+
+After installation, Keyline checks daily while running. It waits for the launcher to be hidden with no open sheet. An update is prepared in the background. If you return to Keyline before it can quit, the restart is deferred. **Keyline → Check for Updates…** checks immediately and asks before restarting. **Settings → Other → General** shows status and lets you disable automatic installation.
+
+The launcher stays sandboxed. Its separate update helper verifies the private GitHub release, commit, successful main-branch build, archive length and SHA-256 against the build record. This trusts GitHub and the maintainers of dpinney/keyline. Your signing key stays on the Mac. The helper signs the new copy with the original certificate, verifies both signing requirements and the app sandbox, then swaps the bundles atomically. If the original key is missing it stops. There is no login item or persistent background service.
+
+If the new app exits during startup, the helper restores the previous copy and skips that version during automatic checks. It leaves a running app in place if startup cannot be confirmed. To recover manually, quit Keyline, open `~/Library/Application Support/Keyline/Updates/` in Finder, unzip `Previous-Update.zip` and restore the app to Applications. Keep the identity file and signing key. The separate `Keyline-macOS-arm64.zip` on GitHub is an ad hoc build for testing. Dropping it over a locally signed installation will replace that signature.
 
 ## Install on iPhone
 
@@ -202,6 +216,6 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) times uncached ranking, repeat lookups and merging late results on a 50,000-title catalog. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also changes Spotlight scopes mid-query, checks the filename probe and runs live Spotlight queries before release.
 
 
-To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Publishing a matching version tag manually also runs the workflow. It preserves existing release notes, assets and drafts.
+To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
 
 `swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The Mac tests exercise local Mail with synthetic SQLite databases, Fastmail with mocked JMAP sessions, and encrypted folder exchange between isolated peers. The simulator smoke tests exercise encrypted pairing, bidirectional abbreviation exchange, Fastmail setup, the Calendar filter before permission, shortcut name import and search, multiword typing, account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, Fastmail and iCloud Mail accounts, iCloud Drive propagation, opening personal records, provider downloads, Open In destinations and Action button behavior require a signed device test.

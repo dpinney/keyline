@@ -33,6 +33,10 @@ struct KeylineApp: App {
         .defaultSize(width: 600, height: 515)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { launcher.checkForUpdate() }
+                    .disabled(launcher.checkingUpdate)
+            }
             CommandMenu("Search") {
                 Button("Show Keyline") { launcher.show() }
                 Button("Browse Folders") { model.toggleBrowse() }
