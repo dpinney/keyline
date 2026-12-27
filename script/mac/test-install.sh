@@ -33,7 +33,7 @@ ditto -x -k "$archive" "$root/base"
 base="$root/base/Keyline.app"
 resources="$base/$helper/Contents/Resources"
 next="$(version "$base")"
-old=0.7.99
+old=0.8.0
 # Compile a fixture with the production signing, process boundary, exchange
 # and readiness handshake. Replace only GitHub, dialogs and Keychain location.
 sed -e 's/Keychains\/login.keychain-db/Keychains\/KeylineTest.keychain-db/' \
