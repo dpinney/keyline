@@ -86,8 +86,11 @@ final class SharedSearchTests: XCTestCase {
         let page = SearchItem(id: "bookmark:1", title: "Plan", detail: "", url: same, source: .bookmark, icon: "bookmark")
         let other = SearchItem(id: "safari:2", title: "Plan", detail: "", url: URL(string: "https://example.com/doc?id=2"),
                                source: .safari, icon: "safari")
-        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [drive, page, other]), [drive, other])
-        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [drive, page, other], retaining: page.id), [page, other])
+        XCTAssertEqual([drive, page, other].uniqueWebDestinations(), [drive, other])
+        XCTAssertEqual([drive, page, other].uniqueWebDestinations(retaining: page.id), [page, other])
+        let folder = SearchItem(id: "drive:f", title: "Plan", detail: "", url: same, source: .drive, icon: "folder")
+        let alias = SearchItem(id: "app:link:2", title: "Client", detail: "", url: same, source: .apps, icon: "link")
+        XCTAssertEqual([drive, folder, alias, page].uniqueWebDestinations(), [drive, folder, alias])
     }
 
     func testTypedSearchCorpusAcrossSourcesAndIndexSizes() {

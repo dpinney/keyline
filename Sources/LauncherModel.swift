@@ -159,7 +159,7 @@ final class LauncherModel: ObservableObject {
     private var deviceRevision = 0
     private var shortcutAliases: [String: String] = [:]
     private var pendingLearning: SearchUsage?
-    private var handoff: DeviceHandoff?
+    @Published private var handoff: DeviceHandoff?
     private var handoffTask: Task<Void, Never>?
     @Published private(set) var incomingItem: SearchItem?
     private var devicePending = false
@@ -345,6 +345,7 @@ final class LauncherModel: ObservableObject {
         switch choice {
         case .group: return true
         case .person(let person): return person.addresses.count > 1
+        case .shortcut: return send.input.link != nil
         case .plan: return true
         default: return false
         }
@@ -1500,6 +1501,9 @@ final class LauncherModel: ObservableObject {
                 default: return false
                 }
             }
+        case .shortcut(let name) where send.input.link != nil:
+            title = name
+            children = SendChoice.formats(send.input, for: name, id: row.id)
         case .person(let person) where person.addresses.count > 1:
             title = person.name
             children = SendChoice.addresses(person)
@@ -1615,6 +1619,7 @@ final class LauncherModel: ObservableObject {
 
         switch action {
         case .group: return advanceDestination(row)
+        case .shortcut where send.input.link != nil: return advanceDestination(row)
         case .person(let person) where person.addresses.count > 1: return advanceDestination(row)
         default: break
         }
@@ -1669,9 +1674,10 @@ final class LauncherModel: ObservableObject {
                     try await offerToPeer(send.origin)
                     status = "Offered to \(peerLabel)"
                 case .shortcut(let name):
-                    guard (shortcutItems + appItems).contains(where: { $0.id == row.id && $0.shortcutName == name }),
-                          let url = send.input.runURL(name), await ApplicationSource.openURL(url)
-                    else { throw DestinationFailure.shortcut }
+                    try await runShortcut(name, id: row.id, input: send.input, format: .title)
+                    status = "Sent to Shortcuts"
+                case .run(let id, let name, let format):
+                    try await runShortcut(name, id: id, input: send.input, format: format)
                     status = "Sent to Shortcuts"
                 case .capture(let url):
                     guard await ApplicationSource.openURL(url) else {
@@ -1705,6 +1711,13 @@ final class LauncherModel: ObservableObject {
         guard send.input.canAttach else { return payload }
         let file = try await self.file(send.origin).preparedForAccess()
         return HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
+    }
+
+    private func runShortcut(_ name: String, id: String, input: ActionInput,
+                             format: ActionInput.Format) async throws {
+        guard (shortcutItems + appItems).contains(where: { $0.id == id && $0.shortcutName == name }),
+              let url = input.runURL(name, format: format),
+              await ApplicationSource.openURL(url) else { throw DestinationFailure.shortcut }
     }
 
     private func checkedEmail(_ person: DestinationPerson, address: String) throws -> String {
@@ -2314,6 +2327,7 @@ final class LauncherModel: ObservableObject {
         var rows = matches
         if source == nil || source == .bookmark || source == .safari {
             rows = SafariBookmarkSource.uniquePages(in: rows, retaining: chosenID)
+            if source == nil { rows = rows.uniqueWebDestinations(retaining: chosenID) }
         }
         if source == nil || source == .mail {
             // Exclude unavailable providers before choosing a copy of a message.
@@ -2419,6 +2433,13 @@ extension LauncherModel {
     }
 
     var peerLabel: String { Self.publishesIndex ? "iPhone" : "Mac" }
+
+    var pendingHandoffSource: String? {
+        guard incomingItem == nil, let handoff, handoff.isCurrent(),
+              handoff.id.uuidString != UserDefaults.standard.string(forKey: "lastDismissedHandoff")
+        else { return nil }
+        return handoff.source.title
+    }
     private var sharedOptions: DeviceSyncOptions? {
         Self.publishesIndex ? deviceOptions : deviceIndex?.options
     }

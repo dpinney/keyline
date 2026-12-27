@@ -163,6 +163,16 @@ final class FolderCatalogTests: XCTestCase {
         return url
     }
 
+    func testSharedModeNeverExpandsBroadDiscoveryGrants() {
+        let home = URL(fileURLWithPath: "/Users/Example", isDirectory: true)
+        for path in ["/", "/Users", "/Users/Other", home.path, home.path + "/Library",
+                     home.path + "/Library/CloudStorage"] {
+            XCTAssertFalse(FolderCatalog.supportsSharedScan(in: URL(fileURLWithPath: path), home: home), path)
+        }
+        XCTAssertTrue(FolderCatalog.supportsSharedScan(in: home.appendingPathComponent("Documents"), home: home))
+        XCTAssertTrue(FolderCatalog.supportsSharedScan(in: home.appendingPathComponent("Library/CloudStorage/Drive"), home: home))
+    }
+
     func testMacBroadGrantsIndexBothDrivesThroughHiddenLibraryOnlyOnce() throws {
         let disk = try temporaryFolder().resolvingSymlinksInPath().standardizedFileURL
         let home = try directory("Users/Example", in: disk)

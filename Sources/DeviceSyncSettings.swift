@@ -64,6 +64,11 @@ struct DeviceSyncSettings: View {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
+                if let source = model.pendingHandoffSource {
+                    Text("An item from \(model.peerLabel) is waiting for a match in \(source). Check that both devices have access to the same account or folder.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Dismiss handoff") { model.dismissHandoff() }
+                }
                 Button("Sync now", systemImage: "arrow.triangle.2.circlepath") {
                     Task { await model.periodicPairing(force: true) }
                 }
@@ -71,7 +76,7 @@ struct DeviceSyncSettings: View {
                     copyCode()
                 }
                 #if os(macOS)
-                Text("On iPhone, paste the code in Device Sync and choose the same parent folder. Keep the code private.")
+                Text("On iPhone, paste the code and select \(folder), the folder containing Keyline Sync. Keep the code private.")
                     .font(.footnote).foregroundStyle(.secondary)
                 #endif
             } else {
@@ -84,7 +89,11 @@ struct DeviceSyncSettings: View {
         } header: {
             Text("Device Sync")
         } footer: {
-            Text("Keyline encrypts the shared files on this device. Choose a private folder accessible on your Mac and iPhone.")
+            if status.connected {
+                Text("Use Tab or the arrow on a shared result to continue on \(model.peerLabel). Offers expire after 24 hours. The other device must have access to the same item.")
+            } else {
+                Text("Keyline encrypts the shared files on this device. Use a private folder accessible on both devices.")
+            }
         }
         .disabled(status.busy)
         .onChange(of: status.connected) { _, _ in
@@ -166,7 +175,7 @@ struct DeviceSyncSettings: View {
         }
         .disabled(reconnecting && !hasCode)
         #else
-        Text("First, set up Device Sync in Keyline on your Mac. Paste the pairing code and choose the same iCloud Drive folder that contains Keyline Sync.")
+        Text("On your Mac, choose Device Sync → Copy pairing code. Paste it here, then select the same folder in iCloud Drive.")
         codeField
         Button("Choose sync folder…", systemImage: "folder") { chooseFolder() }
             .disabled(!hasCode)
@@ -178,12 +187,31 @@ struct DeviceSyncSettings: View {
     }
 
     private var codeField: some View {
-        SecureField("Pairing code", text: $pairingCode)
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.asciiCapable)
-            #endif
-            .autocorrectionDisabled()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                SecureField("Pairing code", text: $pairingCode)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    #endif
+                    .autocorrectionDisabled()
+                if hasCode {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                        .accessibilityLabel("Code entered")
+                } else {
+                    PasteButton(payloadType: String.self) { values in
+                        if let value = values.first {
+                            pairingCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                }
+            }
+            if !pairingCode.isEmpty && !hasCode {
+                Text("Paste the complete 43-character code.").font(.footnote).foregroundStyle(.secondary)
+            } else if hasCode {
+                Text("Select the folder containing Keyline Sync.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func copyCode() {
@@ -191,6 +219,14 @@ struct DeviceSyncSettings: View {
         #if os(macOS)
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(code, forType: .string)
+        let change = NSPasteboard.general.changeCount
+        if copied {
+            // Avoid retaining the key in memory or erasing a later copy.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(120))
+                if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
+            }
+        }
         #else
         UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
                                       options: [.expirationDate: Date().addingTimeInterval(120)])

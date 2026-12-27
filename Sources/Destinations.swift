@@ -32,9 +32,19 @@ struct ActionInput: Sendable, Equatable {
         return isFile ? link.path : link.absoluteString
     }
 
-    func runURL(_ name: String) -> URL? {
-        guard !title.isEmpty, text.utf8.count <= 8192,
-              let url = ApplicationSource.shortcutURL(named: name, input: text),
+    enum Format: Sendable { case automatic, title, reference }
+
+    func runURL(_ name: String, format: Format = .automatic) -> URL? {
+        let value: String
+        switch format {
+        case .automatic: value = text
+        case .title: value = title
+        case .reference:
+            guard let link else { return nil }
+            value = link.absoluteString
+        }
+        guard !title.isEmpty, value.utf8.count <= 8192,
+              let url = ApplicationSource.shortcutURL(named: name, input: value),
               url.absoluteString.utf8.count <= 16_384 else { return nil }
         return url
     }
@@ -102,7 +112,7 @@ struct SendChoice: Sendable {
     enum Action: Sendable {
         case reference, share, capture(URL), copy(to: String)
         case compose, person(DestinationPerson), address(DestinationPerson, String)
-        case shortcut(String), plan(PlanningKind), group(DestinationGroup), handoff
+        case shortcut(String), run(String, String, ActionInput.Format), plan(PlanningKind), group(DestinationGroup), handoff
         #if !SWIFT_PACKAGE
         case application(HandoffApplication)
         #endif
@@ -119,6 +129,19 @@ struct SendChoice: Sendable {
 
     private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
         SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: .files, icon: icon)
+    }
+
+    static func formats(_ input: ActionInput, for shortcut: String, id: String) -> [Self] {
+        let link = input.isFile ? "File URL" : "Link"
+        return [
+            command("both", input.isFile ? "Title and file URL" : "Title and link", "Two lines of text", "text.alignleft",
+                    .run(id, shortcut, .automatic)),
+            command("title", "Title only", input.title, "textformat", .run(id, shortcut, .title)),
+            command("link", link + " only", "One line of text", "link", .run(id, shortcut, .reference))
+        ].filter { row in
+            guard case .run(_, _, let format) = row.action else { return false }
+            return (input.link != nil || format == .title) && input.runURL(shortcut, format: format) != nil
+        }
     }
 
     static func addresses(_ person: DestinationPerson) -> [Self] {
@@ -151,13 +174,13 @@ struct DestinationCatalog: Sendable {
             .command("share", "Share", input.link == nil ? "Share title" : "System share options",
                      "square.and.arrow.up", .share)
         ]
-        if let url = input.runURL("1THT") {
+        if input.link != nil, let url = input.runURL("1THT") {
             main.append(.command("1tht", "1THT", "Send \(input.inputLabel) to 1THT", "tray.and.arrow.down", .capture(url)))
         }
 
         var recipients: [SendChoice] = []
         if canCompose && !item.isFolder {
-            if let person = people.first(where: { $0.id == item.id }) {
+            if item.source == .contacts, let person = people.first(where: { $0.id == item.id }) {
                 main.append(.command("write", "Email \(person.name)", "Start a new message", "envelope", .person(person)))
             }
             main.append(.command("compose", "Draft email", input.canAttach ? "Attach this file" : "Use \(input.inputLabel)",
@@ -184,18 +207,19 @@ struct DestinationCatalog: Sendable {
         }
         var names: Set<String> = ["1tht"]
         var runs: [SendChoice] = []
-        if input.runURL("1THT") != nil {
+        if input.runURL("1THT", format: .title) != nil {
             for item in items where item.id != input.item.id {
                 guard let name = item.shortcutName, name.utf8.count <= 1024,
                       names.insert(name.lowercased()).inserted else { continue }
-                let row = SearchItem(id: item.id, title: item.title, detail: "Run with \(input.inputLabel)", url: nil,
+                let detail = input.link == nil ? "Run with title" : "Choose text for this Shortcut"
+                let row = SearchItem(id: item.id, title: item.title, detail: detail, url: nil,
                                      source: .shortcuts, icon: "square.stack.3d.up")
                 runs.append(SendChoice(row: row, action: .shortcut(name)))
             }
         }
         shortcuts = runs
         if !runs.isEmpty {
-            main.append(.command("shortcuts", "Shortcuts", "Run with \(input.inputLabel)", "square.stack.3d.up",
+            main.append(.command("shortcuts", "Shortcuts", "Choose a Shortcut for this item", "square.stack.3d.up",
                                  .group(.shortcuts)))
         }
         primary = main

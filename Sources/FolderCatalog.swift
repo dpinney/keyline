@@ -293,6 +293,13 @@ extension FolderCatalog {
     // Spotlight covers ordinary files on broad grants. Jump straight to the
     // provider directory, including when Finder hides the Library ancestor.
     // Never walk the whole startup disk, the Users tree or the home directory.
+    static func supportsSharedScan(in root: URL, home: URL) -> Bool {
+        let parts = root.standardizedFileURL.pathComponents
+        let storage = home.appendingPathComponent("Library/CloudStorage", isDirectory: true)
+        return parts.count > 2 && !(parts.count == 3 && parts[1] == "Users")
+            && relativePath(at: storage, in: root) == nil
+    }
+
     static func macTargets(in root: URL, home: URL) throws -> [URL] {
         let manager = FileManager.default
         let storage = home.appendingPathComponent("Library/CloudStorage", isDirectory: true)

@@ -256,7 +256,12 @@ enum SimulatorSmoke {
         }
         model.editorText = "hp"
         try await waitUntil { !model.navigationLoading }
-        guard model.selected?.title == "Harbor Planner", model.goBack(), model.query == "shortcuts",
+        guard let shortcut = model.selected, shortcut.title == "Harbor Planner", model.hasNextStep(shortcut),
+              model.advanceDestination(shortcut) else { throw Failure(message: "Shortcut input formats") }
+        model.editorText = "link only"
+        try await waitUntil { !model.navigationLoading }
+        guard model.selected?.id == "send:link", model.goBack(), model.query == "hp",
+              model.selected == shortcut, model.goBack(), model.query == "shortcuts",
               model.selected == group else { throw Failure(message: "Nested destination state") }
         model.query = "continue"
         guard let target = model.selected, target.id == "send:peer", model.activateNavigationItem(target)

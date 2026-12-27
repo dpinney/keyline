@@ -88,6 +88,25 @@ final class DestinationTests: XCTestCase {
         XCTAssertNil(ActionInput(shortcut).link)
     }
 
+    func testShortcutCanReceiveOnlyTheExplicitlyChosenField() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/?a=b+c&z=%20"))
+        let link = SearchItem(id: "drive:f", title: "Report", detail: "Private",
+                              url: url, source: .drive, icon: "doc")
+        let input = ActionInput(link)
+        let formats = SendChoice.formats(input, for: "Review", id: "shortcut:x")
+        XCTAssertEqual(formats.map(\.row.id), ["send:both", "send:title", "send:link"])
+        for (format, value) in [(ActionInput.Format.automatic, input.text), (.title, "Report"),
+                                (.reference, url.absoluteString)] {
+            let run = try XCTUnwrap(input.runURL("Review", format: format))
+            let fields = try XCTUnwrap(URLComponents(url: run, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(fields.last?.value, value)
+        }
+        let plain = ActionInput(file)
+        XCTAssertNil(plain.runURL("Review", format: .reference))
+        XCTAssertEqual(SendChoice.formats(plain, for: "Review", id: "shortcut:x").map(\.row.id), ["send:title"])
+        XCTAssertFalse(actions(plain).primary.contains { $0.row.id == "send:1tht" })
+    }
+
     func testMetadataNeverForwardsActionURLsOrImplicitCredentials() throws {
         for value in ["file:///Local/Secret", "shortcuts://run-shortcut?name=Run", "https://name:pass@example.org"] {
             let row = SearchItem(id: "bookmark:test", title: "Title", detail: "", url: URL(string: value),

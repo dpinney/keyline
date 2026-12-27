@@ -329,6 +329,7 @@ actor AppleFolderSource {
         #if os(macOS)
         var coveredRoots = Set<String>()
         var driveCount = 0
+        var skippedBroadGrant = false
         #endif
         var failedFolders: [String] = []
         var boundedFolders: [String] = []
@@ -366,6 +367,13 @@ actor AppleFolderSource {
                 // Keep the actor free for browsing, opens and revocation while
                 // the provider enumerates a large tree in the background.
                 #if os(macOS)
+                if !platformExtras && !FolderCatalog.supportsSharedScan(in: root, home: FolderCatalog.accountHome) {
+                    // A previous broad grant was for provider discovery only.
+                    // Disabling discovery must never expand the indexed scope.
+                    skippedBroadGrant = true
+                    if seenPaths.insert(currentPath).inserted { items.append(rootItem(for: folders[index])) }
+                    continue
+                }
                 let work = Task.detached(priority: .utility) { [coveredRoots] in
                     guard platformExtras else { return try Self.readFolder(root, limit: FolderCatalog.scanLimit) }
                     return try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
@@ -427,7 +435,10 @@ actor AppleFolderSource {
             warnings.append("Scan limit reached in \(boundedFolders.joined(separator: ", ")). Add a smaller folder for complete results.")
         }
         #if os(macOS)
-        if !failedFolders.isEmpty || !partialFolders.isEmpty {
+        if skippedBroadGrant {
+            warnings.append("Choose a specific folder to index its contents on both devices.")
+        }
+        if platformExtras && (!failedFolders.isEmpty || !partialFolders.isEmpty) {
             warnings.append("For missing Google Drive files, add My Drive or a specific shared folder from Finder.")
         }
         #endif
