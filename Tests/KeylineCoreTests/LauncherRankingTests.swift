@@ -86,6 +86,26 @@ final class LauncherRankingTests: XCTestCase {
                        ranking.search("report", source: .drive))
     }
 
+    func testLateMailCopyKeepsTheSelectedProviderAndHandoff() throws {
+        let link = try XCTUnwrap(MailMessageLink.url(for: "<report@example.org>"))
+        let inbox = SearchItem(id: "mail:inbox", title: "Report", detail: "", url: link, source: .mail, icon: "envelope")
+        let sent = SearchItem(id: "fastmail:sent", title: "Re: Report", detail: "",
+                              url: URL(string: "https://app.fastmail.com/mail/Inbox/abc"), source: .mail,
+                              icon: "envelope", mailMessageURL: link)
+        let other = row("mail:other", "Report A", .mail)
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [sent, other])
+        let selected = try XCTUnwrap(ranking.search("report").dropFirst().first)
+        XCTAssertEqual(selected, sent)
+        let late = ranking.search("report", indexedTitleMatches: [inbox], retaining: selected.id)
+        XCTAssertEqual(late.uniqueMessages(), [inbox, other])
+        let displayed = late.uniqueMessages(retaining: selected.id)
+        XCTAssertEqual(displayed.count, 2)
+        XCTAssertTrue(displayed.contains(other))
+        XCTAssertTrue(displayed.contains(sent))
+        XCTAssertEqual([inbox, other].uniqueMessages(retaining: selected.id), [inbox, other])
+    }
+
     func testShortKeyFallsBackToFuzzyAndBodyHitsWithoutDuplicateRows() {
         let projects = (0..<600).map { row("project-\($0)", "Project \($0)") }
         let fuzzy = row("fuzzy", "Input Zone")

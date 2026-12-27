@@ -2070,25 +2070,23 @@ final class LauncherModel: ObservableObject {
             #endif
             let titleMatches = searchesFullText ? [] : external
             let contents = searchesFullText ? contentMatches + external : []
+            let movedID = movedSelection ? id : nil
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
-                                      retaining: movedSelection ? id : nil)
+                                      retaining: movedID)
             if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
-                rows = SafariBookmarkSource.uniquePages(in: rows)
+                rows = SafariBookmarkSource.uniquePages(in: rows, retaining: movedID)
             }
-            // The best ranked copy of a message wins across JMAP, IMAP and
-            // local Mail, including any existing abbreviation.
+            // Exclude unavailable providers before choosing a copy of a message.
             if source == nil || source == .mail {
-                var messages = Set<URL>()
-                rows = rows.filter { row in
-                    guard row.source == .mail else { return true }
+                rows.removeAll { row in
+                    guard row.source == .mail else { return false }
                     #if os(macOS)
-                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
+                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return true }
                     #endif
-                    if row.id.hasPrefix("fastmail:"), !fastmailStore.contains(row.id) { return false }
-                    guard let link = row.mailMessageURL ?? row.url else { return true }
-                    return messages.insert(link).inserted
+                    return row.id.hasPrefix("fastmail:") && !fastmailStore.contains(row.id)
                 }
+                rows = rows.uniqueMessages(retaining: movedID)
             }
             if rows != results { results = rows }
         case .folders(_, let contents, let browserIndex, _, let canCopy):
