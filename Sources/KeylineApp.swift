@@ -159,7 +159,7 @@ private struct LauncherLifecycle: ViewModifier {
         await model.reloadFolders()
         guard model.query == "microgrid", model.results.count == 32, model.results.last?.id == chosen.id,
               let target = model.selected, target.id == chosen.id else { throw CocoaError(.fileReadCorruptFile) }
-        let resolved = try await model.file(target)
+        let resolved = try await model.file(target).preparedForAccess()
         guard resolved.fileURL.resolvingSymlinksInPath().path == roadmap.resolvingSymlinksInPath().path else {
             throw CocoaError(.fileReadNoSuchFile)
         }

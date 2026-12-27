@@ -148,6 +148,39 @@ struct AppleFolderFile: Sendable {
         return queue
     }()
 
+    // Keep registration and cancellation on one actor. Cancellation can
+    // arrive between checking the task and submitting the provider request.
+    private actor FileRead {
+        private let coordinator = NSFileCoordinator()
+
+        func cancel() { coordinator.cancel() }
+
+        func read(_ file: AppleFolderFile) async throws -> URL {
+            try Task.checkCancellation()
+            let intent = NSFileAccessIntent.readingIntent(with: file.fileURL, options: .withoutChanges)
+            return try await withCheckedThrowingContinuation { continuation in
+                coordinator.coordinate(with: [intent], queue: AppleFolderFile.accessQueue) { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    let url = intent.url
+                    guard file.contains(url) else {
+                        continuation.resume(throwing: FolderAccessError.outsideGrant)
+                        return
+                    }
+                    guard FileManager.default.isReadableFile(atPath: url.path) else {
+                        continuation.resume(throwing: FolderAccessError.unavailable(
+                            "Can’t read “\(url.lastPathComponent)”. Download it in Files and try again."
+                        ))
+                        return
+                    }
+                    continuation.resume(returning: url)
+                }
+            }
+        }
+    }
+
     // Call only from an explicit open or preview. A coordinated read waits for
     // Files to fetch the selected document without blocking the UI or a scan.
     func preparedForAccess() async throws -> AppleFolderFile {
@@ -160,38 +193,17 @@ struct AppleFolderFile: Sendable {
             throw FolderAccessError.unavailable("This item is no longer available. Refresh Files and try again.")
         }
         if values.isDirectory == true && values.isPackage != true { return self }
-        let coordinator = NSFileCoordinator()
-        let intent = NSFileAccessIntent.readingIntent(with: fileURL, options: .withoutChanges)
+        let request = FileRead()
         let deadline = Task {
             try await Task.sleep(for: .seconds(45))
-            coordinator.cancel()
+            await request.cancel()
         }
         defer { deadline.cancel() }
         do {
             let ready: URL = try await withTaskCancellationHandler {
-                try Task.checkCancellation()
-                return try await withCheckedThrowingContinuation { continuation in
-                    coordinator.coordinate(with: [intent], queue: Self.accessQueue) { error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        let url = intent.url
-                        guard self.contains(url) else {
-                            continuation.resume(throwing: FolderAccessError.outsideGrant)
-                            return
-                        }
-                        guard FileManager.default.isReadableFile(atPath: url.path) else {
-                            continuation.resume(throwing: FolderAccessError.unavailable(
-                                "Can’t read “\(url.lastPathComponent)”. Download it in Files and try again."
-                            ))
-                            return
-                        }
-                        continuation.resume(returning: url)
-                    }
-                }
+                try await request.read(self)
             } onCancel: {
-                coordinator.cancel()
+                Task { await request.cancel() }
             }
             try Task.checkCancellation()
             return AppleFolderFile(rootURL: rootURL, fileURL: ready)
