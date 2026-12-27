@@ -51,6 +51,19 @@ for test in entries:
                 (folder / item['exportedFileName']).rename(destination)
                 item['exportedFileName'] = destination.name
 manifest.write_text(json.dumps(entries, indent=2))
+# Temporary PR-only visual QA of disposable fixtures, removed after review.
+import os, subprocess, base64
+if os.getenv("GITHUB_HEAD_REF") == "codex/keyline-shared-launcher" and folder.name == "Debug":
+    for label in ["Simulator-search", "Destinations", "Send"]:
+        src = folder / ("Keyline-iPhone-" + label + ".png")
+        if not src.exists():
+            continue
+        preview = folder / ("review-" + label + ".jpg")
+        subprocess.run(["sips", "--resampleHeight", "820", "-s", "format", "jpeg", "-s", "formatOptions", "80",
+                        str(src), "--out", str(preview)], check=True)
+        encoded = base64.b64encode(preview.read_bytes()).decode('ascii')
+        for offset in range(0, len(encoded), 2500):
+            print("KL-PREVIEW", label, offset, encoded[offset:offset+2500])
 PYTHON
     elif [[ $status -eq 0 ]]; then
         echo "::error::No screenshot manifest for $profile $config"

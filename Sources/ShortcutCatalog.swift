@@ -53,8 +53,8 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func add(_ names: [String]) throws -> Int {
-        var known = Set(entries.map(\.name))
+    mutating func add(_ names: [String], includingLibrary: Bool = true) throws -> Int {
+        var known = Set((includingLibrary ? entries : saved).map(\.name))
         var newEntries: [Entry] = []
         for name in names {
             if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }

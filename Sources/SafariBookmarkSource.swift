@@ -127,7 +127,10 @@ struct SafariBookmarkSource: Sendable {
     // still win even after the user bookmarks the same page.
     static func uniquePages(in results: [SearchItem], retaining id: String? = nil) -> [SearchItem] {
         results.uniqueLinks(retaining: id) { row in
-            guard row.source == .bookmark || row.source == .safari, let url = row.url else { return nil }
+            // Drive, browser and custom web launchers can point to exactly
+            // the same page. Preserve query parameters, fragments and schemes.
+            guard row.source == .bookmark || row.source == .safari || row.source == .drive || row.source == .apps,
+                  let url = row.url, url.isWebLink, url.user == nil, url.password == nil else { return nil }
             if url.path.isEmpty, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 parts.percentEncodedPath = "/"
                 return parts.url ?? url

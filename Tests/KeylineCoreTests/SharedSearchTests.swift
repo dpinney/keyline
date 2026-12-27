@@ -80,6 +80,16 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertEqual(SearchIndex(items: rows).search("", usage: restored), Array(rows.suffix(32).reversed()))
     }
 
+    func testDuplicateWebDestinationsKeepTheChosenProviderAndDoNotCollapseDistinctQueries() {
+        let same = URL(string: "https://example.com/doc?id=1")
+        let drive = SearchItem(id: "drive:1", title: "Plan", detail: "", url: same, source: .drive, icon: "doc")
+        let page = SearchItem(id: "bookmark:1", title: "Plan", detail: "", url: same, source: .bookmark, icon: "bookmark")
+        let other = SearchItem(id: "safari:2", title: "Plan", detail: "", url: URL(string: "https://example.com/doc?id=2"),
+                               source: .safari, icon: "safari")
+        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [drive, page, other]), [drive, other])
+        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [drive, page, other], retaining: page.id), [page, other])
+    }
+
     func testTypedSearchCorpusAcrossSourcesAndIndexSizes() {
         let samples: [(String, SearchItem)] = [
             ("mp", item("drive:one", "Microgrid Plan")),

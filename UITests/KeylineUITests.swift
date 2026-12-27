@@ -241,6 +241,9 @@ final class KeylineUITests: XCTestCase {
         app.launch()
         let ready = app.descendants(matching: .any)["keyline-smoke-PASS"]
         XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
+        let latency = try XCTUnwrap(ready.value as? String)
+        XCTAssertTrue(latency.hasSuffix(" ms"))
+        print("KeylineUITests.swift warm App Intent to first responder \(latency)")
         let eye = app.buttons["Quick Look for Aster Report.txt"]
         XCTAssertTrue(eye.waitForExistence(timeout: 15), app.debugDescription)
         // Force a real cold start. The new process only has the saved bookmark
@@ -261,11 +264,14 @@ final class KeylineUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "aster report")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
         capture("Keyline-iPhone-Simulator-search")
-        app.buttons["Send Aster Report.txt"].tap()
+        let tab = app.buttons["Tab to destinations"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        tab.tap()
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Copy path"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Share"].exists)
+        capture("Keyline-iPhone-Destinations")
         field.typeText("1tht")
         XCTAssertTrue(app.buttons["1THT"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Copy path"].exists)
@@ -274,6 +280,14 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "aster report")
         XCTAssertTrue(app.buttons["Aster Report.txt"].isSelected)
+        let fileRow = app.buttons["Aster Report.txt"]
+        fileRow.press(forDuration: 1)
+        let favorite = app.buttons["Add to Favorites"]
+        XCTAssertTrue(favorite.waitForExistence(timeout: 8), app.debugDescription)
+        favorite.tap()
+        let starred = NSPredicate(format: "value CONTAINS[c] %@", "favorite")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: starred, object: fileRow)],
+                                      timeout: 8), .completed)
         // Check the touch UI rather than only calling the search model.
         app.buttons["Clear search"].tap()
         XCTAssertTrue(app.buttons["Quick Look for Meeting notes.txt"].waitForExistence(timeout: 10))

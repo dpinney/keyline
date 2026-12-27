@@ -6,9 +6,21 @@ import SwiftUI
 final class LauncherModel: ObservableObject {
     #if DEBUG && targetEnvironment(simulator) && os(iOS)
     @Published var smokeStatus = "pending"
+    @Published var smokeTiming = ""
     #endif
     @Published private var searchText = ""
     @Published private var filter: SearchSource?
+    // A user can type immediately after Tab, even if resolving a provider
+    // bookmark or building a destination index takes longer than one frame.
+    @Published private var nextFilter: String?
+    var preparingDestinations: Bool { nextFilter != nil }
+    var editorText: String {
+        get { nextFilter ?? query }
+        set {
+            if nextFilter != nil { nextFilter = newValue }
+            else { query = newValue }
+        }
+    }
     var query: String {
         get { searchText }
         set {
@@ -344,6 +356,7 @@ final class LauncherModel: ObservableObject {
     }
 
     var searchPlaceholder: String {
+        if preparingDestinations { return "Find a destination" }
         if isChoosingCopyFolder { return "Destination folder" }
         if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Find a destination" }
         if browsing { return "Filter this folder" }
@@ -1196,7 +1209,7 @@ final class LauncherModel: ObservableObject {
     func addShortcutNames(_ text: String) async -> Int? {
         do {
             var next = shortcutCatalog
-            let added = try next.add(text.components(separatedBy: .newlines))
+            let added = try next.add(text.components(separatedBy: .newlines), includingLibrary: platformExtras)
             if added > 0 { try await storeShortcuts(next) }
             return added
         } catch {
@@ -1459,8 +1472,9 @@ final class LauncherModel: ObservableObject {
                     let first = commands.map(\.row) + roots.filter { send.acceptsFolder($0) }
                     return LauncherPage.send(send, first, SearchIndex(items: choices.map(\.row) + available))
                 }.value
+                let typed = nextFilter ?? ""
                 guard finishNavigationLoad(revision) else { return }
-                push(page)
+                push(page, initialFilter: typed)
             } catch {
                 if finishNavigationLoad(revision) { actionError = error.localizedDescription }
             }
@@ -1500,8 +1514,9 @@ final class LauncherModel: ObservableObject {
                 let rows = children.map(\.row)
                 return LauncherPage.send(sub, rows, SearchIndex(items: rows))
             }.value
+            let typed = nextFilter ?? ""
             guard finishNavigationLoad(revision) else { return }
-            push(next)
+            push(next, initialFilter: typed)
         }
         return true
     }
@@ -1629,7 +1644,7 @@ final class LauncherModel: ObservableObject {
                     }
                     finishNavigationLoad(revision)
                     return
-                case .group: return
+                case .group: throw DestinationFailure.unavailable
                 case .compose, .person, .address:
                     let recipient: String?
                     var blank = false
@@ -1652,7 +1667,7 @@ final class LauncherModel: ObservableObject {
                     return
                 case .handoff:
                     try await offerToPeer(send.origin)
-                    status = "Ready on your other device after sync"
+                    status = "Offered to \(peerLabel)"
                 case .shortcut(let name):
                     guard (shortcutItems + appItems).contains(where: { $0.id == row.id && $0.shortcutName == name }),
                           let url = send.input.runURL(name), await ApplicationSource.openURL(url)
@@ -1774,10 +1789,10 @@ final class LauncherModel: ObservableObject {
         return items.filter { seen.insert($0.id).inserted }.sorted(by: SearchItem.folderOrder)
     }
 
-    private func push(_ next: LauncherPage) {
+    private func push(_ next: LauncherPage, initialFilter: String = "") {
         history.append(LauncherPosition(page: page, query: query, selectedID: chosenID))
         page = next
-        searchText = ""
+        searchText = initialFilter
         updateSearch()
         refocus()
     }
@@ -1787,6 +1802,7 @@ final class LauncherModel: ObservableObject {
     private func beginNavigationLoad(_ load: NavigationLoad = .action) -> Int {
         navigationRevision += 1
         navigationLoad = load
+        if load == .send { nextFilter = "" }
         // Remember the row at the keystroke, before a late result can outrank it.
         if loadingPage && chosenID == nil && learnedTarget == nil { chosenID = selectedID }
         actionStatus = nil
@@ -1798,12 +1814,14 @@ final class LauncherModel: ObservableObject {
         guard revision == navigationRevision else { return false }
         navigationTask = nil
         navigationLoad = nil
+        nextFilter = nil
         return true
     }
 
     private func cancelNavigationLoad() {
         navigationRevision += 1
         navigationTask?.cancel()
+        nextFilter = nil
         navigationTask = nil
         navigationLoad = nil
     }
@@ -2294,7 +2312,7 @@ final class LauncherModel: ObservableObject {
 
     private func visibleRows(_ matches: [SearchItem]) -> [SearchItem] {
         var rows = matches
-        if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
+        if source == nil || source == .bookmark || source == .safari {
             rows = SafariBookmarkSource.uniquePages(in: rows, retaining: chosenID)
         }
         if source == nil || source == .mail {

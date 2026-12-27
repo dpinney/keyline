@@ -91,7 +91,7 @@ struct LauncherView: View {
     }
 
     private var showFileSetup: Bool {
-        guard !model.hasFileGrants else { return false }
+        guard !model.hasFileGrants, model.incomingItem == nil || model.source != nil else { return false }
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
         if model.source == nil, let first = model.results.first,
            model.isFavorite(first) || model.isRecent(first) { return false }
@@ -127,12 +127,15 @@ struct LauncherView: View {
 
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
-            if model.sendTitle != nil { navigationBar }
+            if model.sendTitle != nil || model.preparingDestinations { navigationBar }
             else if !compact { header }
             search
-            if model.isGlobalSearch { sourcePicker }
-            else if model.sendTitle == nil { navigationBar }
-            resultList
+            if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
+            else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
+            if model.preparingDestinations {
+                ProgressView("Finding destinations…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else { resultList }
             controls
         }
         .padding(.horizontal, 16)
@@ -286,6 +289,7 @@ struct LauncherView: View {
                 .accessibilityAddTraits(.isHeader)
                 #if DEBUG && targetEnvironment(simulator) && os(iOS)
                 .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
+                .accessibilityValue(model.smokeTiming)
                 #endif
             Spacer()
             if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
@@ -343,10 +347,10 @@ struct LauncherView: View {
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
             LauncherSearchField(
-                text: Binding(get: { model.query }, set: { text in
-                    if text != model.query {
+                text: Binding(get: { model.editorText }, set: { text in
+                    if text != model.editorText {
                         cancelPending()
-                        model.query = text
+                        model.editorText = text
                     }
                 }),
                 placeholder: model.searchPlaceholder,
@@ -362,10 +366,10 @@ struct LauncherView: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             .frame(minWidth: 44, minHeight: 40)
-            if !model.query.isEmpty {
+            if !model.editorText.isEmpty {
                 Button {
                     cancelPending()
-                    model.query = ""
+                    model.editorText = ""
                     model.refocus()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -375,7 +379,7 @@ struct LauncherView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
-            if model.isGlobalSearch {
+            if model.isGlobalSearch && !model.preparingDestinations {
                 Button(action: model.toggleFullText) {
                     HStack(spacing: 4) {
                         if dynamicTypeSize.isAccessibilitySize {
@@ -502,7 +506,7 @@ struct LauncherView: View {
     @ViewBuilder
     private var controls: some View {
         #if os(iOS)
-        if !compact && !model.results.isEmpty && (model.hasQuery || model.sendTitle != nil)
+        if !compact && !model.preparingDestinations && !model.results.isEmpty && (model.hasQuery || model.sendTitle != nil)
             && !dynamicTypeSize.isAccessibilitySize {
             HStack(spacing: 0) {
                 footer
@@ -565,7 +569,7 @@ struct LauncherView: View {
             .foregroundStyle(accent)
             .accessibilityLabel("Back")
             .disabled(!model.canGoBack)
-            if let sendTitle = model.sendTitle {
+            if let sendTitle = model.sendTitle ?? (model.preparingDestinations ? model.selected?.title : nil) {
                 Image(systemName: model.sendIcon ?? "doc")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(accent)
@@ -679,7 +683,7 @@ struct LauncherView: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     if let incoming = model.incomingItem, model.isGlobalSearch, model.source == nil, !model.hasQuery {
-                        handoffRow(incoming)
+                        handoffRow(incoming).id("handoff")
                     }
                     if showFileSetup {
                         fileOnboarding.padding(.bottom, 8).id("source-setup")
@@ -699,7 +703,9 @@ struct LauncherView: View {
             // has scrolled it offscreen. Keep Return's destination visible.
             .onChange(of: scrollTarget) { old, new in
                 let first = model.results.first?.id
-                if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
+                if model.incomingItem != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil {
+                    scroll.scrollTo("handoff", anchor: .top)
+                } else if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
                     scroll.scrollTo("source-setup", anchor: .top)
                 } else if let id = new.id ?? first {
                     scroll.scrollTo(id, anchor: old.context != new.context && id == first ? .top : nil)

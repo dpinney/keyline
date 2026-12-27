@@ -200,7 +200,13 @@ struct LauncherSearchField: UIViewRepresentable {
             pendingFocus = true
             guard window != nil else { return }
             pendingFocus = false
-            Task { @MainActor [weak self] in _ = self?.becomeFirstResponder() }
+            Task { @MainActor [weak self] in
+                guard let self, self.window != nil else { return }
+                _ = self.becomeFirstResponder()
+                #if DEBUG && targetEnvironment(simulator)
+                if self.isFirstResponder { SimulatorSmoke.focused() }
+                #endif
+            }
         }
 
         override func didMoveToWindow() {
