@@ -1,4 +1,4 @@
-"""Turn the three archives from one green build into a versioned GitHub release."""
+"""Turn the four archives from one green build into a versioned GitHub release."""
 import copy
 import hashlib
 import json
@@ -11,6 +11,7 @@ import subprocess
 import zipfile
 
 MAC = "Keyline-macOS-arm64.zip"
+MAC_INSTALLER = "Keyline-Mac-Installer.zip"
 INSTALLER = "Keyline-iPhone-Installer.zip"
 DEVICE = "Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip"
 IPA = "Keyline-iPhone-unsigned.ipa"
@@ -37,9 +38,15 @@ def prepare(incoming, output, sha):
 
     mac, installer, device = map(archive, [MAC, INSTALLER, DEVICE])
     desktop = inspect(mac, "Keyline.app/Contents")
+    local = archive(MAC_INSTALLER)
+    bootstrap = inspect(local, "Install Keyline.app/Contents")
+    with zipfile.ZipFile(local) as z:
+        embedded = z.read("Install Keyline.app/Contents/Resources/Keyline.zip")
+        if embedded != mac.read_bytes() or hashlib.sha256(embedded).hexdigest() != bootstrap["KeylineSHA256"]:
+            raise ValueError("The Mac installer must embed this exact release")
     helper = inspect(installer, "Keyline iPhone Installer.app/Contents")
     phone = inspect(device, "Keyline.app")
-    versions = {(p["CFBundleShortVersionString"], p["CFBundleVersion"]) for p in (desktop, helper, phone)}
+    versions = {(p["CFBundleShortVersionString"], p["CFBundleVersion"]) for p in (desktop, bootstrap, helper, phone)}
     if len(versions) != 1:
         raise ValueError(f"Mixed app versions {versions}")
     version, build = versions.pop()
@@ -50,6 +57,7 @@ def prepare(incoming, output, sha):
 
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(mac, output / MAC)
+    shutil.copyfile(local, output / MAC_INSTALLER)
     shutil.copyfile(installer, output / INSTALLER)
     # Keep the actual iPhone executable and bundle unchanged. Repackage
     # into the Payload directory expected by signing tools.
@@ -102,7 +110,7 @@ def publish(output, version, build, sha):
     if current and tag not in tags:
         raise ValueError("Release appeared during this build. Retry with fresh tags.")
     existing = {a["name"]: a for a in current["assets"]} if current else {}
-    names = [MAC, INSTALLER, IPA]
+    names = [MAC_INSTALLER, MAC, INSTALLER, IPA]
     missing = [name for name in names if name not in existing]
     if SUMS in existing:
         if missing:
@@ -129,12 +137,13 @@ def publish(output, version, build, sha):
 
 Download one of these ZIP files on an Apple silicon Mac running macOS 14 or later.
 
-- **{MAC}** contains Keyline for Mac. Unzip and move Keyline to Applications.
+- **{MAC_INSTALLER}** is the recommended Mac download. Open **Install Keyline** once. Keyline signs updates on your Mac and restarts when hidden. It uses your existing GitHub CLI login or a read-only token for this private repository.
+- **{MAC}** is the standalone Mac build. Use the installer above to enable updates and keep your signing identity.
 - **{INSTALLER}** installs Keyline on a paired iPhone. Sign in to Xcode, unlock the phone, then click **Install on iPhone**.
 
-Both Mac apps are locally signed and unnotarized. The separate **{IPA}** requires an iOS signing tool. It cannot install by tapping it in Files.
+These downloads are not notarized by Apple. The separate **{IPA}** requires an iOS signing tool. It cannot install by tapping it in Files.
 
-[Installation and setup](https://github.com/{repo}/blob/{tag}/README.md#install-on-iphone) · [Verified build](https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]})
+[Installation and setup](https://github.com/{repo}/blob/{tag}/README.md#install-on-mac) · [Verified build](https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]})
 """
         subprocess.run(["gh", "release", "create", tag, *files, "--repo", repo,
                         "--target", sha, "--title", f"Keyline {version}", "--notes", notes], check=True)
