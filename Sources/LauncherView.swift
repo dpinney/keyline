@@ -95,12 +95,12 @@ struct LauncherView: View {
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
         if model.source == nil, let first = model.results.first,
            model.isFavorite(first) || model.isRecent(first) { return false }
-        #if os(iOS)
-        return model.isGlobalSearch && ((model.source == .files && model.results.isEmpty) ||
-            (model.source == nil && !model.hasQuery && model.account == nil))
-        #else
-        return false
+        guard model.isGlobalSearch else { return false }
+        #if os(macOS)
+        if model.platformExtras && model.spotlightScope != .off { return false }
         #endif
+        return (model.source == .files && model.results.isEmpty) ||
+            (model.source == nil && !model.hasQuery && model.account == nil)
     }
 
     private var showDriveSetup: Bool {

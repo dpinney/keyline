@@ -13,21 +13,27 @@ esac
 
 run_tests() {
     local config="$1" status=0
-    local log="$work/$config.log" result="$work/$config.xcresult"
-    local screens="$output/$profile/$config"
+    local phase="${2:-$config}" action=test
+    local log="$work/$phase.log" result="$work/$phase.xcresult"
+    local screens="$output/$profile/$phase"
     local tests=(testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
     local options=(-onlyUsePackageVersionsFromResolvedFile)
-    if [[ "$config" == Release ]]; then
+    if [[ "$phase" == Planning ]]; then
+        action=test-without-building
+        tests=(testPlanningFromContactAndMail)
+        options+=("-only-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
+    elif [[ "$config" == Release ]]; then
         for test in "${tests[@]}"; do
             options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
         done
     else
+        options+=("-skip-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
         tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
         -parallel-testing-enabled NO -resultBundlePath "$result" \
-        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test \
+        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES "$action" \
         2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"
@@ -53,8 +59,8 @@ for test in entries:
 manifest.write_text(json.dumps(entries, indent=2))
 # Temporary PR-only visual QA of disposable fixtures, removed after review.
 import os, subprocess, base64
-if os.getenv("GITHUB_HEAD_REF") == "codex/keyline-shared-launcher" and folder.name == "Debug":
-    for label in ["Simulator-search", "Destinations", "Send"]:
+if os.getenv("GITHUB_HEAD_REF") == "codex/keyline-shared-launcher" and folder.name in ("Debug", "Planning"):
+    for label in ["Simulator-search", "Destinations", "Send", "Event", "Reminder"]:
         src = folder / ("Keyline-iPhone-" + label + ".png")
         if not src.exists():
             continue
@@ -76,7 +82,7 @@ PYTHON
     for test in "${tests[@]}"; do
         grep -q "Test Case .* $test.*passed" "$log" || { echo "::error::$test did not pass on $model"; return 1; }
     done
-    echo "$config UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "$phase UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
 # Only create disposable simulators. Never reuse a developer's phone, accounts
@@ -109,6 +115,16 @@ run_phone() (
         # printing pasteboard contents in build logs.
         echo "::error::Copy link did not copy the expected Google Sheets URL"
         exit 1
+    fi
+    if [[ "$profile" == large && "$config" == Debug ]]; then
+        # Check both sides of the privacy boundary. Only grant the named
+        # simulator access after testing search with no permissions.
+        local bundle service
+        bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist")
+        for service in contacts calendar reminders; do
+            xcrun simctl privacy "$udid" grant "$service" "$bundle"
+        done
+        run_tests "$config" Planning
     fi
 )
 

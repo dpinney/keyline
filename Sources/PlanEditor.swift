@@ -111,10 +111,13 @@ struct PlanEditor: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("plan-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create", action: create)
+                        .accessibilityIdentifier("plan-create")
                         .disabled(loading || saving || selection.isEmpty || !filter.isEmpty ||
                                   title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

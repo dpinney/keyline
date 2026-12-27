@@ -141,12 +141,12 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
-        let apps = app.buttons["Apps"]
-        XCTAssertTrue(apps.waitForExistence(timeout: 25), app.debugDescription)
+        let drive = app.buttons["Google Drive"]
+        XCTAssertTrue(drive.waitForExistence(timeout: 25), app.debugDescription)
         let calendar = app.buttons["Calendar"]
         if !calendar.exists || !calendar.isHittable {
             // Move just far enough to reveal Calendar on a narrow screen.
-            let start = apps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let start = drive.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             let end = app.buttons["Files"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
@@ -310,6 +310,75 @@ final class KeylineUITests: XCTestCase {
         capture("Keyline-iPhone-QuickLook")
         #else
         throw XCTSkip("Use a disposable simulator for the file fixtures.")
+        #endif
+    }
+
+    // The smoke script grants access on a fresh, named simulator after the
+    // pre-permission tests have passed, then runs this case in isolation.
+    @MainActor
+    func testPlanningFromContactAndMail() throws {
+        #if targetEnvironment(simulator)
+        continueAfterFailure = false
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-large-Debug-") == true
+        else { throw XCTSkip("Requires the disposable simulator created by smoke_ios.sh.") }
+        let app = XCUIApplication()
+        app.launchArguments = ["--keyline-planning-test"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["keyline-smoke-Planning"].waitForExistence(timeout: 30),
+                      app.debugDescription)
+        let field = app.textFields.firstMatch
+        let tab = app.buttons["Tab to destinations"]
+        let create = app.buttons["plan-create"]
+        let cancel = app.buttons["plan-cancel"]
+        XCTAssertTrue(app.buttons["Alpine Wren"].isSelected)
+        tab.tap()
+        XCTAssertTrue(app.buttons["Copy title"].waitForExistence(timeout: 8), app.debugDescription)
+        field.typeText("event")
+        let event = app.buttons["New event"]
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        event.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Creates an event on your calendar. No invitation will be sent."].exists)
+        capture("Keyline-iPhone-Event")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "event")
+        XCTAssertTrue(event.isSelected)
+        event.tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(create.isEnabled, app.debugDescription)
+        create.tap()
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+        let meeting = app.buttons["Meeting with Alpine Wren"]
+        XCTAssertTrue(meeting.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "Meeting with Alpine Wren").count, 1)
+
+        app.buttons["Clear search"].tap()
+        field.typeText("solar proofs")
+        XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 10), app.debugDescription)
+        tab.tap()
+        XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 10), app.debugDescription)
+        field.typeText("reminder")
+        let reminder = app.buttons["New reminder"]
+        XCTAssertTrue(reminder.waitForExistence(timeout: 5))
+        reminder.tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(create.isEnabled, app.debugDescription)
+        capture("Keyline-iPhone-Reminder")
+        create.tap()
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+        // On relaunch the synthetic mail is gone. Only the saved reminder
+        // and event can satisfy these two searches.
+        app.terminate()
+        app.launchArguments = []
+        app.open(try XCTUnwrap(URL(string: "keyline://search?q=solar%20proofs")))
+        XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 25), app.debugDescription)
+        app.buttons["Clear search"].tap()
+        field.typeText("alpine wren")
+        XCTAssertTrue(meeting.waitForExistence(timeout: 15), app.debugDescription)
+        #else
+        throw XCTSkip("Requires a disposable simulator.")
         #endif
     }
 

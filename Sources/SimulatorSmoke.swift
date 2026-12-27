@@ -1,6 +1,8 @@
 #if DEBUG && targetEnvironment(simulator) && os(iOS)
 import Foundation
 import AppIntents
+import Contacts
+import EventKit
 import os
 import QuickLook
 import UIKit
@@ -21,6 +23,41 @@ enum SimulatorSmoke {
     private struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+    }
+
+    // The smoke script creates and later deletes this named simulator. Never
+    // add fixtures to a developer's regular simulator or a signed phone build.
+    static func preparePlanning(_ model: LauncherModel) async {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-large-Debug-") == true,
+              CNContactStore.authorizationStatus(for: .contacts) == .authorized,
+              EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+              EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            model.smokeStatus = "Disposable simulator grants missing"
+            return
+        }
+        do {
+            let contact = CNMutableContact()
+            contact.givenName = "Alpine Wren"
+            contact.emailAddresses = [
+                CNLabeledValue(label: CNLabelWork, value: "work@example.invalid" as NSString),
+                CNLabeledValue(label: CNLabelHome, value: "home@example.invalid" as NSString)
+            ]
+            let request = CNSaveRequest()
+            request.add(contact, toContainerWithIdentifier: nil)
+            try CNContactStore().execute(request)
+            await model.reloadContacts()
+            let username = "fixture@example.invalid"
+            let header = IMAPHeader(Data("Subject: Review solar proofs\r\nMessage-ID: <solar@example.invalid>\r\n\r\n".utf8))
+            let mail = header.searchItem(accountID: MailSource.accountID(for: username), uidValidity: 7, uid: 2)
+            await model.applyMail(MailSnapshot(username: username, items: [mail], updatedAt: Date(),
+                                               credentialsPersisted: false))
+            model.launchSearch("alpine wren")
+            try await waitUntil { model.selected?.source == .contacts }
+            model.smokeStatus = "Planning"
+        } catch {
+            model.smokeStatus = error.localizedDescription
+        }
     }
 
     static func run(_ model: LauncherModel) async {

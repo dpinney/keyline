@@ -371,7 +371,7 @@ final class LauncherModel: ObservableObject {
 
     var availableSources: [SearchSource] {
         // An empty source still needs a stable way to request access or refresh it.
-        var sources: [SearchSource] = [.files, .drive, .apps, .shortcuts, .calendar, .contacts, .mail, .bookmark, .safari, .reminders]
+        var sources: [SearchSource] = [.files, .drive, .calendar, .contacts, .mail, .reminders, .shortcuts, .apps, .bookmark, .safari]
         if showExamples { sources.append(.sample) }
         return sources
     }
@@ -514,6 +514,8 @@ final class LauncherModel: ObservableObject {
 
     func toggleFavorite(_ item: SearchItem) {
         guard isGlobalSearch, results.contains(where: { $0.id == item.id }) else { return }
+        // A star can change even when the only result stays in place.
+        objectWillChange.send()
         ranking.usage.setFavorite(!isFavorite(item), for: item)
         persistLearning()
         rank(retaining: selectedID)
@@ -546,6 +548,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func recordOpen(_ item: SearchItem, query: String, source: SearchSource?, fullText: Bool) {
+        objectWillChange.send()
         ranking.usage.recordOpen(item, query: query, source: source, fullText: fullText)
         persistLearning()
         if self.query == query && self.source == source && searchesFullText == fullText {
@@ -559,7 +562,9 @@ final class LauncherModel: ObservableObject {
 
     func importLearning(_ data: Data) throws {
         guard data.count <= 8 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
-        ranking.usage.merge(try JSONDecoder().decode(SearchUsage.self, from: data))
+        let imported = try JSONDecoder().decode(SearchUsage.self, from: data)
+        objectWillChange.send()
+        ranking.usage.merge(imported)
         persistLearning()
         rank()
     }
@@ -1492,6 +1497,7 @@ final class LauncherModel: ObservableObject {
         let title: String
         let children: [SendChoice]
         switch action {
+        case .plan: return activateNavigationItem(row)
         case .group(let group):
             title = group.title
             children = send.choices.filter { choice in
@@ -2611,6 +2617,7 @@ extension LauncherModel {
             index.contains(id: id) || fastmailStore.canResolve(id)
         }
         guard !merged.hasSamePairedRecords(as: usage) else { return false }
+        objectWillChange.send()
         ranking.usage = merged
         do { try storage.write(usage, name: "learning.json") }
         catch { actionError = "Keyline couldn’t save the shared abbreviations." }

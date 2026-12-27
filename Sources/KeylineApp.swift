@@ -293,6 +293,8 @@ private struct LauncherLifecycle: ViewModifier {
                 #if DEBUG && targetEnvironment(simulator) && os(iOS)
                 if CommandLine.arguments.contains("--keyline-smoke-test") {
                     await SimulatorSmoke.run(model)
+                } else if CommandLine.arguments.contains("--keyline-planning-test") {
+                    await SimulatorSmoke.preparePlanning(model)
                 }
                 #endif
             }
