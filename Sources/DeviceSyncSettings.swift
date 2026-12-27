@@ -101,6 +101,11 @@ struct DeviceSyncSettings: View {
             reconnecting = false
             copied = false
         }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            copied = false
+        }
 
         #if os(macOS)
         Section {
@@ -122,11 +127,11 @@ struct DeviceSyncSettings: View {
             } else if model.deviceOptions.history, let issue = model.safariLiveMessage {
                 Text(issue).foregroundStyle(.secondary).font(.footnote)
             }
-            Toggle("Shortcut names (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
+            Toggle("Shortcuts (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
         } header: {
             Text("Send to iPhone")
         } footer: {
-            Text("Only indexed items are included. To refresh automatically, enable device-only sources in General and turn on live Safari or Shortcut indexing. Shortcuts must also exist on your phone.")
+            Text("Only indexed items are included. Shortcuts share names and Tab input types. Install the same shortcuts on your phone. For automatic updates, enable device-only sources in General and turn on live Safari or Shortcut indexing.")
         }
         #else
         if status.indexDate != nil {
@@ -183,7 +188,7 @@ struct DeviceSyncSettings: View {
     }
 
     private var hasCode: Bool {
-        pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count == 43
+        SyncFolder.isPairingCode(pairingCode)
     }
 
     private var codeField: some View {

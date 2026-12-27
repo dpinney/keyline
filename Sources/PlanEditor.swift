@@ -18,7 +18,8 @@ struct PlanEditor: View {
     @State private var selection = ""
     @State private var filter = ""
     @State private var title: String
-    @State private var notes: String
+    @State private var notes = ""
+    @State private var includeLink = true
     @State private var timed: Bool
     @State private var start = Date.now.addingTimeInterval(3600)
     @State private var minutes = 30
@@ -30,8 +31,6 @@ struct PlanEditor: View {
         self.draft = draft
         self.saved = saved
         _title = State(initialValue: draft.kind == .event ? draft.input.defaultEventTitle : draft.input.title)
-        // Never put a local path into a potentially shared calendar.
-        _notes = State(initialValue: draft.input.isFile ? "" : draft.input.link?.absoluteString ?? "")
         _timed = State(initialValue: draft.kind == .event)
     }
 
@@ -50,8 +49,16 @@ struct PlanEditor: View {
                     TextField("Title", text: $title, axis: .vertical)
                         .font(.headline)
                         .lineLimit(1...3)
-                    TextField("Notes or link", text: $notes, axis: .vertical)
+                    TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(1...4)
+                    if draft.input.planLink != nil {
+                        Toggle(isOn: $includeLink) {
+                            Label(draft.input.item.source == .mail ? "Link to original email" : "Include original link",
+                                  systemImage: "link")
+                        }
+                        .help("Keep a link back to the original item")
+                        .accessibilityIdentifier("plan-include-link")
+                    }
                 } header: {
                     Label(draft.input.item.source.title, systemImage: draft.input.item.icon)
                 } footer: {
@@ -169,6 +176,7 @@ struct PlanEditor: View {
                 event.startDate = start
                 event.endDate = start.addingTimeInterval(TimeInterval(minutes * 60))
                 event.notes = notes.isEmpty ? nil : notes
+                event.url = includeLink ? draft.input.planLink : nil
                 try store.save(event, span: .thisEvent)
             } else {
                 let reminder = EKReminder(eventStore: store)
@@ -178,6 +186,7 @@ struct PlanEditor: View {
                     reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: start)
                 }
                 reminder.notes = notes.isEmpty ? nil : notes
+                reminder.url = includeLink ? draft.input.planLink : nil
                 try store.save(reminder, commit: true)
             }
             saved(draft.kind)

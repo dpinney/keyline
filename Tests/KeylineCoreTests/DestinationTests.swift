@@ -23,10 +23,17 @@ final class DestinationTests: XCTestCase {
         let rows = (choices.primary + choices.contacts).map(\.row)
         let index = SearchIndex(items: rows)
         XCTAssertTrue(input.canAttach)
+        XCTAssertNil(input.planLink)
         XCTAssertEqual(index.search("al").first?.id, person.id)
         XCTAssertEqual(index.search("1tht").first?.id, "send:1tht")
         XCTAssertEqual(index.search("copy path").first?.id, "send:clipboard")
         XCTAssertEqual(index.search("nr").first?.title, "New reminder")
+        for (query, id) in [("meeting", "send:event"), ("calendar", "send:event"), ("to-do", "send:reminder"),
+                            ("task", "send:reminder"), ("compose", "send:compose"), ("people", "send:people"),
+                            ("team@example.org", person.id)] {
+            XCTAssertEqual(index.search(query, includeAliases: true).first?.id, id, query)
+        }
+        XCTAssertTrue(index.search("team@example.org").isEmpty)
         XCTAssertNil(input.draftURL(to: person.addresses[0]))
         let addresses = SendChoice.addresses(person)
         XCTAssertEqual(addresses.count, 2)
@@ -50,6 +57,23 @@ final class DestinationTests: XCTestCase {
         XCTAssertEqual(actions(text).primary[0].row.title, "Copy title")
         XCTAssertTrue(actions(text, peer: "Mac").primary.contains { $0.row.title == "Continue on Mac" })
         XCTAssertFalse(actions(text, plans: [.reminder]).primary.contains { $0.row.title == "New event" })
+    }
+
+    func testDriveFolderCanBeEmailedAsALinkButLocalFoldersCannotBeAttached() throws {
+        let folder = SearchItem(id: "drive:folder", title: "Invoices", detail: "",
+                                url: URL(string: "https://drive.google.com/drive/folders/example"),
+                                source: .drive, icon: "folder")
+        let input = ActionInput(folder)
+        XCTAssertTrue(input.canEmail)
+        XCTAssertFalse(input.canAttach)
+        XCTAssertNotNil(input.draftURL(to: "finance@example.org"))
+        XCTAssertEqual(actions(input).contacts.map(\.row.id), [person.id])
+        let root = SearchItem(id: "file:A:", title: "Invoices", detail: "", url: nil, source: .files, icon: "folder")
+        let local = ActionInput(root, file: URL(fileURLWithPath: "/tmp/Invoices"))
+        XCTAssertFalse(local.canEmail)
+        XCTAssertFalse(local.canAttach)
+        XCTAssertNil(local.draftURL(to: nil))
+        XCTAssertTrue(actions(local).contacts.isEmpty)
     }
 
     func testContactIsTheSubjectOrAnObjectButNeverAnImplicitRecipient() throws {
@@ -156,5 +180,6 @@ final class DestinationTests: XCTestCase {
         let message = SearchItem(id: "mail:one", title: "Meeting", detail: "Sender",
                                  url: url, source: .mail, icon: "envelope")
         XCTAssertEqual(ActionInput(message).link, url)
+        XCTAssertEqual(ActionInput(message).planLink, url)
     }
 }

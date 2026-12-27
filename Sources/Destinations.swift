@@ -25,6 +25,8 @@ struct ActionInput: Sendable, Equatable {
 
     var isFile: Bool { link?.isFileURL == true }
     var canAttach: Bool { isFile && !item.isFolder }
+    var canEmail: Bool { !item.isFolder || link?.isWebLink == true }
+    static let attachmentLimit = 20 * 1024 * 1024
     var text: String { link.map { title + "\n" + $0.absoluteString } ?? title }
     var inputLabel: String { isFile ? "title and file URL" : link == nil ? "title" : "title and link" }
     var reference: String {
@@ -49,6 +51,10 @@ struct ActionInput: Sendable, Equatable {
         return url
     }
 
+    // Calendars and reminder lists may be shared. Never include a local
+    // file path, even when the system automatically syncs a new entry.
+    var planLink: URL? { isFile ? nil : link }
+
     var defaultEventTitle: String {
         item.source == .contacts ? "Meeting with \(title)" : title
     }
@@ -66,7 +72,7 @@ struct ActionInput: Sendable, Equatable {
 
     func draftURL(to recipient: String?, blank: Bool = false) -> URL? {
         if let recipient, !Self.validAddress(recipient) { return nil }
-        guard !isFile else { return nil }
+        guard canEmail, !isFile else { return nil }
         var parts = URLComponents()
         parts.scheme = "mailto"
         parts.path = recipient ?? ""
@@ -124,7 +130,20 @@ struct SendChoice: Sendable {
     static let copyHere = makeRow("copy-here", "Copy here", "Copy into the current folder", "doc.on.doc")
 
     static func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: Action) -> Self {
-        Self(row: makeRow(id, title, detail, icon), action: action)
+        var row = makeRow(id, title, detail, icon)
+        switch action {
+        case .reference: row.keywords = title == "Copy link" ? ["clipboard", "copy URL"] : ["clipboard"]
+        case .share: row.keywords = ["share sheet", "AirDrop"]
+        case .compose: row.keywords = ["compose", "mail", "send email"]
+        case .person(let person): row.keywords = person.addresses
+        case .plan(.event): row.keywords = ["calendar", "schedule", "meeting", "appointment"]
+        case .plan(.reminder): row.keywords = ["task", "to do", "follow up", "reminders"]
+        case .group(.contacts): row.keywords = ["people", "recipient"]
+        case .group(.shortcuts): row.keywords = ["workflow", "automation"]
+        case .handoff: row.keywords = ["handoff", "other device"]
+        default: break
+        }
+        return Self(row: row, action: action)
     }
 
     private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
@@ -175,7 +194,7 @@ struct DestinationCatalog: Sendable {
                      "square.and.arrow.up", .share)
         ]
         var recipients: [SendChoice] = []
-        if canCompose && !item.isFolder {
+        if canCompose && input.canEmail {
             if item.source == .contacts, let person = people.first(where: { $0.id == item.id }) {
                 main.append(.command("write", "Email \(person.name)", "Start a new message", "envelope", .person(person)))
             }
@@ -184,7 +203,7 @@ struct DestinationCatalog: Sendable {
             for person in people where person.id != item.id {
                 let detail = person.addresses.count > 1 ? "Choose an email address" : "Email · " + person.addresses[0]
                 let row = SearchItem(id: person.id, title: person.name, detail: detail, url: nil,
-                                     source: .contacts, icon: "person.crop.circle")
+                                     source: .contacts, icon: "person.crop.circle", keywords: person.addresses)
                 recipients.append(SendChoice(row: row, action: .person(person)))
             }
             if !recipients.isEmpty {
@@ -227,7 +246,8 @@ struct DestinationCatalog: Sendable {
                 action = .run(entry.id, name, .reference)
             }
             let row = SearchItem(id: entry.id, title: entry.title, detail: detail, url: nil,
-                                 source: .shortcuts, icon: "square.stack.3d.up")
+                                 source: .shortcuts, icon: "square.stack.3d.up",
+                                 keywords: entry.title == name ? nil : [name])
             runs.append(SendChoice(row: row, action: action))
         }
         shortcuts = runs

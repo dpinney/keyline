@@ -183,6 +183,7 @@ struct LauncherView: View {
         }
         .sheet(item: $model.planDraft, onDismiss: model.planDismissed) { draft in
             PlanEditor(draft: draft, saved: model.didCreatePlan)
+                .tint(accent)
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
             #if os(macOS)
@@ -710,11 +711,18 @@ struct LauncherView: View {
             #if os(iOS)
             .refreshable { await model.refreshFileSources() }
             #endif
+            .onChange(of: model.incomingItem?.id) { _, id in
+                if id != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
+                    model.selectedID == model.results.first?.id {
+                    scroll.scrollTo("handoff", anchor: .top)
+                }
+            }
             // A fresh query can keep the same winner, even if the user
             // has scrolled it offscreen. Keep Return's destination visible.
             .onChange(of: scrollTarget) { old, new in
                 let first = model.results.first?.id
-                if model.incomingItem != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil {
+                if model.incomingItem != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
+                    (new.id == nil || new.id == first) {
                     scroll.scrollTo("handoff", anchor: .top)
                 } else if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
                     scroll.scrollTo("source-setup", anchor: .top)

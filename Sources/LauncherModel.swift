@@ -521,7 +521,9 @@ final class LauncherModel: ObservableObject {
     }
 
     func move(_ offset: Int) {
-        guard !preparingDestinations, !results.isEmpty else { return }
+        // A new arrow selection supersedes a pending Tab. Do not let a
+        // late destination page attach itself to the wrong subject.
+        guard !results.isEmpty else { return }
         let previous = selectedID
         if let current = results.firstIndex(where: { $0.id == selectedID }) {
             selectedID = results[min(max(current + offset, 0), results.count - 1)].id
@@ -1517,10 +1519,11 @@ final class LauncherModel: ObservableObject {
                 if platformExtras, let payload {
                     apps = PlatformHandoff.applications(for: payload).map(SendChoice.application)
                 } else { apps = [] }
-                let people = contacts.emailDestinations
+                let mail = await PlatformHandoff.canCompose(input, file: file)
+                guard revision == navigationRevision else { return }
+                let people = mail ? contacts.emailDestinations : []
                 let names = textDestinations
                 let policies = shortcutInputs
-                let mail = PlatformHandoff.canCompose(input)
                 let plans = planningKinds
                 let peer = peerName(for: item)
                 let page = await Task.detached(priority: .userInitiated) { [roots, destinations] in
@@ -1731,7 +1734,10 @@ final class LauncherModel: ObservableObject {
                     }
                     let attachment = send.input.canAttach ? try await preparedPayload(for: send) : nil
                     try Task.checkCancellation()
-                    try await PlatformHandoff.compose(send.input, to: recipient, blank: blank, attachment: attachment)
+                    try await PlatformHandoff.compose(send.input, to: recipient, blank: blank,
+                                                      attachment: attachment) { [weak self] error in
+                        self?.actionError = error.localizedDescription
+                    }
                     status = nil
                 case .plan(let kind):
                     guard finishNavigationLoad(revision) else { return }
@@ -1767,7 +1773,7 @@ final class LauncherModel: ObservableObject {
 
     private func preparedPayload(for send: PendingSend) async throws -> HandoffPayload {
         guard let payload = send.payload else { throw DestinationFailure.unavailable }
-        guard send.input.canAttach else { return payload }
+        guard payload.url.isFileURL else { return payload }
         let file = try await self.file(send.origin).preparedForAccess()
         return HandoffPayload(url: file.fileURL, rootURL: file.rootURL)
     }
@@ -1932,8 +1938,10 @@ final class LauncherModel: ObservableObject {
 
     func refreshFileSources() async {
         async let driveRefresh: Void = refreshDrive(force: true)
+        async let pairedRefresh: Void = refreshPairing(immediate: true)
         await refreshFiles()
         await driveRefresh
+        await pairedRefresh
     }
 
     func refreshFiles() async {
@@ -2215,12 +2223,12 @@ final class LauncherModel: ObservableObject {
 
     private func scheduleSpotlight() {
         cancelSpotlight()
-        guard isGlobalSearch, source == nil || source == .files, hasQuery else { return }
+        guard platformExtras, isGlobalSearch, source == nil || source == .files, hasQuery else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullText = searchesFullText
         let scopes: [SearchSource?] = source == nil ? [nil] : [source, nil]
         let learned = Set(scopes.compactMap { usage.preferredID(for: text, source: $0, fullText: fullText) })
-        let scope: SpotlightScope = platformExtras ? spotlightScope : .off
+        let scope = spotlightScope
         let paths = learned.compactMap { usage.spotlightURL(for: $0) }.filter { scope.includes($0) }
         let bookmarkIDs = Set(learned.filter { $0.hasPrefix("file:") })
         spotlightSearching = scope != .off || !bookmarkIDs.isEmpty
@@ -2434,7 +2442,7 @@ final class LauncherModel: ObservableObject {
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
             results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
         case .send(_, let shortcuts, let sendIndex):
-            results = hasQuery ? sendIndex.search(query, usage: usage, limit: 64) : shortcuts
+            results = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : shortcuts
         }
         var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         // A hidden provider should not block Return in shared search. Retain
@@ -2551,7 +2559,11 @@ extension LauncherModel {
             return
         }
         let index = ranking.index
-        if let current = incomingItem, index.item(withID: current.id) != current { incomingItem = nil }
+        if let current = incomingItem, offer.source == .files || index.item(withID: current.id) != current {
+            // A second grant may now contain the same file breadcrumb. Wait
+            // for uniqueness to be verified again before offering the row.
+            incomingItem = nil
+        }
         let resolution = Task.detached(priority: .utility) { offer.resolve(in: index, options: options) }
         handoffTask = Task { [weak self] in
             let row = await withTaskCancellationHandler { await resolution.value } onCancel: { resolution.cancel() }
@@ -2736,11 +2748,15 @@ extension LauncherModel {
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pendingLearning = settings.learning ? update.learning : nil
-            if handoff != update.handoff {
+            if update.notice == nil && handoff != update.handoff {
                 incomingItem = nil
                 handoff = update.handoff
                 resolveHandoff()
             }
+        }
+        if let handoff, !handoff.isCurrent() {
+            self.handoff = nil
+            resolveHandoff()
         }
         if let index = update.received { await installIndex(index) }
         guard deviceExchange === exchange else { return }

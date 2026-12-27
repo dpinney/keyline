@@ -15,7 +15,8 @@ struct Benchmark {
         let index = SearchIndex(items: rows)
         let build = -start.timeIntervalSinceNow
         let keys = ["a", "ar", "ann", "ann rep", "pr", "i", "mm", "ps", "dn", "2048", "zz", "qb", "qbu", "mr",
-                    "budget", "budegt", "deplyment", "schxdule", "engigneering", "contracts", "missing"]
+                    "budget", "budegt", "deplyment", "schxdule", "engigneering", "contracts", "missing",
+                    "quar budegt", "proejct sche", "meting minutes", "proj schxdule", "ann repotr"]
         var usage = SearchUsage()
         usage.recordOpen(rows[49_999], query: "ar")
         usage.setFavorite(true, for: rows[49_990])

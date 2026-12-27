@@ -239,11 +239,14 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--keyline-smoke-test"]
         app.launch()
-        let ready = app.descendants(matching: .any)["keyline-smoke-PASS"]
+        let finished = NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@",
+                                   "keyline-smoke-", "keyline-smoke-pending")
+        let ready = app.descendants(matching: .any).matching(finished).firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertEqual(ready.identifier, "keyline-smoke-PASS")
         let latency = try XCTUnwrap(ready.value as? String)
         XCTAssertTrue(latency.hasSuffix(" ms"))
-        print("KeylineUITests.swift warm App Intent to first responder \(latency)")
+        print("KeylineUITests.swift search field first responder from \(latency)")
         let eye = app.buttons["Quick Look for Aster Report.txt"]
         XCTAssertTrue(eye.waitForExistence(timeout: 15), app.debugDescription)
         // Force a real cold start. The new process only has the saved bookmark
@@ -258,8 +261,8 @@ final class KeylineUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed, app.debugDescription)
         XCTAssertTrue(eye.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(app.buttons["Quick Look for Roadmap.txt"].exists)
+        // A cold search link must accept typing without a focus tap.
         // With a result already selected, Space must keep editing the query.
-        field.tap()
         field.typeText(" report")
         XCTAssertEqual(field.value as? String, "aster report")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
@@ -365,6 +368,7 @@ final class KeylineUITests: XCTestCase {
         reminder.tap()
         XCTAssertTrue(create.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(create.isEnabled, app.debugDescription)
+        XCTAssertTrue(app.switches["plan-include-link"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         capture("Keyline-iPhone-Reminder")
         create.tap()
         XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
@@ -374,6 +378,12 @@ final class KeylineUITests: XCTestCase {
         app.launchArguments = []
         app.open(try XCTUnwrap(URL(string: "keyline://search?q=solar%20proofs")))
         XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 25), app.debugDescription)
+        // Only the saved URL contains this domain. The title and notes do not.
+        app.buttons["Full Text"].tap()
+        app.buttons["Clear search"].tap()
+        field.typeText("example.invalid")
+        XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Full Text"].tap()
         app.buttons["Clear search"].tap()
         field.typeText("alpine wren")
         XCTAssertTrue(meeting.waitForExistence(timeout: 15), app.debugDescription)

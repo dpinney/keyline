@@ -25,6 +25,9 @@ final class SyncFolderTests: XCTestCase {
     func testPairingRequiresMatchingCodeAndExistingMarkerOnReader() throws {
         let code = try SyncFolder.makeKey()
         XCTAssertEqual(code.count, 43)
+        XCTAssertTrue(SyncFolder.isPairingCode(" \(code)\n"))
+        XCTAssertFalse(SyncFolder.isPairingCode(String(repeating: "!", count: 43)))
+        XCTAssertFalse(SyncFolder.isPairingCode(String(code.dropLast())))
         XCTAssertThrowsError(try pair(code, create: false))
         XCTAssertThrowsError(try pair("short"))
         XCTAssertThrowsError(try pair(code + "="))
@@ -45,6 +48,27 @@ final class SyncFolderTests: XCTestCase {
         XCTAssertThrowsError(try mac.write(Data(), named: "safari"))
         XCTAssertThrowsError(try phone.read("safari"))
         XCTAssertThrowsError(try pair(code))
+    }
+
+    func testIndexReadSkipsUnchangedVersionsAndManualRefreshAlwaysReads() throws {
+        let folder = try pair(SyncFolder.makeKey())
+        guard case .missing = try folder.readIndex(ifChangedSince: nil) else { return XCTFail("Missing index") }
+        try folder.write(payload, named: "index")
+        guard case .updated(let data, let revision) = try folder.readIndex(ifChangedSince: nil) else {
+            return XCTFail("Expected the first index")
+        }
+        XCTAssertEqual(data, payload)
+        let first = try XCTUnwrap(revision)
+        guard case .unchanged = try folder.readIndex(ifChangedSince: first) else { return XCTFail("Unnecessary read") }
+        guard case .updated = try folder.readIndex(ifChangedSince: nil) else { return XCTFail("Forced refresh skipped") }
+        let replacement = Data(repeating: 97, count: payload.count)
+        try folder.write(replacement, named: "index")
+        guard case .updated(let next, _) = try folder.readIndex(ifChangedSince: first) else {
+            return XCTFail("Missed a same-size replacement")
+        }
+        XCTAssertEqual(next, replacement)
+        XCTAssertThrowsError(try folder.read("index", maximum: replacement.count - 1))
+        XCTAssertEqual(try folder.read("index", maximum: replacement.count), replacement)
     }
 
     func testFailedCredentialSaveRollsBackOnlyItsOwnNewPairing() throws {

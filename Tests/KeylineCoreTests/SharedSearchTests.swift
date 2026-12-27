@@ -40,6 +40,19 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertEqual(index.search("invocie", usage: usage).first, event)
     }
 
+    func testOnlyOneLongWordCanBeCorrectedInsideAnOrderedQuery() {
+        let plan = item("drive:plan", "Project Design Schedule 2026")
+        let minutes = item("calendar:meet", "Meeting minutes", .calendar)
+        let index = SearchIndex(items: [plan, minutes])
+        for query in ["proejct sche", "proj scheduel", "project desgin sch", "shcedule 2026", "projxct design schedule"] {
+            XCTAssertEqual(index.search(query).first, plan, query)
+        }
+        XCTAssertEqual(index.search("meting min").first, minutes)
+        for query in ["proejct scheduel", "projxct desgin", "shcedule 2027", "pxoj design", "scheduel project"] {
+            XCTAssertTrue(index.search(query).isEmpty, query)
+        }
+    }
+
     func testSameFavoriteRecentAndLearnedOrderAcrossDevices() throws {
         let report = item("drive:report", "Budget Report")
         let receipt = item("drive:receipt", "Budget Receipt")

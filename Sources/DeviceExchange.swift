@@ -160,6 +160,7 @@ actor DeviceExchange {
     private let mac: Bool
     private var publishedRevision: Int?
     private var publishedOptions: DeviceSyncOptions?
+    private var receivedRevision: SyncFolder.IndexRevision?
     private var receivedDigest: SHA256.Digest?
     private var receivedOptions: DeviceSyncOptions?
     private var lastSent: SearchUsage?
@@ -213,7 +214,7 @@ actor DeviceExchange {
             try folder.write(bytes, named: owner)
             lastSent = share
         }
-        guard enabled, !sendOnly, let bytes = try folder.read(peer) else { return nil }
+        guard enabled, !sendOnly, let bytes = try folder.read(peer, maximum: 8 * 1024 * 1024) else { return nil }
         guard bytes.count <= 8 * 1024 * 1024 else { throw Failure.oversized }
         let packet = try JSONDecoder().decode(Learning.self, from: bytes)
         guard packet.version == 1 else { throw Failure.invalid }
@@ -235,8 +236,7 @@ actor DeviceExchange {
     }
 
     private func receiveHandoff() throws -> DeviceHandoff? {
-        guard let data = try folder.read(mac ? "offer-iphone" : "offer-mac"),
-              data.count <= 8192 else { return nil }
+        guard let data = try folder.read(mac ? "offer-iphone" : "offer-mac", maximum: 8192) else { return nil }
         let offer = try JSONDecoder().decode(DeviceHandoff.self, from: data)
         return offer.isCurrent() ? offer : nil
     }
@@ -248,10 +248,16 @@ actor DeviceExchange {
             if mac {
                 guard let offer else { throw Failure.invalid }
                 try publish(offer, options: options, force: force)
-            } else if let bytes = try folder.read("index") {
-                update.received = try accept(bytes, fromCache: false)
             } else {
-                throw Failure.waiting
+                switch try folder.readIndex(ifChangedSince: force ? nil : receivedRevision) {
+                case .unchanged: break
+                case .missing:
+                    receivedRevision = nil
+                    throw Failure.waiting
+                case .updated(let bytes, let stamp):
+                    update.received = try accept(bytes, fromCache: false)
+                    receivedRevision = stamp
+                }
             }
             update.learning = try exchangeLearning(usage, options: options, force: force)
             // A missing or damaged one-off offer must not block learning sync.

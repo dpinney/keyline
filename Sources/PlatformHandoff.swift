@@ -160,15 +160,31 @@ enum PlatformHandoff {
         #endif
     }
 
-    static func canCompose(_ input: ActionInput) -> Bool {
-        guard !input.item.isFolder else { return false }
-        #if os(iOS)
-        if input.canAttach { return MFMailComposeViewController.canSendMail() }
+    static func canCompose(_ input: ActionInput, file: AppleFolderFile?) async -> Bool {
+        guard input.canEmail else { return false }
+        if input.canAttach {
+            guard let file, mailSession == nil else { return false }
+            #if os(iOS)
+            guard MFMailComposeViewController.canSendMail() else { return false }
+            // Metadata only. Download bytes only after choosing a draft.
+            return await Task.detached(priority: .userInitiated) {
+                let access = file.rootURL.startAccessingSecurityScopedResource()
+                defer { if access { file.rootURL.stopAccessingSecurityScopedResource() } }
+                guard file.contains(file.fileURL),
+                      let info = try? file.fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      info.isRegularFile == true, let size = info.fileSize else { return false }
+                return size <= ActionInput.attachmentLimit
+            }.value
+            #else
+            let access = HandoffAccess(root: file.rootURL)
+            defer { withExtendedLifetime(access) {} }
+            return NSSharingService(named: .composeEmail)?.canPerform(withItems: [file.fileURL]) == true
+            #endif
+        }
         guard let url = input.draftURL(to: nil) else { return false }
+        #if os(iOS)
         return UIApplication.shared.canOpenURL(url)
         #else
-        if input.canAttach { return NSSharingService(named: .composeEmail) != nil }
-        guard let url = input.draftURL(to: nil) else { return false }
         return NSWorkspace.shared.urlForApplication(toOpen: url) != nil
         #endif
     }
@@ -177,7 +193,7 @@ enum PlatformHandoff {
     private static var mailSession: MailSession?
 
     static func compose(_ input: ActionInput, to recipient: String?, blank: Bool,
-                        attachment: HandoffPayload?) async throws {
+                        attachment: HandoffPayload?, onFailure: @escaping (Error) -> Void) async throws {
         guard recipient.map(ActionInput.validAddress) ?? true else { throw DestinationFailure.mail }
         guard let attachment else {
             guard let draft = input.draftURL(to: recipient, blank: blank),
@@ -187,10 +203,14 @@ enum PlatformHandoff {
         guard mailSession == nil, attachment.url.isFileURL else { throw DestinationFailure.mail }
         let access = try sharedAccess(for: attachment)
         let file = attachment.url
+        let finish: (Error?) -> Void = { error in
+            mailSession = nil
+            if let error, (error as NSError).code != NSUserCancelledError { onFailure(error) }
+        }
         #if os(macOS)
         guard let service = NSSharingService(named: .composeEmail),
               service.canPerform(withItems: [file]) else { throw DestinationFailure.mail }
-        let session = MailSession(service: service, access: access) { mailSession = nil }
+        let session = MailSession(service: service, access: access, finish: finish)
         mailSession = session
         service.subject = input.title
         if let recipient { service.recipients = [recipient] }
@@ -200,7 +220,7 @@ enum PlatformHandoff {
         guard MFMailComposeViewController.canSendMail() else { throw DestinationFailure.mail }
         defer { withExtendedLifetime(access) {} }
         let data = try await Task.detached(priority: .userInitiated) {
-            let limit = 20 * 1024 * 1024
+            let limit = ActionInput.attachmentLimit
             let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard info.isRegularFile == true, let size = info.fileSize, size <= limit else {
                 throw DestinationFailure.attachment
@@ -215,7 +235,7 @@ enum PlatformHandoff {
         let (presenter, _) = try presentationContext()
         guard mailSession == nil else { throw DestinationFailure.mail }
         let controller = MFMailComposeViewController()
-        let session = MailSession { mailSession = nil }
+        let session = MailSession(finish: finish)
         mailSession = session
         controller.mailComposeDelegate = session
         controller.setSubject(input.title)
@@ -413,27 +433,28 @@ private final class DocumentOpenSession: NSObject, UIDocumentInteractionControll
 private final class MailSession: NSObject, NSSharingServiceDelegate {
     private let service: NSSharingService
     private let access: HandoffAccess
-    private let finish: () -> Void
+    private let finish: (Error?) -> Void
 
-    init(service: NSSharingService, access: HandoffAccess, finish: @escaping () -> Void) {
+    init(service: NSSharingService, access: HandoffAccess, finish: @escaping (Error?) -> Void) {
         self.service = service
         self.access = access
         self.finish = finish
     }
 
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish(nil) }
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
-        finish()
+        finish(error)
     }
 }
 #else
 @MainActor
 private final class MailSession: NSObject, MFMailComposeViewControllerDelegate {
-    private let finish: () -> Void
-    init(finish: @escaping () -> Void) { self.finish = finish }
+    private let finish: (Error?) -> Void
+    init(finish: @escaping (Error?) -> Void) { self.finish = finish }
     func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult,
                                error: Error?) {
-        controller.dismiss(animated: true, completion: finish)
+        let failure: Error? = result == .failed ? (error ?? DestinationFailure.mail) : nil
+        controller.dismiss(animated: true) { self.finish(failure) }
     }
 }
 #endif

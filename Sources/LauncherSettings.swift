@@ -263,8 +263,8 @@ struct LauncherSettings: View {
         case .personal: "Calendar, Contacts and Reminders"
         case .apps: "App links and custom launchers"
         case .shortcuts: model.shortcutCount > 0 ? "\(model.shortcutCount.formatted()) indexed" : "Search and run Apple Shortcuts"
-        case .sync: model.pairing.connected ? "Paired with Mac" : "Mac index and learned abbreviations"
-        case .general: "Learned abbreviations and examples"
+        case .sync: model.pairing.connected ? "Paired with Mac" : "Favorites, abbreviations and handoff"
+        case .general: "Device-only sources, learning and examples"
         }
     }
     #endif

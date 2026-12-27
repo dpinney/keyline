@@ -10,6 +10,10 @@ import UIKit
 
 @main
 struct KeylineApp: App {
+    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+    init() { SimulatorSmoke.appStarted() }
+    #endif
+
     @StateObject private var model = LauncherModel()
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)

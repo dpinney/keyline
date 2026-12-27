@@ -505,6 +505,7 @@ struct SearchIndex: Sendable {
         source: SearchSource? = nil,
         limit: Int = SearchIndex.defaultLimit,
         fullText: Bool = false,
+        includeAliases: Bool = false,
         contentMatches: [SearchItem] = [],
         indexedTitleMatches: [SearchItem] = [],
         rescoring base: [SearchItem]? = nil
@@ -516,6 +517,8 @@ struct SearchIndex: Sendable {
         let literal = compact.isEmpty ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if compact.isEmpty && literal.isEmpty { return popular(usage: usage, source: source, limit: limit) }
 
+        // Tab uses local aliases without inheriting full-text preferences.
+        let includeKeywords = fullText || includeAliases
         let contentIDs = fullText ? Set(contentMatches.map(\.id)) : []
         let indexedTitleIDs = Set(indexedTitleMatches.map(\.id))
         var seen = Set<String>()
@@ -526,8 +529,10 @@ struct SearchIndex: Sendable {
         let queryMask = SearchText.mask(of: compact)
         // Never autocorrect initials, version numbers, dates or literal symbols.
         // One typo in one word can introduce at most one missing mask bit.
-        let canCorrect = words.count == 1 && (5...32).contains(compact.count)
-            && compact.allSatisfy { (97...122).contains($0) }
+        let eligible: [Bool] = words.count <= 6 && compact.count <= 64 ? words.map { word in
+            (5...32).contains(word.count) && word.allSatisfy { (97...122).contains($0) }
+        } : []
+        let canCorrect = eligible.contains(true)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
         let scopedOffset = scopedID.flatMap { offsetsByID[$0] }
@@ -552,9 +557,9 @@ struct SearchIndex: Sendable {
             } else if !indexedTitleIDs.isEmpty, indexedTitleIDs.contains(entry.item.id) {
                 match = (.indexedTitle, 0)
             } else if canCorrect, (queryMask & ~entry.titleMask).nonzeroBitCount <= 1,
-                      let quality = Self.correction(entry, query: compact) {
+                      let quality = Self.correction(entry, words: words, eligible: eligible, length: compact.count) {
                 match = (.correction, quality)
-            } else if fullText, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
+            } else if includeKeywords, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
                 match = keywordMatch
             } else if !contentIDs.isEmpty, contentIDs.contains(entry.item.id) {
                 match = (.content, 0)
@@ -593,7 +598,7 @@ struct SearchIndex: Sendable {
                 let filter = filters[index]
                 if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive,
                                                 shortcutLauncher: filter.shortcutLauncher) { return }
-                if filter.mask & queryMask != queryMask, !(fullText && filter.keywords),
+                if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
                    index != scopedOffset, index != globalOffset, !hasExternal,
                    !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
                 consider(entries[index], at: index)
@@ -668,33 +673,56 @@ struct SearchIndex: Sendable {
         return results
     }
 
-    // Bounded single-edit distance to an entire title word. No allocation
-    // or dynamic-programming matrix in the per-keystroke path.
-    private static func correction(_ entry: Entry, query: [UInt32]) -> Int? {
+    // Track ordered word prefixes with zero or one correction. The two
+    // cursors let "proejct sche" and "proj scheduel" work without trying
+    // every possible split, or building an edit-distance matrix per title.
+    private static func correction(_ entry: Entry, words: [[UInt32]], eligible: [Bool], length: Int) -> Int? {
+        guard entry.wordOffsets.count >= words.count, entry.compact.count + 1 >= length else { return nil }
+        var exact = 0
+        var corrected = 0
         for (position, start) in entry.wordOffsets.enumerated() {
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
             let count = end - start
-            guard abs(count - query.count) <= 1, (97...122).contains(entry.compact[start]) else { continue }
-            var i = 0
-            while i < min(count, query.count), entry.compact[start + i] == query[i] { i += 1 }
-            var q = i, t = i
-            if count == query.count {
-                guard i < count else { continue }
-                q += 1
-                t += 1
-                if q < count, entry.compact[start + i] == query[q], entry.compact[start + t] == query[i] {
-                    q += 1
-                    t += 1
-                }
-            } else if count > query.count {
-                t += 1
-            } else {
-                q += 1
+            if corrected > 0, count >= words[corrected].count,
+               entry.compact[start..<end].starts(with: words[corrected]) {
+                corrected += 1
             }
-            while q < query.count, entry.compact[start + t] == query[q] { q += 1; t += 1 }
-            if q == query.count { return 200 - min(100, position) - min(100, entry.compact.count - count) }
+            let word = words[exact]
+            if count >= word.count, entry.compact[start..<end].starts(with: word) {
+                exact += 1
+                if exact == words.count { return nil } // Already a direct title match.
+            } else if exact >= corrected, eligible[exact],
+                      oneEdit(entry.compact, at: start, count: count, query: word) {
+                corrected = exact + 1
+            }
+            if corrected == words.count {
+                return 200 - min(100, position) - min(100, abs(entry.compact.count - length))
+            }
         }
         return nil
+    }
+
+    @inline(__always)
+    private static func oneEdit(_ title: [UInt32], at start: Int, count: Int, query: [UInt32]) -> Bool {
+        guard abs(count - query.count) <= 1, (97...122).contains(title[start]) else { return false }
+        var i = 0
+        while i < min(count, query.count), title[start + i] == query[i] { i += 1 }
+        var q = i, t = i
+        if count == query.count {
+            guard i < count else { return false }
+            q += 1
+            t += 1
+            if q < count, title[start + i] == query[q], title[start + t] == query[i] {
+                q += 1
+                t += 1
+            }
+        } else if count > query.count {
+            t += 1
+        } else {
+            q += 1
+        }
+        while q < query.count, title[start + t] == query[q] { q += 1; t += 1 }
+        return q == query.count
     }
 
     private static func matchKeyword(_ entry: Entry, compact: [UInt32]) -> (MatchTier, Int)? {

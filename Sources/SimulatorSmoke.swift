@@ -11,10 +11,22 @@ import UIKit
 /// bookmark storage, coordinated reads and UIKit's Quick Look file support.
 @MainActor
 enum SimulatorSmoke {
+    private static var appStart: TimeInterval?
+    private static var launchMilliseconds: Double?
     private static var focusStart: TimeInterval?
     private static var readyMilliseconds: Double?
 
+    static func appStarted() {
+        if CommandLine.arguments.contains("--keyline-smoke-test") {
+            appStart = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
     static func focused() {
+        if let appStart {
+            launchMilliseconds = (ProcessInfo.processInfo.systemUptime - appStart) * 1000
+            self.appStart = nil
+        }
         guard let focusStart else { return }
         readyMilliseconds = (ProcessInfo.processInfo.systemUptime - focusStart) * 1000
         self.focusStart = nil
@@ -62,6 +74,7 @@ enum SimulatorSmoke {
 
     static func run(_ model: LauncherModel) async {
         do {
+            try await waitUntil { launchMilliseconds != nil }
             // Exercise the iPhone action and both scopes without opening any shortcut.
             let importer = AddKeylineShortcutNames()
             importer.names = ["Quasar Planner ☀️", "Quasar Planner ☀️"]
@@ -192,7 +205,8 @@ enum SimulatorSmoke {
             focusStart = ProcessInfo.processInfo.systemUptime
             _ = try await SearchKeyline().perform()
             try await waitUntil { model.launchRequest > previousLaunch && readyMilliseconds != nil }
-            model.smokeTiming = String(format: "%.1f ms", readyMilliseconds ?? -1)
+            model.smokeTiming = String(format: "app init %.1f ms, warm App Intent %.1f ms",
+                                       launchMilliseconds ?? -1, readyMilliseconds ?? -1)
             guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
                   !model.searchesFullText, !model.fullTextSearching else {
                 throw Failure(message: "Open Keyline Search left the previous scope active")
@@ -243,6 +257,9 @@ enum SimulatorSmoke {
             model.source = .files
             model.smokeStatus = "PASS"
         } catch {
+            // The diagnostic lives in the launcher header, which is hidden
+            // inside a destination. Unwind before reporting a failed step.
+            model.launchSearch()
             model.smokeStatus = error.localizedDescription
         }
     }
@@ -374,7 +391,7 @@ enum SimulatorSmoke {
         guard model.selected == item, model.mailAvailable(item) else { throw Failure(message: "Mail fixture") }
         guard model.beginSend() else { throw Failure(message: "Mail destinations") }
         try await waitUntil { !model.navigationLoading }
-        model.query = "reminder"
+        model.query = "task"
         guard model.selected?.id == "send:reminder", model.cancelSend(),
               model.selected == item, model.query == "old account" else { throw Failure(message: "Mail to reminder") }
         // No account is saved on this disposable simulator.
