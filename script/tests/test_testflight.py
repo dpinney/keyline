@@ -1,0 +1,113 @@
+"""Exercise the internal-only export command without an Apple account or network."""
+
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import testflight
+
+
+class TestFlightTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.archive = self.root / "Keyline iPhone.xcarchive"
+        self.event = self.root / "event.json"
+        self.write_inputs(testflight="true", iphone_only="false")
+        self.placeholder = "-----BEGIN PRIVATE KEY-----\ndGVzdA==\n-----END PRIVATE KEY-----"
+        env = patch.dict(os.environ, {
+            "RUNNER_TEMP": str(self.root),
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_PATH": str(self.event),
+            "APPLE_TEAM_ID": "A123456789",
+            "ASC_KEY_ID": "B123456789",
+            "ASC_ISSUER_ID": "01234567-abcd-1234-abcd-0123456789ab",
+            "ASC_PRIVATE_KEY": self.placeholder,
+        }, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        command = patch.object(subprocess, "run")
+        self.run_xcode = command.start()
+        self.addCleanup(command.stop)
+
+    def write_inputs(self, **inputs):
+        self.event.write_text(json.dumps({"inputs": inputs}))
+
+    def test_upload_requires_an_explicit_main_dispatch(self):
+        for event, ref in [("push", "heads/main"), ("pull_request", "pull/3/merge"),
+                           ("workflow_dispatch", "tags/v1"), ("workflow_dispatch", "heads/topic")]:
+            with self.subTest(event=event, ref=ref), patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF="refs/" + ref):
+                with self.assertRaises(SystemExit):
+                    testflight.upload(self.archive)
+        for inputs in [{}, {"testflight": "false"}, {"testflight": "true", "iphone_only": "true"}]:
+            self.write_inputs(**inputs)
+            with self.assertRaises(SystemExit):
+                testflight.upload(self.archive)
+        self.run_xcode.assert_not_called()
+
+    def test_rejects_missing_or_invalid_credentials(self):
+        for name, value in [("APPLE_TEAM_ID", ""), ("ASC_ISSUER_ID", "text"),
+                            ("ASC_KEY_ID", "../outside"), ("ASC_PRIVATE_KEY", "not a key")]:
+            with self.subTest(name=name), patch.dict(os.environ, {name: value}):
+                with self.assertRaisesRegex(SystemExit, name):
+                    testflight.upload(self.archive)
+        self.run_xcode.assert_not_called()
+
+    def test_internal_only_export_and_private_key_lifetime(self):
+        def inspect(args, check):
+            def option(flag):
+                return args[args.index(flag) + 1]
+            self.assertTrue(check)
+            self.assertEqual(args[:2], ["xcodebuild", "-exportArchive"])
+            self.assertIn("-allowProvisioningUpdates", args)
+            self.assertEqual(option("-archivePath"), str(self.archive))
+            self.assertEqual(option("-authenticationKeyID"), os.environ["ASC_KEY_ID"])
+            self.assertEqual(option("-authenticationKeyIssuerID"), os.environ["ASC_ISSUER_ID"])
+            options = plistlib.loads(Path(option("-exportOptionsPlist")).read_bytes())
+            self.assertEqual(options["method"], "app-store-connect")
+            self.assertEqual(options["signingStyle"], "automatic")
+            self.assertEqual(options["destination"], "upload")
+            self.assertEqual(options["teamID"], os.environ["APPLE_TEAM_ID"])
+            self.assertIs(options["testFlightInternalTestingOnly"], True)
+            self.assertIs(options["manageAppVersionAndBuildNumber"], True)
+            self.assertNotIn("ASC_PRIVATE_KEY", os.environ)
+            self.assertNotIn(self.placeholder, " ".join(args))
+            key = Path(option("-authenticationKeyPath"))
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(key.read_text().strip(), self.placeholder)
+
+        self.run_xcode.side_effect = inspect
+        testflight.upload(self.archive)
+        self.run_xcode.assert_called_once()
+        self.assertEqual(list(self.root.rglob("*.p8")), [])
+
+    def test_failed_export_removes_key_and_fails_job(self):
+        self.run_xcode.side_effect = subprocess.CalledProcessError(1, "xcodebuild")
+        with self.assertRaises(subprocess.CalledProcessError):
+            testflight.upload(self.archive)
+        self.assertEqual(list(self.root.rglob("*.p8")), [])
+
+    def test_rejects_a_simulator_or_different_app(self):
+        app = self.archive / "Products/Applications/Keyline.app"
+        app.mkdir(parents=True)
+        props = {"ApplicationPath": "Applications/Keyline.app"}
+        (self.archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": props}))
+        for bundle, platform in [("org.pinney.keyline", "iPhoneSimulator"), ("other.app", "iPhoneOS")]:
+            info = {"CFBundleIdentifier": bundle, "CFBundleSupportedPlatforms": [platform]}
+            (app / "Info.plist").write_bytes(plistlib.dumps(info))
+            with self.assertRaisesRegex(SystemExit, "iPhoneOS"):
+                testflight.check_archive(self.archive)
+        self.run_xcode.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

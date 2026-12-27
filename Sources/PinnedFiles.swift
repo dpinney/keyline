@@ -28,7 +28,12 @@ actor PinnedFiles {
         var key: String { "pin:" + id.uuidString }
         var item: SearchItem {
             let file = path as NSString
-            let parent = (file.deletingLastPathComponent as NSString).lastPathComponent
+            var parent = (file.deletingLastPathComponent as NSString).lastPathComponent
+            #if os(iOS)
+            // Files exposes this internal directory for documents at a
+            // provider's root. It isn't a folder the user can navigate to.
+            if parent == "File Provider Storage" { parent = "" }
+            #endif
             return SearchItem(id: key, title: file.lastPathComponent,
                               detail: parent.isEmpty ? "Pinned file" : "Pinned · \(parent)",
                               url: nil, source: .files, icon: "pin")

@@ -33,13 +33,28 @@ Unzip the iPhone installer on your Mac and open **Keyline iPhone Installer**. Th
 2. **Click Install on iPhone.** Choose a phone or team if prompted. If a team is missing, click **Open Xcode Project**, select the Keyline target and choose your team under **Signing & Capabilities**. Save, return to the installer and click **Try Again**. If your team cannot register the default bundle ID, choose an available one that also matches your Google OAuth client.
 3. **Refresh.** Reopen the same installer and click **Install on iPhone** again. For a new version, download the new installer. Keep the same team and bundle ID to update the existing app. The installer remembers these identifiers locally when it can read the profile. Xcode handles credentials. The installer shows the profile’s actual expiry when available. Apple’s [free Personal Team profiles](https://developer.apple.com/help/account/basics/about-your-developer-account/) expire after seven days. There is no background service.
 
-The installer includes its own project. Xcode downloads package dependencies on the first build. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned iPhone archive in CI is for inspection only.
+The installer includes the project and its dependency lockfile. Xcode downloads the pinned packages on the first build. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned app in CI needs Apple signing before it can run on a phone.
 
 ### Automatic updates with TestFlight
 
-This requires [Apple Developer Program access](https://developer.apple.com/programs/whats-included/). Use a Git clone of this repository and a paid team in Xcode. Set the target bundle ID explicitly under Signing & Capabilities and confirm the matching iOS app record in App Store Connect. Use [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) with access limited to this repository. Check that Xcode’s generated `Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` is committed before the first cloud run.
+TestFlight needs an active [Apple Developer Program membership](https://developer.apple.com/programs/whats-included/). Use the same team and bundle ID for every update. The GitHub build uses `org.pinney.keyline`. Check that your team controls this [explicit App ID](https://developer.apple.com/help/account/identifiers/register-an-app-id/) and has a matching [iOS app record](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/). If the app name is taken, choose an available name in App Store Connect.
 
-Create an internal TestFlight group for your account. Add an iOS Archive action for internal testing and [a TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight) targeting that group. Set a branch condition on `main` and a periodic build well within the 90-day build lifetime. Complete any Apple compliance prompts. Accept the invitation and enable Automatic Updates in TestFlight. This setup is separate from the local installer.
+**First upload from Xcode.** This route keeps Apple credentials off GitHub. In Xcode, sign in under Settings → Accounts. Open `Keyline.xcodeproj`, select the Keyline target and choose your paid team in Signing & Capabilities with automatic signing enabled. Select the Keyline scheme and Any iOS Device (arm64). Choose Product → Archive, then Distribute App → TestFlight Internal Only. Review the details and upload. Xcode can help register the ID and create the app record if needed.
+
+**Install and update.** In [App Store Connect](https://appstoreconnect.apple.com/apps), select Keyline → TestFlight. Complete any export compliance questions. Keyline uses Apple CryptoKit to encrypt device sync data. Under [Internal Testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/), create a group, enable automatic distribution if desired and add yourself. Add the processed build if needed. On the iPhone, install TestFlight, accept the invitation and turn on Automatic Updates for Keyline. Each build expires after 90 days.
+
+#### Optional uploads from GitHub-hosted Macs
+
+Use this route to sign and upload without Xcode on your Mac. The app record must already exist. Simulator and pull request checks work without any Apple credentials.
+
+1. In the repository’s Settings → Environments, create `testflight`. Restrict deployments to the `main` branch and enable approval where available. Keep the private key in this environment only. If branch restrictions are unavailable, use the Xcode route to keep credentials local.
+2. Use a dedicated [App Store Connect team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) with upload and [cloud signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/) access. Team keys apply across the account’s apps. Review the role before granting access. Save the original .p8 securely, outside the checkout. Apple permits one download.
+3. In the `testflight` environment set variables `APPLE_TEAM_ID` ([Team ID](https://developer.apple.com/help/account/keys/get-team-id/)), `ASC_ISSUER_ID` and `ASC_KEY_ID`. Set the environment **secret** `ASC_PRIVATE_KEY` to the entire text of the .p8, including its header and footer. Never commit it or paste it into a workflow input.
+4. Under [GitHub Actions](https://github.com/dpinney/keyline/actions/workflows/build.yml), choose Run workflow on `main` and select only **Upload to internal TestFlight after iPhone tests**. Approve the deployment if prompted. Check processing and the internal group in App Store Connect after upload.
+
+The upload uses the unsigned Xcode archive from that run after both simulator profiles and the installer pass. Xcode manages the build number on upload. This manual action skips the Mac release and restricts the build to internal testers. The `TestFlight-Keyline.xcarchive.zip` artifact includes debug symbols and is retained for seven days. It cannot be installed directly on the phone.
+
+For an existing [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) setup, Apple also supports a [TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight). Check which builds are assigned to your group in App Store Connect.
 
 ## Pair your Mac and iPhone
 
@@ -199,7 +214,7 @@ The app checks the browser callback and exchanges the code using PKCE. It gets y
 
 To skip client setup in future GitHub builds, set [the repository Actions variable](https://github.com/dpinney/keyline/settings/variables/actions) `KEYLINE_GOOGLE_CLIENT_ID` to the **public iOS client ID**. Actions validates the value, derives its reversed scheme and verifies the built app. GitHub variables are visible to collaborators. Locally built copies can still import the ID in Settings or use Configuration/Local.xcconfig. An ID saved on the device takes precedence. Disconnect Drive to change the client or remove the saved override.
 
-The first page of titles is searchable while the index builds. A completed index is cached by account. Keyline checks for changes on foregrounding and rechecks shared drives periodically. **Refresh index** starts a check immediately.
+The first page of titles is searchable while the index builds. A completed index is cached by account. Keyline checks for changes on foregrounding and rechecks shared drives periodically. If the connection drops, you can still search saved titles. Tap **Drive offline · Retry** to check for changes when the connection returns. **Rebuild Drive index** in Google Drive settings starts a full scan.
 
 [Google Sign-In setup](https://developers.google.com/identity/sign-in/ios/start-integrating) · [Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
@@ -216,7 +231,22 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) times uncached ranking, repeat lookups and merging late results on a 50,000-title catalog. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also changes Spotlight scopes mid-query, checks the filename probe and runs live Spotlight queries before release.
 
-
 To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Put optional release notes in `release-notes/X.Y.Z.md`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
 
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The build workflow checks an Apple silicon Mac package, an unsigned iPhone Release build and an iOS Simulator build. The build requires an iOS runtime. The Mac tests exercise local Mail with synthetic SQLite databases, Fastmail with mocked JMAP sessions, and encrypted folder exchange between isolated peers. The simulator smoke tests exercise encrypted pairing, bidirectional abbreviation exchange, Fastmail setup, the Calendar filter before permission, shortcut name import and search, multiword typing, account setup and persistence, nested files, bookmark restoration, offline titles, content search, Quick Look eligibility, folder navigation, Send To cancellation, nested copies, mail account removal, pinning and deep-link routing. It uses isolated local fixtures. Live Google sign-in, Fastmail and iCloud Mail accounts, iCloud Drive propagation, opening personal records, provider downloads, Open In destinations and Action button behavior require a signed device test.
+`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The Mac tests cover local Mail with synthetic SQLite databases, Fastmail with mocked JMAP sessions and encrypted folder exchange between isolated peers.
+
+### Test iPhone changes on GitHub
+
+In [GitHub Actions](https://github.com/dpinney/keyline/actions/workflows/build.yml), choose **Run workflow**, select the branch and enable **Test the iPhone app and installer without publishing**. From a pushed branch, you can also run the workflow with the GitHub CLI.
+
+```sh
+gh workflow run build.yml --ref "$(git branch --show-current)" -f iphone_only=true
+```
+
+GitHub-hosted Macs build the installer, archive the Release app and compile the UI test runner for iPhoneOS without signing. They check the search shortcut, URL scheme and privacy manifest in the packaged app. Each simulator starts clean. The logs list the exact model and iOS version. Download the two **Keyline-iPhone-Simulator** artifacts to review screenshots.
+
+- Both a Pro Max and a smaller iPhone run the Debug UI suite. The smaller phone uses dark mode and larger text. Xcode selects an SE or mini when available, with a standard iPhone as fallback.
+- Tests exercise account setup, Calendar before permission, shortcut import and the search intent, paired data exchange, learned abbreviations, file bookmarks after relaunch, folder navigation, nested copies, Send To, Quick Look and search links. Simulated Google responses cover title and content search, offline recovery, incremental changes, copying the correct link and separation between accounts.
+- A fresh compact simulator runs the Release build without test fixtures. It checks Calendar before permission, search links and rotation, then exports a document to On My iPhone, pins it through the system Files picker and searches its contents after relaunch.
+
+A signed device is still needed to verify the physical Action button, live Google and mail accounts, iCloud Drive propagation and downloads, personal records and third-party Open In destinations.

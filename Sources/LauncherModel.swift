@@ -43,7 +43,21 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var driveCoveragePartial = false
     @Published private(set) var account: GoogleAuth.Account?
     @Published private(set) var driveBusy = false
-    @Published private(set) var driveMessage: String?
+    private enum DriveNotice: Equatable {
+        case offline
+        case message(String)
+    }
+    @Published private var driveNotice: DriveNotice?
+    var driveOffline: Bool { driveNotice == .offline }
+    var driveMessage: String? {
+        switch driveNotice {
+        case .offline:
+            return driveCount > 0 ? "Drive is offline. You can still search saved titles."
+                : "Drive is offline. Connect to the internet to load file titles."
+        case .message(let text): return text
+        case nil: return nil
+        }
+    }
     @Published private(set) var calendarAccess = EKEventStore.authorizationStatus(for: .event)
     @Published private(set) var calendarBusy = true
     @Published private(set) var calendarCount = 0
@@ -105,8 +119,8 @@ final class LauncherModel: ObservableObject {
     private var navigationTask: Task<Void, Never>?
     @Published private var page: LauncherPage = .search
 
-    private let auth = GoogleAuth()
-    private let drive = DriveSync()
+    private let auth: GoogleAuth
+    private let drive: DriveSync
     private let storage = LauncherStorage()
     private let calendar = AppleCalendarSource()
     private let contacts = ContactSource()
@@ -221,6 +235,12 @@ final class LauncherModel: ObservableObject {
     var googleWarning: String? { auth.warning }
 
     init() {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator)
+        (auth, drive) = SimulatorDrive.clients() ?? (GoogleAuth(), DriveSync())
+        #else
+        auth = GoogleAuth()
+        drive = DriveSync()
+        #endif
         googleClientID = auth.client?.id
     }
 
@@ -229,7 +249,7 @@ final class LauncherModel: ObservableObject {
         let value = try data.map { try GoogleClient.parse($0, bundleID: Bundle.main.bundleIdentifier ?? "") }
         try auth.configure(value)
         googleClientID = auth.client?.id
-        driveMessage = nil
+        driveNotice = nil
     }
 
     private enum ConfigurationError: LocalizedError {
@@ -297,10 +317,10 @@ final class LauncherModel: ObservableObject {
     }
 
     var searchPlaceholder: String {
-        if isChoosingCopyFolder { return "Filter destination folders" }
-        if sendTitle != nil { return "Find an app, folder, or action" }
+        if isChoosingCopyFolder { return "Destination folder" }
+        if sendTitle != nil { return "App, folder or action" }
         if browsing { return "Filter this folder" }
-        return searchesFullText ? "Search titles and contents" : "Search titles or initials"
+        return searchesFullText ? "Title or contents" : "Title or initials"
     }
 
     var isReturnTarget: Bool {
@@ -510,8 +530,8 @@ final class LauncherModel: ObservableObject {
     func connectDrive() async {
         guard !driveBusy else { return }
         driveBusy = true
-        let previousMessage = driveMessage
-        driveMessage = nil
+        let previousNotice = driveNotice
+        driveNotice = nil
         signingIn = true
         defer { driveBusy = false; signingIn = false }
         do {
@@ -520,17 +540,17 @@ final class LauncherModel: ObservableObject {
             await applyAccount(signedIn)
             await syncDrive()
         } catch is CancellationError {
-            driveMessage = previousMessage
+            driveNotice = previousNotice
             return
         } catch {
-            driveMessage = error.localizedDescription
+            driveNotice = .message(error.localizedDescription)
         }
     }
 
     func disconnectDrive() async {
         guard !driveBusy else { return }
         do { try auth.signOut() }
-        catch { driveMessage = error.localizedDescription; return }
+        catch { driveNotice = .message(error.localizedDescription); return }
         driveBusy = true
         defer { driveBusy = false }
         await clearDrive()
@@ -542,7 +562,7 @@ final class LauncherModel: ObservableObject {
         if !isGlobalSearch || navigationLoading { reset() }
         else { refreshFullText(for: .drive) }
         refreshedAt = nil
-        driveMessage = nil
+        driveNotice = nil
         updateDriveSummary()
         try? storage.remove("drive-index.json")
         await rebuild()
@@ -550,7 +570,7 @@ final class LauncherModel: ObservableObject {
 
     func refreshDrive(force: Bool = false) async {
         guard account != nil, !driveBusy else { return }
-        guard force || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        guard force || driveOffline || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
         driveBusy = true
         defer { driveBusy = false }
         await syncDrive(forceFullScan: force)
@@ -1722,7 +1742,7 @@ final class LauncherModel: ObservableObject {
             return
         } catch {
             if let savedAccount = auth.account { await applyAccount(savedAccount) }
-            driveMessage = error.localizedDescription
+            driveNotice = .message(error.localizedDescription)
         }
     }
 
@@ -1773,7 +1793,7 @@ final class LauncherModel: ObservableObject {
     private func syncDrive(forceFullScan: Bool = false) async {
         guard let account else { return }
         do {
-            driveMessage = nil
+            driveNotice = nil
             let previous = driveCache?.snapshot
             let reportFirstPage: @Sendable (DriveSnapshot) async -> Void = { [weak self] page in
                 await self?.showFirstPage(page, owner: account.id)
@@ -1803,12 +1823,17 @@ final class LauncherModel: ObservableObject {
                     try storage.write(cache, name: "drive-index.json")
                 }.value
             } catch {
-                driveMessage = "The index is available now, but could not be saved for offline use."
+                driveNotice = .message("The index is available now, but could not be saved for offline use.")
             }
         } catch is CancellationError {
             return
+        } catch GoogleOAuth.Failure.connection {
+            // On a cold launch the first network request refreshes the token.
+            driveNotice = .offline
+        } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
+            driveNotice = .offline
         } catch {
-            driveMessage = error.localizedDescription
+            driveNotice = .message(error.localizedDescription)
         }
     }
 

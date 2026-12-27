@@ -64,5 +64,9 @@ fastlane/test_output
 # Keyline
 DerivedData/
 Configuration/Local.xcconfig
+*.xcarchive/
+*.p8
+*.p12
+*.mobileprovision
 *.xcuserstate
 .DS_Store

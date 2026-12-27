@@ -1,6 +1,7 @@
 #if DEBUG && targetEnvironment(simulator) && os(iOS)
 import Foundation
 import AppIntents
+import os
 import QuickLook
 
 /// Invoked only on a disposable CI simulator. It exercises the real model,
@@ -130,6 +131,19 @@ enum SimulatorSmoke {
             guard model.results.contains(row), model.goBack(), model.query == "planning" else {
                 throw Failure(message: "Folder navigation did not restore the query")
             }
+            // Exercise the same App Intent Shortcuts invokes from the Action button.
+            // A second press while browsing must start a clean, title-only search.
+            model.toggleFullText()
+            guard model.enterFolder() else { throw Failure(message: "Browse before App Intent") }
+            try await waitUntil { !model.navigationLoading }
+            let previousLaunch = model.launchRequest
+            _ = try await SearchKeyline().perform()
+            try await waitUntil { model.launchRequest > previousLaunch }
+            guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
+                  !model.searchesFullText, !model.fullTextSearching else {
+                throw Failure(message: "Open Keyline Search left the previous scope active")
+            }
+            model.source = .files
             try await verifyCopy(model, row: row, documents: root.deletingLastPathComponent(), bytes: bytes)
             await model.addFiles([url, url])
             let pins = PinnedFiles()
@@ -320,6 +334,75 @@ enum SimulatorSmoke {
             try await Task.sleep(for: .milliseconds(50))
         }
         throw Failure(message: "Timed out waiting for search or navigation")
+    }
+}
+
+/// Only intercept the dedicated test session. Reject unexpected requests
+/// instead of sending anything to Google. The real sync and disk cache run.
+final class SimulatorDrive: URLProtocol, @unchecked Sendable {
+    private static let firstRequest = OSAllocatedUnfairLock(initialState: true)
+    private static let scenario = ProcessInfo.processInfo.environment["KEYLINE_UI_DRIVE"]
+
+    @MainActor
+    static func clients() -> (GoogleAuth, DriveSync)? {
+        guard let scenario, ["online", "offline", "other"].contains(scenario) else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SimulatorDrive.self]
+        let auth = GoogleAuth.simulatedDrive(permissionID: scenario == "other" ? "second" : "sample") { request in
+            guard request.url?.host == "oauth2.googleapis.com", request.httpMethod == "POST" else {
+                throw URLError(.badServerResponse)
+            }
+            let offline = scenario == "offline" && firstRequest.withLock { first in
+                defer { first = false }
+                return first
+            }
+            if offline { throw URLError(.notConnectedToInternet) }
+            return (Data(#"{"access_token":"fixture","expires_in":3600,"token_type":"Bearer"}"#.utf8), 200)
+        }
+        return (auth, DriveSync(session: URLSession(configuration: config)))
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard Self.scenario != "other" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        guard let url = request.url, url.host == "www.googleapis.com",
+              request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture",
+              let body = responseBody(url),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func responseBody(_ url: URL) -> String? {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        let file = #"{"id":"doc","name":"Juniper Budget","mimeType":"application/vnd.google-apps.spreadsheet","parents":["root"]}"#
+        switch url.path {
+        case "/drive/v3/about": return #"{"user":{"permissionId":"sample"}}"#
+        case "/drive/v3/files/root": return #"{"id":"root"}"#
+        case "/drive/v3/changes/startPageToken": return #"{"startPageToken":"initial"}"#
+        case "/drive/v3/files":
+            guard value("q") == "trashed = false" || value("q") == "trashed = false and fullText contains 'nebulamint'" else {
+                return #"{"files":[]}"#
+            }
+            return #"{"files":[\#(file)]}"#
+        case "/drive/v3/changes" where value("pageToken") == "initial":
+            return #"{"newStartPageToken":"next","changes":[]}"#
+        case "/drive/v3/changes" where value("pageToken") == "next":
+            let renamed = file.replacingOccurrences(of: "Budget", with: "Forecast")
+            return #"{"newStartPageToken":"end","changes":[{"fileId":"doc","file":\#(renamed)}]}"#
+        default: return nil
+        }
     }
 }
 #endif
