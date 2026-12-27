@@ -130,6 +130,19 @@ enum SimulatorSmoke {
             guard model.results.contains(row), model.goBack(), model.query == "planning" else {
                 throw Failure(message: "Folder navigation did not restore the query")
             }
+            // Exercise the same App Intent Shortcuts invokes from the Action button.
+            // A second press while browsing must start a clean, title-only search.
+            model.toggleFullText()
+            guard model.enterFolder() else { throw Failure(message: "Browse before App Intent") }
+            try await waitUntil { !model.navigationLoading }
+            let previousLaunch = model.launchRequest
+            _ = try await SearchKeyline().perform()
+            try await waitUntil { model.launchRequest > previousLaunch }
+            guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
+                  !model.searchesFullText, !model.fullTextSearching else {
+                throw Failure(message: "Open Keyline Search left the previous scope active")
+            }
+            model.source = .files
             try await verifyCopy(model, row: row, documents: root.deletingLastPathComponent(), bytes: bytes)
             await model.addFiles([url, url])
             let pins = PinnedFiles()

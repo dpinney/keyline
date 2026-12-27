@@ -18,19 +18,15 @@ mkdir -p "$resources" "$bundle/Contents/MacOS" "$project"
 # generated builds and Xcode user state, even on a developer's own Mac.
 git archive --format=tar HEAD -- \
     Keyline.xcodeproj/project.pbxproj Keyline.xcodeproj/xcshareddata/xcschemes \
+    Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
     Configuration/Assets.xcassets Configuration/Defaults.xcconfig Configuration/Info.plist \
     Configuration/PrivacyInfo.xcprivacy 'Configuration/*.entitlements' \
     'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
 
 # Ask Xcode for the exact target version and resolve dependencies without
 # requiring a signing account, iPhone simulator, or a Mac build of Keyline.
-xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
+xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release -onlyUsePackageVersionsFromResolvedFile \
     -destination 'generic/platform=iOS' -showBuildSettings -json CODE_SIGNING_ALLOWED=NO > "$work/settings.json"
-lock=Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-if [[ -s "$lock" ]]; then
-    mkdir -p "$project/$(dirname "$lock")"
-    cp "$lock" "$project/$lock"
-fi
 if [[ -n "${KEYLINE_GOOGLE_CLIENT_ID:-}" ]]; then
     # Generate a new override from the validated public iOS client ID. Isolate
     # both the environment file and temporary directory from other CI steps.

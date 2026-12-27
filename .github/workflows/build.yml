@@ -9,6 +9,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      iphone_only:
+        description: "Test the iPhone app and installer without publishing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +48,7 @@ jobs:
           bash script/mac/test-install.sh "$archive"
 
   macos:
+    if: ${{ !inputs.iphone_only }}
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
@@ -141,7 +147,7 @@ jobs:
           if-no-files-found: error
 
   ios:
-    name: iPhone Release build and Simulator smoke test
+    name: iPhone Release build and UI tests
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -155,6 +161,7 @@ jobs:
           xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme Keyline -configuration Release \
             -destination 'generic/platform=iOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
             CODE_SIGNING_ALLOWED=NO build
       - name: Verify the iPhone archive
@@ -178,9 +185,9 @@ jobs:
           path: ${{ runner.temp }}/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip
           archive: false
           if-no-files-found: error
-      - name: Build and test Files, cold launch and Quick Look on an iPhone Simulator
+      - name: Test on large and compact iPhone simulators
         id: smoke
-        timeout-minutes: 12
+        timeout-minutes: 16
         run: |
           bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
           bash script/configure_google.sh --verify "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist"
@@ -206,7 +213,7 @@ jobs:
   publish:
     name: Tag and publish verified downloads
     needs: [macos, mac_digest, mac_update, installer, ios]
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    if: ${{ !inputs.iphone_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency: keyline-release
