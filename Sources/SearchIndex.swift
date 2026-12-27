@@ -38,10 +38,62 @@ struct SearchUsage: Codable, Equatable, Sendable {
     private var preferences: [String: Preference] = [:]
     private var spotlightURLs: [String: URL]?
 
+    // Optional additions keep 0.8 learning files readable. Only IDs travel
+    // through the encrypted pairing channel, never titles or message bodies.
+    private struct Star: Codable, Equatable, Sendable {
+        var enabled: Bool
+        var stamp: UInt64
+        var device: String
+
+        static func newer(_ a: Self, _ b: Self) -> Self {
+            if a.stamp != b.stamp { return a.stamp > b.stamp ? a : b }
+            if a.device != b.device { return a.device < b.device ? a : b }
+            return a.enabled ? b : a
+        }
+    }
+    private var stars: [String: Star]?
+    private var recentOpens: [String: UInt64]?
+    private static let recentLimit = 32
+
+    func isFavorite(_ id: String) -> Bool { stars?[id]?.enabled == true }
+    func isRecent(_ id: String) -> Bool { recentOpens?[id] != nil }
+
+    mutating func setFavorite(_ enabled: Bool, for item: SearchItem) {
+        guard enabled != isFavorite(item.id) else { return }
+        let value = Star(enabled: enabled, stamp: nextStamp(), device: deviceID)
+        if stars == nil { stars = [:] }
+        stars?[item.id] = value
+    }
+
+    private mutating func trimRecents() {
+        guard let recentOpens, recentOpens.count > Self.recentLimit else { return }
+        self.recentOpens = Dictionary(uniqueKeysWithValues: recentOpens.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+        }.prefix(Self.recentLimit).map { ($0.key, $0.value) })
+    }
+
+    // Empty search always exposes favorite and recent matches first. The
+    // main index resolves them so an inaccessible result cannot be resurrected.
+    fileprivate var quickIDs: [String] {
+        let favorites = (stars ?? [:]).compactMap { $0.value.enabled ? $0.key : nil }
+        let recents = (recentOpens ?? [:]).keys.filter { !isFavorite($0) }
+        return (favorites + recents).sorted {
+            if isFavorite($0) != isFavorite($1) { return isFavorite($0) }
+            let lhs = recentOpens?[$0] ?? 0, rhs = recentOpens?[$1] ?? 0
+            return lhs != rhs ? lhs > rhs : $0 < $1
+        }
+    }
+
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
     mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
         rememberSpotlightURL(item)
+        if !fullText {
+            let stamp = nextStamp()
+            if recentOpens == nil { recentOpens = [:] }
+            recentOpens?[item.id] = stamp
+            trimRecents()
+        }
         let previous = countsByItem[item.id]?[deviceID] ?? 0
         if previous < Int.max { countsByItem[item.id, default: [:]][deviceID] = previous + 1 }
 
@@ -132,6 +184,13 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     mutating func merge(_ other: Self) {
         clock = max(clock, other.clock)
+        if let incoming = other.stars, !incoming.isEmpty {
+            stars = (stars ?? [:]).merging(incoming, uniquingKeysWith: Star.newer)
+        }
+        if let incoming = other.recentOpens, !incoming.isEmpty {
+            recentOpens = (recentOpens ?? [:]).merging(incoming, uniquingKeysWith: max)
+            trimRecents()
+        }
         // Each device owns its counter. Max makes repeated imports idempotent.
         for (itemID, otherCounts) in other.countsByItem {
             countsByItem[itemID, default: [:]].merge(otherCounts, uniquingKeysWith: max)
@@ -145,7 +204,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     func hasSameRecords(as other: Self) -> Bool {
-        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs
+        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs &&
+            (stars ?? [:]) == (other.stars ?? [:]) && (recentOpens ?? [:]) == (other.recentOpens ?? [:])
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {
@@ -155,7 +215,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     // Encrypted device pairing is separate from legacy iCloud KVS. Only
     // share IDs that mean the same thing on another device. In particular,
     // never transmit local paths, contact IDs, message headers or body queries.
-    private static func portable(_ id: String) -> Bool {
+    static func portable(_ id: String) -> Bool {
         id.hasPrefix("drive:") || id.hasPrefix("fastmail:") ||
         (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
         id.hasPrefix("reminder:server:") || id.hasPrefix("safari:") ||
@@ -169,6 +229,14 @@ struct SearchUsage: Codable, Equatable, Sendable {
         guard !aliases.isEmpty else { return self }
         var result = self
         for (original, translated) in aliases where original != translated {
+            if let star = result.stars?.removeValue(forKey: original) {
+                let merged = Star.newer(star, result.stars?[translated] ?? star)
+                result.stars?[translated] = merged
+            }
+            if let recent = result.recentOpens?.removeValue(forKey: original) {
+                let merged = max(recent, result.recentOpens?[translated] ?? 0)
+                result.recentOpens?[translated] = merged
+            }
             if let counts = result.countsByItem.removeValue(forKey: original) {
                 result.countsByItem[translated, default: [:]].merge(counts, uniquingKeysWith: max)
             }
@@ -185,6 +253,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
     func pairedLearning(include: (String) -> Bool) -> Self {
         var copy = self
         copy.spotlightURLs = nil
+        copy.stars = stars?.filter { Self.portable($0.key) && include($0.key) }
+        copy.recentOpens = recentOpens?.filter { Self.portable($0.key) && include($0.key) }
         copy.countsByItem = countsByItem.filter { Self.portable($0.key) && include($0.key) }
         copy.preferences = preferences.filter { key, pref in
             let id = pref.hasTarget ? pref.itemID : pref.pairedResetID ?? ""
@@ -209,6 +279,8 @@ struct SearchUsage: Codable, Equatable, Sendable {
         // Learned queries may contain private identifiers even under All.
         var copy = self
         copy.spotlightURLs = nil
+        copy.stars = nil
+        copy.recentOpens = nil
         copy.countsByItem = countsByItem.filter { !Self.staysOnDevice($0.key) }
         copy.preferences = preferences.filter { key, preference in
             !key.hasPrefix(Self.fullTextKeyPrefix) && preference.privateDeletion != true &&
@@ -284,7 +356,7 @@ struct SearchIndex: Sendable {
     }
 
     private enum MatchTier: Int {
-        case content, keyword, indexedTitle, fuzzy, strong, exact, globalPreference, preference
+        case content, keyword, correction, indexedTitle, fuzzy, strong, exact, globalPreference, preference
     }
 
     private struct RankedEntry {
@@ -292,10 +364,14 @@ struct SearchIndex: Sendable {
         let tier: MatchTier
         let opens: Int
         let quality: Int
+        var favorite = false
+        var recent = false
 
         func precedes(_ other: Self) -> Bool {
             if tier != other.tier { return tier.rawValue > other.tier.rawValue }
+            if favorite != other.favorite { return favorite }
             if opens != other.opens { return opens > other.opens }
+            if recent != other.recent { return recent }
             if quality != other.quality { return quality > other.quality }
             return index < other.index
         }
@@ -321,7 +397,7 @@ struct SearchIndex: Sendable {
     fileprivate static let defaultLimit = 32
 
     var count: Int { entries.count }
-    fileprivate func item(withID id: String) -> SearchItem? {
+    func item(withID id: String) -> SearchItem? {
         offsetsByID[id].map { entries[$0].item }
     }
     func contains(id: String) -> Bool { offsetsByID[id] != nil }
@@ -424,6 +500,10 @@ struct SearchIndex: Sendable {
             offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
         }.sorted { $0.precedes($1) }
         let queryMask = SearchText.mask(of: compact)
+        // Never autocorrect initials, version numbers, dates or literal symbols.
+        // One typo in one word can introduce at most one missing mask bit.
+        let canCorrect = words.count == 1 && (5...32).contains(compact.count)
+            && compact.allSatisfy { (97...122).contains($0) }
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
         let scopedOffset = scopedID.flatMap { offsetsByID[$0] }
@@ -447,6 +527,9 @@ struct SearchIndex: Sendable {
                 match = titleMatch
             } else if !indexedTitleIDs.isEmpty, indexedTitleIDs.contains(entry.item.id) {
                 match = (.indexedTitle, 0)
+            } else if canCorrect, (queryMask & ~entry.titleMask).nonzeroBitCount <= 1,
+                      let quality = Self.correction(entry, query: compact) {
+                match = (.correction, quality)
             } else if fullText, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
                 match = keywordMatch
             } else if !contentIDs.isEmpty, contentIDs.contains(entry.item.id) {
@@ -455,7 +538,9 @@ struct SearchIndex: Sendable {
                 match = nil
             }
             guard let match else { return }
-            let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item), quality: match.quality)
+            let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item),
+                                        quality: match.quality, favorite: usage.isFavorite(entry.item.id),
+                                        recent: usage.isRecent(entry.item.id))
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
@@ -485,7 +570,8 @@ struct SearchIndex: Sendable {
                 if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive,
                                                 shortcutLauncher: filter.shortcutLauncher) { return }
                 if filter.mask & queryMask != queryMask, !(fullText && filter.keywords),
-                   index != scopedOffset, index != globalOffset, !hasExternal { return }
+                   index != scopedOffset, index != globalOffset, !hasExternal,
+                   !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
                 consider(entries[index], at: index)
             }
 
@@ -526,14 +612,25 @@ struct SearchIndex: Sendable {
     }
 
     private func popular(usage: SearchUsage, source: SearchSource?, limit: Int) -> [SearchItem] {
+        var results: [SearchItem] = []
+        for id in usage.quickIDs {
+            guard let index = offsetsByID[id] else { continue }
+            let row = entries[index]
+            if let source, !source.includes(row.item.source, desktopDrive: row.item.desktopDrive == true,
+                                            shortcutLauncher: row.shortcutLauncher) { continue }
+            results.append(row.item)
+            if results.count == limit { return results }
+        }
+        let quick = Set(results.map(\.id))
         let opened = usage.openedIDs.compactMap { id -> RankedEntry? in
+            guard !quick.contains(id) else { return nil }
             guard let index = offsetsByID[id] else { return nil }
             let item = entries[index].item
             if let source, !source.includes(item.source, desktopDrive: item.desktopDrive == true,
                                             shortcutLauncher: entries[index].shortcutLauncher) { return nil }
             return RankedEntry(index: index, tier: .strong, opens: usage.openCount(for: item), quality: 0)
         }.sorted { $0.precedes($1) }
-        var results = opened.prefix(limit).map { entries[$0.index].item }
+        results += opened.prefix(limit - results.count).map { entries[$0.index].item }
         if results.count == limit { return results }
 
         let shown = Set(results.map(\.id))
@@ -545,6 +642,35 @@ struct SearchIndex: Sendable {
             if results.count == limit { break }
         }
         return results
+    }
+
+    // Bounded single-edit distance to an entire title word. No allocation
+    // or dynamic-programming matrix in the per-keystroke path.
+    private static func correction(_ entry: Entry, query: [UInt32]) -> Int? {
+        for (position, start) in entry.wordOffsets.enumerated() {
+            let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
+            let count = end - start
+            guard abs(count - query.count) <= 1, (97...122).contains(entry.compact[start]) else { continue }
+            var i = 0
+            while i < min(count, query.count), entry.compact[start + i] == query[i] { i += 1 }
+            var q = i, t = i
+            if count == query.count {
+                guard i < count else { continue }
+                q += 1
+                t += 1
+                if q < count, entry.compact[start + i] == query[q], entry.compact[start + t] == query[i] {
+                    q += 1
+                    t += 1
+                }
+            } else if count > query.count {
+                t += 1
+            } else {
+                q += 1
+            }
+            while q < query.count, entry.compact[start + t] == query[q] { q += 1; t += 1 }
+            if q == query.count { return 200 - min(100, position) - min(100, entry.compact.count - count) }
+        }
+        return nil
     }
 
     private static func matchKeyword(_ entry: Entry, compact: [UInt32]) -> (MatchTier, Int)? {
