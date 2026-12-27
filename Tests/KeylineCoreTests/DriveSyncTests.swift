@@ -171,9 +171,36 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertEqual(entries.map(\.title), ["Folder 2", "Folder 10", "A document"])
         XCTAssertTrue(browser.containsFolder(id: "drive:acct-a:empty-folder"))
         XCTAssertTrue(browser.containsFolder(id: "drive:acct-a:folder-shortcut"))
+        XCTAssertEqual(entries[1].url?.absoluteString, "https://drive.google.com/drive/folders/empty-folder")
         XCTAssertTrue(browser.children(of: "drive:acct-a:folder-shortcut").isEmpty)
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-a:external-shortcut"))
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-b:private-folder"))
         XCTAssertTrue(browser.children(of: "drive:acct-b:private-folder").isEmpty)
+    }
+
+    func testDriveLinksKeepResourceKeysWithTheCorrectTarget() throws {
+        let json = """
+        {"accountID":"acct","updatedAt":0,"coverageIsPartial":false,"lastFullIndex":0,"cursor":"start","files":{
+            "doc":{"id":"doc","name":"Plan","mimeType":"application/vnd.google-apps.document","resourceKey":"doc-key",
+                   "webViewLink":"https://docs.google.com/document/d/doc/edit?usp=sharing#heading=h.1"},
+            "link":{"id":"link","name":"Plan link","mimeType":"application/vnd.google-apps.shortcut",
+                    "resourceKey":"link-key","shortcutDetails":{"targetId":"doc"}},
+            "external":{"id":"external","name":"Remote link","mimeType":"application/vnd.google-apps.shortcut",
+                        "resourceKey":"local-only","shortcutDetails":{"targetId":"other"}},
+            "remote":{"id":"remote","name":"Unindexed sheet","mimeType":"application/vnd.google-apps.shortcut",
+                      "webViewLink":"https://drive.google.com/open?id=remote&resourcekey=shortcut-key",
+                      "shortcutDetails":{"targetId":"sheet","targetMimeType":"application/vnd.google-apps.spreadsheet",
+                                         "targetResourceKey":"sheet-key"}},
+            "pdf":{"id":"pdf","name":"Notes","mimeType":"application/pdf","resourceKey":"secondary",
+                   "webViewLink":"https://drive.google.com/file/d/pdf/view?resourcekey=original&usp=sharing"}
+        }}
+        """
+        let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(json.utf8))
+        let links = Dictionary(uniqueKeysWithValues: snapshot.items.map { ($0.title, $0.url?.absoluteString ?? "") })
+        XCTAssertEqual(links["Plan"], "https://docs.google.com/document/d/doc/edit?usp=sharing&resourcekey=doc-key#heading=h.1")
+        XCTAssertEqual(links["Plan link"], links["Plan"])
+        XCTAssertEqual(links["Remote link"], "https://drive.google.com/open?id=other")
+        XCTAssertEqual(links["Unindexed sheet"], "https://docs.google.com/spreadsheets/d/sheet/edit?resourcekey=sheet-key")
+        XCTAssertEqual(links["Notes"], "https://drive.google.com/file/d/pdf/view?resourcekey=original&usp=sharing")
     }
 }

@@ -35,6 +35,7 @@ enum SimulatorSmoke {
 
             try await verifySafariBookmarks(model)
             try await verifyDevicePairing(model)
+            try await verifyMailRemoval(model)
 
             let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Project files", isDirectory: true)
@@ -50,8 +51,38 @@ enum SimulatorSmoke {
             guard model.results.isEmpty else { throw Failure(message: "Title mode searched a body") }
             model.toggleFullText()
             try await waitUntil { !model.fullTextSearching }
-            guard model.selected?.title == "Aster Report.txt" else { throw Failure(message: "Local full text") }
+            guard let body = model.selected, body.title == "Aster Report.txt" else {
+                throw Failure(message: "Local full text")
+            }
+            try Data("changed text".utf8).write(to: url)
+            await model.refreshFiles()
+            try await waitUntil { !model.fullTextSearching }
+            guard model.results.isEmpty else { throw Failure(message: "Refresh kept a stale body match") }
+            try bytes.write(to: url)
+            let titled = nested.appendingPathComponent("Quartzindigo.txt")
+            try Data().write(to: titled)
+            await model.refreshFiles()
+            try await waitUntil { !model.fullTextSearching }
+            guard model.results.map(\.title) == [titled.lastPathComponent, body.title] else {
+                throw Failure(message: "Expected title and body matches")
+            }
+            if model.selected == body { model.move(-1) }
+            guard model.beginSend() else { throw Failure(message: "Send To on title hit") }
+            model.move(1)
+            guard !model.navigationLoading, model.selected == body else {
+                throw Failure(message: "Pending Send To ignored the new selection")
+            }
+            guard model.beginSend(), model.cancelSend(), !model.navigationLoading,
+                  model.selected == body, model.beginSend() else { throw Failure(message: "Cancel pending Send To") }
+            try await waitUntil { !model.navigationLoading }
+            guard model.cancelSend(), model.fullTextSearching, model.missingSelection, model.selected == nil,
+                  model.results.first?.title == titled.lastPathComponent else {
+                throw Failure(message: "Restoring a body hit armed the wrong file")
+            }
+            try await waitUntil { !model.fullTextSearching }
+            guard model.selected == body else { throw Failure(message: "Body hit lost after Send To") }
             model.toggleFullText()
+            try FileManager.default.removeItem(at: titled)
             // A slow first coordinated read can consume the bounded text
             // search budget in an arbitrary enumeration order. Check the one
             // known text file first, then exercise discovery of new siblings.
@@ -99,6 +130,7 @@ enum SimulatorSmoke {
             guard model.results.contains(row), model.goBack(), model.query == "planning" else {
                 throw Failure(message: "Folder navigation did not restore the query")
             }
+            try await verifyCopy(model, row: row, documents: root.deletingLastPathComponent(), bytes: bytes)
             await model.addFiles([url, url])
             let pins = PinnedFiles()
             let rows = await pins.items()
@@ -227,6 +259,59 @@ enum SimulatorSmoke {
         guard indexed, inAll, separateFromHistory else { throw Failure(message: "Safari bookmark filters") }
         guard titlesOnly, urlMatch else { throw Failure(message: "Safari bookmark search modes") }
         guard cleared else { throw Failure(message: "Clearing Safari bookmarks") }
+    }
+
+    private static func verifyMailRemoval(_ model: LauncherModel) async throws {
+        let username = "fixture@example.invalid"
+        let header = IMAPHeader(Data("Subject: Old account\r\n\r\n".utf8))
+        let item = header.searchItem(accountID: MailSource.accountID(for: username), uidValidity: 7, uid: 1)
+        model.source = .mail
+        model.query = "old account"
+        await model.applyMail(MailSnapshot(username: username, items: [item], updatedAt: Date(), credentialsPersisted: false))
+        guard model.selected == item, model.mailAvailable(item) else { throw Failure(message: "Mail fixture") }
+        // No account is saved on this disposable simulator.
+        await model.refreshMail(force: true)
+        guard model.mailUsername == nil, model.mailCount == 0, model.results.isEmpty, !model.mailAvailable(item) else {
+            throw Failure(message: "Removed account still searchable")
+        }
+        model.reset()
+    }
+
+    private static func verifyCopy(_ model: LauncherModel, row: SearchItem, documents: URL, bytes: Data) async throws {
+        let target = documents.appendingPathComponent("Copy destination", isDirectory: true)
+        let child = target.appendingPathComponent("Nested", isDirectory: true)
+        let output = child.appendingPathComponent(row.title)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        await model.addFolder(target, writable: true)
+        guard let grant = model.folderRoots.first(where: { $0.title == target.lastPathComponent }) else {
+            throw Failure(message: "Writable folder missing")
+        }
+        model.query = "aster"
+        for cancel in [true, false] {
+            guard model.beginSend(row) else { throw Failure(message: "Send To copy did not start") }
+            try await waitUntil { !model.navigationLoading }
+            guard model.results.contains(grant), model.enterFolder(grant) else { throw Failure(message: "Copy root") }
+            try await waitUntil { !model.navigationLoading }
+            guard let folder = model.results.first(where: { $0.title == child.lastPathComponent }),
+                  model.enterFolder(folder) else { throw Failure(message: "Copy folder") }
+            try await waitUntil { !model.navigationLoading }
+            guard let copy = model.selected, copy.title == "Copy here", model.activateNavigationItem(copy) else {
+                throw Failure(message: "Copy here missing")
+            }
+            if cancel {
+                guard model.cancelSend() else { throw Failure(message: "Cancel copy") }
+                await Task.yield()
+                guard !FileManager.default.fileExists(atPath: output.path) else { throw Failure(message: "Cancelled copy ran") }
+            } else {
+                try await waitUntil { !model.navigationLoading && !model.folderBusy }
+                guard try Data(contentsOf: output) == bytes else { throw Failure(message: "Copied contents") }
+            }
+            guard model.isGlobalSearch, model.query == "aster", model.selected == row else {
+                throw Failure(message: "Nested copy lost original search")
+            }
+        }
+        await model.forget(grant)
+        try FileManager.default.removeItem(at: target)
     }
 
     private static func waitUntil(_ ready: () -> Bool) async throws {

@@ -100,6 +100,13 @@ enum FolderCatalog {
         return location(item.id)?.grant
     }
 
+    // Only grant-relative file titles belong in the offline cache.
+    static func cachedLocation(_ item: SearchItem) -> (grant: UUID, relativePath: String)? {
+        guard item.source == .files, item.url == nil, item.keywords == nil,
+              item.mailRowID == nil, item.mailMessageURL == nil else { return nil }
+        return location(item.id)
+    }
+
     static func merging(
         _ fresh: [SearchItem], cached: [SearchItem], unavailablePaths: [UUID: UnavailablePaths],
         limit: Int = scanLimit
@@ -111,8 +118,7 @@ enum FolderCatalog {
             if let (grant, path) = location(row.id), !path.isEmpty { counts[grant, default: 0] += 1 }
         }
         return fresh + cached.filter { row in
-            guard row.source == .files, row.url == nil, row.keywords == nil,
-                  let (grant, path) = location(row.id), unavailablePaths[grant]?.contains(path) == true,
+            guard let (grant, path) = cachedLocation(row), unavailablePaths[grant]?.contains(path) == true,
                   path.isEmpty || counts[grant, default: 0] < limit,
                   seen.insert(row.id).inserted else { return false }
             if !path.isEmpty { counts[grant, default: 0] += 1 }

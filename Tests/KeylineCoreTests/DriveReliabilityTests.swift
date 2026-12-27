@@ -312,6 +312,27 @@ final class DriveReliabilityTests: XCTestCase {
         }
     }
 
+    func testRejectedFirstListingWithdrawsPreviewAndShowsRestartedPages() async throws {
+        let sync = makeSync([
+            about,
+            .init("files/root", #"{"id":"home"}"#),
+            .init("changes/startPageToken", #"{"startPageToken":"start"}"#),
+            .init("files", #"{"nextPageToken":"bad","files":[{"id":"a","name":"Old","mimeType":"application/pdf"}]}"#),
+            .init("files", page: "bad", status: 400, #"{"error":{"errors":[{"reason":"invalidPageToken"}]}}"#),
+            .init("files", #"{"nextPageToken":"next","files":[{"id":"b","name":"Current","mimeType":"application/pdf"}]}"#),
+            .init("files", page: "next", #"{"files":[]}"#),
+            .init("changes", page: "start", #"{"newStartPageToken":"complete","changes":[]}"#)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let previews = DrivePreviews()
+        let final = try await sync.sync(previous: nil, accessToken: token) { await previews.record($0) }
+        let pages = await previews.snapshots
+        XCTAssertEqual(pages.map { $0.items.map(\.title) }, [["Old"], [], ["Current"]])
+        XCTAssertTrue(pages.allSatisfy(\.isProvisional))
+        XCTAssertEqual(final.items.map(\.title), ["Current"])
+        XCTAssertFalse(final.isProvisional)
+    }
+
     func testFailedContinuationDiscardsStalePagesAndKeepsOldCatalogUntilRescanFinishes() async throws {
         let data = Data(#"{"accountID":"owner","rootFolderID":"home","updatedAt":0,"lastFullIndex":0,"cursor":"old","coverageIsPartial":false,"files":{"old":{"id":"old","name":"Offline","mimeType":"application/pdf"}}}"#.utf8)
         let old = try JSONDecoder().decode(DriveSnapshot.self, from: data)

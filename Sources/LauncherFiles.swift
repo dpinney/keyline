@@ -33,10 +33,10 @@ actor FolderTitleCache {
         guard !grants.isEmpty, let file = directory?.appendingPathComponent(name),
               let data = try? Data(contentsOf: file),
               let rows = try? JSONDecoder().decode([SearchItem].self, from: data) else { return [] }
+        var seen = Set<String>()
         return rows.filter { row in
-            guard row.source == .files, row.url == nil, row.keywords == nil,
-                  let id = FolderCatalog.grantID(for: row) else { return false }
-            return grants.contains(id)
+            guard let location = FolderCatalog.cachedLocation(row) else { return false }
+            return grants.contains(location.grant) && seen.insert(row.id).inserted
         }
     }
 
@@ -45,14 +45,13 @@ actor FolderTitleCache {
         generation = revision
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
         let file = directory.appendingPathComponent(name)
-        guard !rows.isEmpty else {
+        let titles = rows.filter { FolderCatalog.cachedLocation($0) != nil }
+        guard !titles.isEmpty else {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
             return
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(rows.filter { row in
-            row.source == .files && row.url == nil && row.keywords == nil && FolderCatalog.grantID(for: row) != nil
-        })
+        let data = try JSONEncoder().encode(titles)
         #if os(iOS)
         try data.write(to: file, options: [.atomic, .completeFileProtection])
         #else

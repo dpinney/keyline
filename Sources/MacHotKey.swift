@@ -60,17 +60,19 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             Bundle.main.bundleURL.path == "/Applications/Keyline.app"
     }
     @Published private(set) var automaticUpdates = UserDefaults.standard.object(forKey: "automaticUpdates") as? Bool ?? true
-    @Published private(set) var checkingUpdate = false
-    @Published private(set) var updateStatus = UserDefaults.standard.string(forKey: "macUpdateStatus")
+    @Published private var request: String?
+    @Published private var lastUpdateStatus = UserDefaults.standard.string(forKey: "macUpdateStatus")
         ?? "Keyline checks daily and restarts when the launcher is hidden."
-    private var request: String?
+    var checkingUpdate: Bool { request != nil }
+    var updateStatus: String { checkingUpdate ? "Checking GitHub…" : lastUpdateStatus }
     private var mode = ""
-    private var hiddenSince: Date?
+    private var hiddenSince: ContinuousClock.Instant?
     private var timer: Timer?
     private let channel = Notification.Name("org.pinney.keyline.update.reply")
 
     func setAutomaticUpdates(_ enabled: Bool) {
         automaticUpdates = enabled
+        hiddenSince = nil
         UserDefaults.standard.set(enabled, forKey: "automaticUpdates")
         if enabled { UserDefaults.standard.removeObject(forKey: "macLastCheck") }
     }
@@ -86,14 +88,18 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
                 hide()
                 DispatchQueue.main.async { [weak self] in self?.hide() }
             }
-            updateStatus = "Installed Keyline " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            UserDefaults.standard.set(updateStatus, forKey: "macUpdateStatus")
+            lastUpdateStatus = "Installed Keyline " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+            UserDefaults.standard.set(lastUpdateStatus, forKey: "macUpdateStatus")
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name("org.pinney.keyline.ready"), object: id.uuidString,
                 userInfo: nil, deliverImmediately: true)
         }
         if automaticUpdates && args.contains("--keyline-installed") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.checkForUpdate("setup") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                // The user can disable updates or start a manual check during launch.
+                guard let self, self.automaticUpdates, self.mode.isEmpty else { return }
+                self.checkForUpdate("setup")
+            }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkWhenIdle() }
@@ -108,9 +114,10 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
 
     private func checkWhenIdle() {
         guard automaticUpdates, inactive else { hiddenSince = nil; return }
-        guard let since = hiddenSince else { hiddenSince = Date(); return }
+        guard let since = hiddenSince else { hiddenSince = .now; return }
         let last = UserDefaults.standard.object(forKey: "macLastCheck") as? Date ?? .distantPast
-        if Date().timeIntervalSince(since) >= 30 && Date().timeIntervalSince(last) >= 86400 {
+        let elapsed = Date.now.timeIntervalSince(last)
+        if ContinuousClock.now - since >= .seconds(30), elapsed < 0 || elapsed >= 86400 {
             checkForUpdate("auto")
         }
     }
@@ -121,8 +128,6 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             NSWorkspace.shared.open(URL(string: "https://github.com/dpinney/keyline/releases/latest")!)
             return
         }
-        checkingUpdate = true
-        updateStatus = "Checking GitHub…"
         let id = UUID().uuidString
         request = id
         mode = kind
@@ -157,6 +162,11 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             finishCheck(id, "Up to date. Checked " + Date.now.formatted(date: .abbreviated, time: .shortened) + ".", success: true)
         case "login":
             finishCheck(id, "Connect GitHub access to check this private repository.", success: true)
+        case "cancelled":
+            // Dismissing account settings changes neither access nor the check schedule.
+            request = nil
+        case "forgotten":
+            finishCheck(id, "Saved token removed. Keyline can still use GitHub CLI.", success: false)
         case "connected":
             finishCheck(id, "GitHub connected. Automatic updates can now use this account.", success: false)
         case "later":
@@ -171,8 +181,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     private func finishCheck(_ id: String, _ message: String, success: Bool) {
         guard request == id else { return }
         request = nil
-        checkingUpdate = false
-        updateStatus = message
+        lastUpdateStatus = message
         UserDefaults.standard.set(message, forKey: "macUpdateStatus")
         UserDefaults.standard.set(Date().addingTimeInterval(success ? 0 : -23 * 3600), forKey: "macLastCheck")
     }

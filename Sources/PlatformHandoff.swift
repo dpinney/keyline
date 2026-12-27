@@ -11,7 +11,7 @@ struct HandoffPayload: Sendable {
     let rootURL: URL?
 
     fileprivate var isSupported: Bool {
-        url.isFileURL || ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+        url.isFileURL || url.isWebLink
     }
 
     fileprivate var reference: String {

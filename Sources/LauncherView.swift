@@ -28,7 +28,8 @@ struct LauncherView: View {
     @State private var scopedRoot: URL?
     @State private var temporaryPreviewFolder: URL?
     @State private var activeOperation: UUID?
-    @State private var pickingFolder = false
+    private enum FileChoice { case folder, copyFolder, documents }
+    @State private var fileChoice: FileChoice = .folder
     @State private var pickingFiles = false
     @State private var preparing: (task: Task<Void, Never>, context: SearchContext)?
     @State private var pendingAction: PendingAction?
@@ -63,6 +64,12 @@ struct LauncherView: View {
     private struct ScrollTarget: Equatable {
         let context: SearchContext
         let id: String?
+        let position: Int?
+    }
+
+    private var scrollTarget: ScrollTarget {
+        let id = model.selectedID
+        return ScrollTarget(context: searchContext, id: id, position: model.results.firstIndex { $0.id == id })
     }
 
     private var compact: Bool {
@@ -77,7 +84,7 @@ struct LauncherView: View {
         guard !model.hasFileGrants else { return false }
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
         #if os(iOS)
-        return model.isGlobalSearch && (model.source == .files ||
+        return model.isGlobalSearch && ((model.source == .files && model.results.isEmpty) ||
             (model.source == nil && !model.hasQuery && model.account == nil))
         #else
         return false
@@ -127,7 +134,7 @@ struct LauncherView: View {
                 cancelPending()
             }
         }
-        .onChange(of: model.navigationLoading || pickingFolder || pickingFiles) { _, busy in
+        .onChange(of: model.navigationLoading || pickingFiles) { _, busy in
             if busy { cancelPending() }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -146,13 +153,9 @@ struct LauncherView: View {
 
     var body: some View {
         launcher
-        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
-            handleSelection(result.map { [$0] }, folder: true)
-        }
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data, .package],
-                      allowsMultipleSelection: true) { result in
-            handleSelection(result, folder: false)
-        }
+        .fileImporter(isPresented: $pickingFiles,
+                      allowedContentTypes: fileChoice == .documents ? [.data, .package] : [.folder],
+                      allowsMultipleSelection: fileChoice == .documents, onCompletion: handleSelection)
         .onChange(of: model.launchRequest) { _, _ in
             settingsRequest = nil
             abbreviationItem = nil
@@ -235,15 +238,17 @@ struct LauncherView: View {
 
     @ViewBuilder
     private var sourceActions: some View {
-        Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
-        Button("Pin Files", systemImage: "pin") { pickingFiles = true }
+        Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
+        Button("Pin Files", systemImage: "pin") { pick(.documents) }
+        Button("Add a copy destination", systemImage: "folder.badge.gearshape") { pick(.copyFolder) }
         if model.account == nil {
             Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive",
                    systemImage: "person.crop.circle", action: connectDrive)
                 .disabled(model.driveBusy)
         }
         if model.hasFileGrants || model.account != nil {
-            Button("Refresh Files and Drive", systemImage: "arrow.clockwise") {
+            let title = model.account == nil ? "Refresh Files" : model.hasFileGrants ? "Refresh Files and Drive" : "Refresh Drive"
+            Button(title, systemImage: "arrow.clockwise") {
                 Task { await model.refreshFileSources() }
             }
             .disabled(model.driveBusy || model.refreshingFiles)
@@ -410,26 +415,23 @@ struct LauncherView: View {
             Text("Index a folder’s filenames for search, browsing and Quick Look.")
                 .foregroundStyle(.secondary)
             #else
-            Text("Choose a folder from Files, or pin individual documents from any provider the picker offers.")
+            Text("Choose a folder or pin documents from Files.")
                 .foregroundStyle(.secondary)
             #endif
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
-                Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
+                Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
                     .buttonStyle(.borderedProminent)
-                Button("Pin Files", systemImage: "pin") { pickingFiles = true }
+                Button("Pin Files", systemImage: "pin") { pick(.documents) }
                     .buttonStyle(.bordered)
             }
-        }
-    }
-
-    private var driveOnboarding: some View {
-        setupCard("Google Drive", icon: "externaldrive") {
-            Text("Search file and folder names. Your index is available offline after the first sync.")
-                .foregroundStyle(.secondary)
-            Button(model.googleConfigured ? "Sign in with Google" : "Set up Google Drive", action: connectDrive)
-                .buttonStyle(.bordered)
+            if showDriveSetup {
+                Divider()
+                Button(model.googleConfigured ? "Sign in with Google" : "Set up Google Drive",
+                       systemImage: "externaldrive", action: connectDrive)
+                    .frame(minHeight: 44)
+            }
         }
     }
 
@@ -448,19 +450,35 @@ struct LauncherView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.06)))
     }
 
-    private func handleSelection(_ result: Result<[URL], Error>, folder: Bool) {
+    private func pick(_ choice: FileChoice) {
+        cancelPending()
+        #if os(macOS)
+        if choice != .documents {
+            MacFolderPicker.choose(writable: choice == .copyFolder) { url in
+                model.refocus()
+                Task { await model.addFolder(url, writable: choice == .copyFolder) }
+            }
+            return
+        }
+        #endif
+        fileChoice = choice
+        pickingFiles = true
+    }
+
+    private func handleSelection(_ result: Result<[URL], Error>) {
         model.refocus()
         do {
             let urls = try result.get()
             guard let first = urls.first else { return }
+            let choice = fileChoice
             Task {
-                if folder { await model.addFolder(first) }
-                else { await model.addFiles(urls) }
+                if choice == .documents { await model.addFiles(urls) }
+                else { await model.addFolder(first, writable: choice == .copyFolder) }
             }
+        } catch CocoaError.userCancelled {
+            return
         } catch {
-            if (error as NSError).code != NSUserCancelledError {
-                model.actionError = error.localizedDescription
-            }
+            model.actionError = error.localizedDescription
         }
     }
 
@@ -538,9 +556,9 @@ struct LauncherView: View {
         ScrollViewReader { scroll in
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    sourceButton(nil, label: "All").id("all")
+                    sourceButton(nil).id("all")
                     ForEach(model.availableSources, id: \.self) { source in
-                        sourceButton(source, label: source.title).id(source.rawValue)
+                        sourceButton(source).id(source.rawValue)
                     }
                 }
             }
@@ -553,12 +571,13 @@ struct LauncherView: View {
         }
     }
 
-    private func sourceButton(_ source: SearchSource?, label: String) -> some View {
+    private func sourceButton(_ source: SearchSource?) -> some View {
         let selected = source == model.source
+        let label = source?.title ?? "All"
         return Button {
             selectSource(source)
         } label: {
-            Text(label)
+            Text(source == .drive ? "Drive" : label)
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -570,6 +589,7 @@ struct LauncherView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -577,15 +597,10 @@ struct LauncherView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    if showFileSetup || showDriveSetup {
-                        VStack(spacing: 8) {
-                            if showFileSetup { fileOnboarding }
-                            if showDriveSetup { driveOnboarding }
-                        }
-                        .padding(.bottom, 8)
-                        .id("source-setup")
+                    if showFileSetup {
+                        fileOnboarding.padding(.bottom, 8).id("source-setup")
                     }
-                    if model.results.isEmpty && !showFileSetup && !showDriveSetup { emptyResults }
+                    if model.results.isEmpty && !showFileSetup { emptyResults }
                     ForEach(model.results) { item in
                         resultRow(item)
                             .id(item.id)
@@ -598,9 +613,9 @@ struct LauncherView: View {
             #endif
             // A fresh query can keep the same winner, even if the user
             // has scrolled it offscreen. Keep Return's destination visible.
-            .onChange(of: ScrollTarget(context: searchContext, id: model.selectedID)) { old, new in
+            .onChange(of: scrollTarget) { old, new in
                 let first = model.results.first?.id
-                if (showFileSetup || showDriveSetup) && (new.id == nil || new.id == first) {
+                if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
                     scroll.scrollTo("source-setup", anchor: .top)
                 } else if let id = new.id ?? first {
                     scroll.scrollTo(id, anchor: old.context != new.context && id == first ? .top : nil)
@@ -873,7 +888,7 @@ struct LauncherView: View {
                             .font(.headline)
                         Text("Add My Drive in Finder to search local titles, or connect Google to include cloud-only files.")
                             .foregroundStyle(.secondary)
-                        Button("Add Folder", systemImage: "folder.badge.plus") { pickingFolder = true }
+                        Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
                     }
                     #else
                     Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
@@ -911,6 +926,13 @@ struct LauncherView: View {
             } else if pendingAction != nil {
                 Text("Finding your saved match…").foregroundStyle(.secondary)
                 Button("Cancel") { cancelPending() }
+            } else if model.missingSelection {
+                if model.fullTextSearching || searchingMail || searchingFileIndex {
+                    ProgressView("Finding selection…").controlSize(.small)
+                } else {
+                    Text(model.results.isEmpty ? "Selection unavailable" : "Selection unavailable. Choose another result.")
+                        .foregroundStyle(.secondary)
+                }
             } else if model.missingLearnedTarget {
                 if model.resolvingLearnedTarget {
                     ProgressView("Finding saved match…").controlSize(.small)
@@ -960,9 +982,10 @@ struct LauncherView: View {
                 Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
-            } else if hotKeyLabel != nil && !model.missingLearnedTarget {
-                Text(model.selected?.shortcutName != nil ? "⇧↵ Quick Look  ·  ↵ run shortcut" : "⇧↵ Quick Look  ·  ↵ open  ·  ⇥ send")
-                    .foregroundStyle(.secondary)
+            } else if hotKeyLabel != nil, let selected = model.selected {
+                let action = selected.shortcutName == nil ? "↵ open" : "↵ run shortcut"
+                let send = model.canSend(selected) ? "  ·  ⇥ send" : ""
+                Text("⇧↵ Quick Look  ·  \(action)\(send)").foregroundStyle(.secondary)
             }
             #endif
         }
@@ -1042,7 +1065,7 @@ struct LauncherView: View {
         if model.cancelSend() { return }
         if model.navigationLoading {
             _ = model.goBack()
-        } else if model.hasQuery {
+        } else if !model.query.isEmpty {
             model.query = ""
         } else if !model.goBack() {
             dismiss()
@@ -1072,6 +1095,7 @@ struct LauncherView: View {
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
         if let item = model.selected { return perform(action, on: item) }
+        if model.missingSelection { return true }
         guard model.isGlobalSearch, let target = model.learnedTarget, !model.navigationLoading else { return false }
         cancelPending()
         guard model.resolvingLearnedTarget else { return true }
@@ -1084,7 +1108,7 @@ struct LauncherView: View {
         pendingAction = nil
         guard item.id == pending.target, model.learnedTarget == pending.target,
               searchContext == pending.context, model.isGlobalSearch, !model.navigationLoading,
-              scenePhase == .active, settingsRequest == nil, abbreviationItem == nil, !pickingFiles, !pickingFolder else { return }
+              scenePhase == .active, settingsRequest == nil, abbreviationItem == nil, !pickingFiles else { return }
         _ = perform(pending.action, on: item)
     }
 
@@ -1175,8 +1199,9 @@ struct LauncherView: View {
             #endif
             }
         case .mail:
+            guard model.mailAvailable(item) else { throw OpenResultError.noTarget(item.title) }
             if item.id.hasPrefix("fastmail:") {
-                guard let url = item.url, model.fastmailStore.contains(item.id) else { throw OpenResultError.noTarget(item.title) }
+                guard let url = item.url else { throw OpenResultError.noTarget(item.title) }
                 try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
                 return
             }
@@ -1210,6 +1235,7 @@ struct LauncherView: View {
     @discardableResult
     private func preview(_ item: SearchItem) -> Bool {
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
+        guard item.source != .mail || model.mailAvailable(item) else { return false }
         cancelPending()
         let context = searchContext
         let operation = UUID()

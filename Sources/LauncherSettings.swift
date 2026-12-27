@@ -30,9 +30,6 @@ struct LauncherSettings: View {
     @State private var mailPassword = ""
 
     @State private var editingMail = false
-    #if os(macOS)
-    @State private var showMailSignIn = false
-    #endif
     @State private var clientInput = ""
     @State private var changingClient = false
     @State private var importingClient = false
@@ -75,7 +72,7 @@ struct LauncherSettings: View {
             case .sync: "Device Sync"
             case .general: "General"
             #if os(macOS)
-            case .spotlight: "Search Scope"
+            case .spotlight: "Spotlight Scope"
             #endif
             }
         }
@@ -114,7 +111,10 @@ struct LauncherSettings: View {
 
     private func select(_ next: Pane?) {
         focused = nil
-        if next != .mail { mailPassword = "" }
+        if next != .mail {
+            mailPassword = ""
+            editingMail = false
+        }
         if next != .sync { pairingCode = "" }
         selection = next
     }
@@ -185,7 +185,9 @@ struct LauncherSettings: View {
         }
         .fileExporter(isPresented: $exporting, document: learningDocument,
                       contentType: .json, defaultFilename: "Keyline-Learning.json") { result in
-            if case .failure(let error) = result { errorMessage = error.localizedDescription }
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                errorMessage = error.localizedDescription
+            }
         }
         .alert("Keyline settings", isPresented: Binding(
             get: { (errorMessage ?? model.actionError) != nil },
@@ -203,11 +205,14 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var navigation: some View {
-        Section("Online & Index") {
-            #if os(macOS)
+        Section("Files") {
             row(.files)
-            #endif
             row(.drive)
+            #if os(macOS)
+            row(.spotlight)
+            #endif
+        }
+        Section("Sources") {
             row(.mail)
             row(.bookmarks)
             row(.safari)
@@ -215,11 +220,6 @@ struct LauncherSettings: View {
             row(.apps)
             row(.shortcuts)
         }
-        #if os(macOS)
-        Section("Spotlight") { row(.spotlight) }
-        #else
-        Section("Files") { row(.files) }
-        #endif
         Section("Other") {
             row(.sync)
             row(.general)
@@ -282,12 +282,11 @@ struct LauncherSettings: View {
             case .shortcuts: ShortcutSettings(model: model)
             case .sync:
                 DeviceSyncSettings(model: model, pairingCode: $pairingCode) {
-                    importType = .deviceFolder
-                    showingImporter = true
+                    pick(.deviceFolder)
                 }
             case .general: otherSettings
             #if os(macOS)
-            case .spotlight: SpotlightSettings(model: model, addFolder: addFolder)
+            case .spotlight: SpotlightSettings(model: model, addFolder: { pick(.folder) })
             #endif
             }
         }
@@ -346,8 +345,7 @@ struct LauncherSettings: View {
                 }
             }
             Button("Import learning", systemImage: "square.and.arrow.down") {
-                importType = .learning
-                showingImporter = true
+                pick(.learning)
             }
         }
         #if os(macOS)
@@ -370,32 +368,18 @@ struct LauncherSettings: View {
         #endif
     }
 
-    private func addFolder() {
+    private func pick(_ type: ImportType) {
         #if os(macOS)
-        // The system picker resolves aliases before creating the security
-        // extension, so we can bookmark the selected target on the next launch.
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.resolvesAliases = true
-        panel.directoryURL = FolderCatalog.accountHome
-        panel.prompt = "Add Folder"
-        panel.message = "Choose a folder or a Finder alias to index the original folder’s filenames."
-        let handle: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            select(.files)
-            Task { await model.addFolder(url) }
+        if type == .folder || type == .copyFolder {
+            MacFolderPicker.choose(writable: type == .copyFolder) { url in
+                select(.files)
+                Task { await model.addFolder(url, writable: type == .copyFolder) }
+            }
+            return
         }
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            panel.begin(completionHandler: handle)
-        }
-        #else
-        importType = .folder
-        showingImporter = true
         #endif
+        importType = type
+        showingImporter = true
     }
 
     private var files: some View {
@@ -407,14 +391,12 @@ struct LauncherSettings: View {
             Text("Keyline indexes filenames here, even with Spotlight off. For Google Drive, select My Drive or a shared folder in Finder. No Google sign-in is required.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
-            Button("Add Folder", systemImage: "folder.badge.plus", action: addFolder)
+            Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
             Button("Pin Files", systemImage: "pin") {
-                importType = .documents
-                showingImporter = true
+                pick(.documents)
             }
             Button("Add a copy destination", systemImage: "folder.badge.gearshape") {
-                importType = .copyFolder
-                showingImporter = true
+                pick(.copyFolder)
             }
             if model.hasFileGrants {
                 ForEach(model.folderRoots + model.pinnedFiles) { item in
@@ -436,8 +418,6 @@ struct LauncherSettings: View {
                 }
                 Text("Removing access leaves the original files in place. Add the same folder as a copy destination to allow writing.")
                     .font(.footnote).foregroundStyle(.secondary)
-            }
-            if model.hasFileGrants {
                 if !model.folderRoots.isEmpty {
                     Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
                         .font(.footnote).foregroundStyle(.secondary)
@@ -475,18 +455,19 @@ struct LauncherSettings: View {
         FastmailSettings(model: model)
         #if os(macOS)
         AppleMailSettings(model: model)
-        if model.mailUsername != nil || showMailSignIn || model.mailMessage != nil {
+        #endif
+        if model.mailUsername != nil || editingMail {
             cloudMail
         } else {
-            Section("iCloud Mail · Optional") {
-                Button("Connect iCloud Mail directly…", systemImage: "icloud") { showMailSignIn = true }
-                Text("Search Inbox, Sent and Archive directly on iCloud. Full Text sends your query to iCloud when connected.")
+            Section("iCloud Mail") {
+                Button("Connect iCloud Mail…", systemImage: "icloud") {
+                    editingMail = true
+                }
+                .disabled(model.mailBusy)
+                Text(model.mailMessage ?? "Search Inbox, Sent and Archive. Full Text sends your query to iCloud.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        #else
-        cloudMail
-        #endif
     }
 
     @ViewBuilder
@@ -536,17 +517,15 @@ struct LauncherSettings: View {
                     .submitLabel(.go)
                     .onSubmit { submitMail() }
                     .disabled(model.mailBusy)
-                Button(editingMail ? "Save sign-in" : "Connect iCloud Mail",
+                Button(model.mailUsername == nil ? "Connect iCloud Mail" : "Save sign-in",
                        systemImage: "envelope", action: submitMail)
                     .disabled(!canSubmitMail)
-                if editingMail {
-                    Button("Cancel") {
-                        mailPassword = ""
-                        editingMail = false
-                        focused = nil
-                    }
-                    .disabled(model.mailBusy)
+                Button("Cancel") {
+                    mailPassword = ""
+                    editingMail = false
+                    focused = nil
                 }
+                .disabled(model.mailBusy)
             }
             if model.mailBusy {
                 ProgressView("Reading iCloud Mail headers").controlSize(.small)
@@ -555,7 +534,7 @@ struct LauncherSettings: View {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
         }
-        if model.mailUsername == nil || editingMail {
+        if editingMail {
             Section("Need a password?") {
                 Link("Open Apple Account", destination: URL(string: "https://account.apple.com/")!)
                 Text("Under Sign-In and Security, choose App-Specific Passwords. Generate one for Keyline and paste it above. Spaces and dashes are fine.")
@@ -654,8 +633,7 @@ struct LauncherSettings: View {
             .font(.footnote).foregroundStyle(.secondary)
         #endif
         Button("Import Safari bookmarks", systemImage: "square.and.arrow.down") {
-            importType = .bookmarks
-            showingImporter = true
+            pick(.bookmarks)
         }
         .disabled(model.bookmarkBusy)
         Text("Choose a Safari ZIP, Bookmarks.html or Bookmarks.plist. Import again to refresh the copy on this device.")
@@ -718,8 +696,7 @@ struct LauncherSettings: View {
             Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
         }
         Button("Import Safari history", systemImage: "square.and.arrow.down") {
-            importType = .safari
-            showingImporter = true
+            pick(.safari)
         }
         .disabled(model.safariBusy)
         Text("Export History from Safari and select its ZIP or History.json.")
@@ -880,8 +857,7 @@ struct LauncherSettings: View {
             .font(.footnote).foregroundStyle(.secondary)
         Button("Import Google configuration", systemImage: "doc.badge.plus") {
             focused = nil
-            importType = .google
-            showingImporter = true
+            pick(.google)
         }
         .disabled(importingClient || model.driveBusy)
         TextField("Google iOS client ID", text: $clientInput)
@@ -941,23 +917,24 @@ struct LauncherSettings: View {
         do {
             let urls = try result.get()
             guard let url = urls.first else { return }
-            if importType == .deviceFolder {
+            switch importType {
+            case .deviceFolder:
                 let code = pairingCode
                 Task { await model.pairDevices(folder: url, code: code) }
-            } else if importType == .google {
+            case .google:
                 importClient(url)
-            } else if importType == .documents {
+            case .documents:
                 Task { await model.addFiles(urls) }
-            } else if importType == .learning {
+            case .learning:
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
                 try model.importLearning(bytes)
-            } else if importType == .bookmarks {
+            case .bookmarks:
                 Task { await model.importSafariBookmarks(url) }
-            } else if importType == .safari {
+            case .safari:
                 Task { await model.importSafariHistory(url) }
-            } else {
+            case .folder, .copyFolder:
                 let writable = importType == .copyFolder
                 Task { await model.addFolder(url, writable: writable) }
             }
@@ -1342,6 +1319,30 @@ struct LearningDocument: FileDocument {
 
 
 #if os(macOS)
+@MainActor
+enum MacFolderPicker {
+    // Resolve Finder aliases before the system creates the security extension.
+    static func choose(writable: Bool, onPick: @escaping (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        panel.directoryURL = FolderCatalog.accountHome
+        panel.prompt = writable ? "Add Destination" : "Add Folder"
+        panel.message = writable ? "Choose a folder where Keyline can save copies."
+            : "Choose a folder or Finder alias to index filenames."
+        let handle: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .OK, let url = panel.url { onPick(url) }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            panel.begin(completionHandler: handle)
+        }
+    }
+}
+
 private struct UpdateSettings: View {
     @ObservedObject var launcher: MacLauncherDelegate
 

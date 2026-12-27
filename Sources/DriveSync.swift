@@ -113,9 +113,9 @@ struct DriveBrowser: Sendable {
             let title = files[driveID]?.name ?? (unnamedCount == 1 ? "Shared drive" : "Shared drive \(driveID.suffix(6))")
             return Self.folder(
                 id: groupPrefix + "shared:" + driveID, title: title,
-                url: files[driveID]?.openURL ?? Self.folderURL(driveID)
+                url: files[driveID]?.openURL() ?? Self.folderURL(driveID)
             )
-        }.sorted(by: Self.compare)
+        }.sorted(by: SearchItem.folderOrder)
 
         var roots = [Self.folder(id: myDrive, title: "My Drive", url: Self.folderURL(rootFolderID ?? "root"))]
         if !knownDrives.isEmpty { roots.append(Self.folder(id: shared, title: "Shared drives")) }
@@ -138,7 +138,7 @@ struct DriveBrowser: Sendable {
         var paths: [String: String] = [:]
         return (childIDs[folderID] ?? []).compactMap { entryID in
             files[entryID]?.searchItem(accountID: accountID, files: files, paths: &paths)
-        }.sorted(by: Self.compare)
+        }.sorted(by: SearchItem.folderOrder)
     }
 
     private func resolvedFolder(_ id: String) -> String? {
@@ -161,13 +161,6 @@ struct DriveBrowser: Sendable {
         components.host = "drive.google.com"
         components.path = "/drive/folders/\(id)"
         return components.url
-    }
-
-    private static func compare(_ left: SearchItem, _ right: SearchItem) -> Bool {
-        if (left.icon == "folder") != (right.icon == "folder") { return left.icon == "folder" }
-        let titleOrder = left.title.localizedStandardCompare(right.title)
-        if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-        return left.id < right.id
     }
 }
 
@@ -195,33 +188,14 @@ actor DriveSync {
         }
         let expression = (["trashed = false"] + predicates).joined(separator: " and ")
         let resultLimit = 200
-        let broad = try await listFiles(corpus: "allDrives", query: expression, maxResults: resultLimit,
-                                        token: accessToken)
-        var files = broad.files
-
-        if broad.partial && files.count < resultLimit {
-            let user = try await listFiles(corpus: "user", query: expression, maxResults: resultLimit,
-                                            token: accessToken)
-            files.merge(user.files) { _, latest in latest }
-            let knownDrives = Set(snapshot.files.values.compactMap(\.driveId))
-                .union(files.values.compactMap(\.driveId))
-            for id in knownDrives.sorted().prefix(16) where files.count < resultLimit {
-                do {
-                    let shared = try await listFiles(corpus: "drive", driveID: id, query: expression,
-                                                      maxResults: resultLimit, token: accessToken)
-                    files.merge(shared.files) { _, latest in latest }
-                } catch let error as DriveSyncError where error.isDriveUnavailable {
-                    // A file shared individually need not grant membership of the whole drive.
-                }
-            }
-        }
+        let search = try await listAcrossDrives(previous: snapshot, token: accessToken,
+                                                query: expression, maxResults: resultLimit)
         try Task.checkCancellation()
         var paths: [String: String] = [:]
-        let items = files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
+        let items = search.files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
             $0.searchItem(accountID: snapshot.accountID, files: snapshot.files, paths: &paths)
         }
-        return DriveTextMatches(items: items,
-                                coverageIsPartial: broad.partial || broad.truncated || files.count > resultLimit)
+        return DriveTextMatches(items: items, coverageIsPartial: search.partial)
     }
 
     func sync(
@@ -290,7 +264,7 @@ actor DriveSync {
         } else {
             preview = nil
         }
-        let index = try await fullIndex(previous: current, accessToken, firstPage: preview)
+        let index = try await listAcrossDrives(previous: current, token: accessToken, firstPage: preview)
         let delta = try await applyChanges(after: start.startPageToken, to: index.files, accessToken)
         try Task.checkCancellation()
 
@@ -313,36 +287,40 @@ actor DriveSync {
         )
     }
 
-    private func fullIndex(
-        previous: DriveSnapshot?, _ token: String,
-        firstPage: (@Sendable ([String: DriveFile]) async -> Void)?
+    // A partial allDrives page can omit entire drives. Use the same recovery
+    // for indexing and content search, bounding the work for a typed query.
+    private func listAcrossDrives(
+        previous: DriveSnapshot?, token: String, query: String = "trashed = false", maxResults: Int? = nil,
+        firstPage: (@Sendable ([String: DriveFile]) async -> Void)? = nil
     ) async throws -> (files: [String: DriveFile], partial: Bool) {
-        var index = try await listFiles(corpus: "allDrives", token: token, firstPage: firstPage)
-        guard index.partial else { return (index.files, false) }
-
-        // An allDrives query can omit entire drives. Independently enumerate the
-        // user corpus and every shared drive we have identified, while keeping the
-        // partial coverage flag because some drives may still be undiscovered.
-        let user = try await listFiles(corpus: "user", token: token)
-        index.files.merge(user.files) { _, latest in latest }
-        var knownDrives = Set(index.files.values.compactMap(\.driveId))
-        if let previous {
-            knownDrives.formUnion(previous.files.values.compactMap(\.driveId))
+        let broad = try await listFiles(corpus: "allDrives", query: query, maxResults: maxResults,
+                                        token: token, firstPage: firstPage)
+        let limit = maxResults ?? .max
+        guard broad.partial, broad.files.count < limit else {
+            return (broad.files, broad.partial || broad.truncated)
         }
-        for id in knownDrives.sorted() {
+
+        let user = try await listFiles(corpus: "user", query: query, maxResults: maxResults, token: token)
+        var files = broad.files
+        files.merge(user.files) { _, latest in latest }
+        var knownDrives = Set(files.values.compactMap(\.driveId))
+        if let previous { knownDrives.formUnion(previous.files.values.compactMap(\.driveId)) }
+        for id in knownDrives.sorted().prefix(maxResults == nil ? knownDrives.count : 16) {
+            guard files.count < limit else { break }
             do {
-                let shared = try await listFiles(corpus: "drive", driveID: id, token: token)
-                index.files.merge(shared.files) { _, latest in latest }
+                let shared = try await listFiles(corpus: "drive", driveID: id, query: query,
+                                                 maxResults: maxResults, token: token)
+                files.merge(shared.files) { _, latest in latest }
             } catch let error as DriveSyncError where error.isDriveUnavailable {
-                // Files shared individually may expose a drive ID without giving
-                // the user membership of the whole drive.
+                // A shared item need not grant membership of the entire drive.
             }
         }
-        return (index.files, true)
+        // Even a successful recovery may miss drives we have never seen.
+        return (files, true)
     }
 
     private func listFiles(
-        corpus: String, driveID: String? = nil, query: String = "trashed = false",
+        corpus: String, driveID: String? = nil, query: String,
         maxResults: Int? = nil, token: String,
         firstPage: (@Sendable ([String: DriveFile]) async -> Void)? = nil
     ) async throws -> (files: [String: DriveFile], partial: Bool, truncated: Bool) {
@@ -377,6 +355,12 @@ actor DriveSync {
                 seen.removeAll()
                 partial = false
                 parameters["pageToken"] = nil
+                if sentPreview, let firstPage {
+                    // The first page is invalid too. Withdraw it even if the
+                    // restarted listing later fails before returning any files.
+                    await firstPage([:])
+                    sentPreview = false
+                }
                 continue
             }
             partial = partial || page.incompleteSearch == true
@@ -646,45 +630,44 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
         let kind = shortcutDetails == nil ? appearance.label : "Shortcut to \(appearance.label)"
         let path = folderPath(in: files, paths: &paths)
         let detail = path.isEmpty ? kind : kind + " / " + path
-        return SearchItem(id: "drive:\(accountID):\(id)", title: name, detail: detail, url: openURL, source: .drive, icon: appearance.icon)
+        return SearchItem(id: "drive:\(accountID):\(id)", title: name, detail: detail,
+                          url: openURL(target: target), source: .drive, icon: appearance.icon)
     }
 
-    var openURL: URL? {
-        if let webViewLink, webViewLink.scheme == "https", webViewLink.host != nil {
-            return webViewLink
+    func openURL(target: DriveFile? = nil) -> URL? {
+        // Keep the link and access key on the same file. A shortcut can
+        // have a web link and key of its own even when its target isn't indexed.
+        let file = shortcutDetails == nil ? self : target
+        let key = shortcutDetails?.targetResourceKey ?? file?.resourceKey
+        var parts = URLComponents()
+        if let link = file?.webViewLink,
+           let web = URLComponents(url: link, resolvingAgainstBaseURL: false),
+           web.scheme?.lowercased() == "https", let host = web.host?.lowercased(), !host.isEmpty,
+           web.user == nil, web.password == nil {
+            guard host == "drive.google.com" || host == "docs.google.com",
+                  !((web.queryItems ?? []).contains { $0.name.lowercased() == "resourcekey" }) else { return link }
+            parts = web
+        } else {
+            let destination = shortcutDetails?.targetId ?? id
+            parts.scheme = "https"
+            parts.host = "docs.google.com"
+            switch shortcutDetails?.targetMimeType ?? target?.mimeType ?? mimeType {
+            case "application/vnd.google-apps.document": parts.path = "/document/d/\(destination)/edit"
+            case "application/vnd.google-apps.spreadsheet": parts.path = "/spreadsheets/d/\(destination)/edit"
+            case "application/vnd.google-apps.presentation": parts.path = "/presentation/d/\(destination)/edit"
+            case "application/vnd.google-apps.folder":
+                parts.host = "drive.google.com"
+                parts.path = "/drive/folders/\(destination)"
+            default:
+                parts.host = "drive.google.com"
+                parts.path = "/open"
+                parts.queryItems = [URLQueryItem(name: "id", value: destination)]
+            }
         }
-        let target = shortcutDetails?.targetId ?? id
-        let type = shortcutDetails?.targetMimeType ?? mimeType
-        let key = shortcutDetails?.targetResourceKey ?? resourceKey
-
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "drive.google.com"
-        components.path = "/open"
-        components.queryItems = [URLQueryItem(name: "id", value: target)]
-        switch type {
-        case "application/vnd.google-apps.folder":
-            components.path = "/drive/folders/\(target)"
-            components.queryItems = nil
-        case "application/vnd.google-apps.document":
-            components.host = "docs.google.com"
-            components.path = "/document/d/\(target)/edit"
-            components.queryItems = nil
-        case "application/vnd.google-apps.spreadsheet":
-            components.host = "docs.google.com"
-            components.path = "/spreadsheets/d/\(target)/edit"
-            components.queryItems = nil
-        case "application/vnd.google-apps.presentation":
-            components.host = "docs.google.com"
-            components.path = "/presentation/d/\(target)/edit"
-            components.queryItems = nil
-        default:
-            break
+        if let key, !key.isEmpty {
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "resourcekey", value: key)]
         }
-        if let key {
-            components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "resourcekey", value: key)]
-        }
-        return components.url
+        return parts.url
     }
 
     private static func appearance(for mimeType: String) -> (label: String, icon: String) {

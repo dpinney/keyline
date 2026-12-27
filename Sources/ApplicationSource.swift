@@ -77,9 +77,7 @@ enum ApplicationSource {
     }
 
     static func captureURL(title: String, link: URL) -> URL? {
-        guard link.user == nil, link.password == nil else { return nil }
-        let webLink = ["https", "http"].contains(link.scheme?.lowercased() ?? "") && link.host?.isEmpty == false
-        guard link.isFileURL || webLink else { return nil }
+        guard link.user == nil, link.password == nil, link.isFileURL || link.isWebLink else { return nil }
         let name = title.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return nil }
@@ -153,7 +151,7 @@ enum ApplicationSource {
     private static func isSupportedShortcutURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         switch scheme {
-        case "http", "https": return url.host?.isEmpty == false
+        case "http", "https": return url.isWebLink
         case "file", "data", "javascript", "keyline": return false
         default: return true
         }

@@ -1,5 +1,12 @@
 import Foundation
 
+extension URL {
+    var isWebLink: Bool {
+        guard let scheme = scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        return host?.isEmpty == false
+    }
+}
+
 enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
     case drive, files, calendar, contacts, reminders, apps, shortcuts, mail, safari, bookmark, sample
 
@@ -40,6 +47,12 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
     var mailMessageURL: URL? = nil
 
     var isFolder: Bool { icon == "folder" }
+
+    static func folderOrder(_ left: Self, _ right: Self) -> Bool {
+        if left.isFolder != right.isFolder { return left.isFolder }
+        let order = left.title.localizedStandardCompare(right.title)
+        return order == .orderedSame ? left.id < right.id : order == .orderedAscending
+    }
 
     // A custom app launcher can have a display name unrelated to its target.
     // Only plain named runs belong in Shortcuts. Links with input, callbacks,

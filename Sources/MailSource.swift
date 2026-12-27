@@ -92,6 +92,11 @@ actor MailSource {
                      coverageWarning: result.coverageWarning)
     }
 
+    static func accountID(for username: String) -> String {
+        SHA256.hash(data: Data(username.lowercased().utf8))
+            .prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
     private static func loadMail(
         _ credentials: MailCredentials, search: IMAPWire.SearchCommand? = nil
     ) async throws -> IMAPMailResults {
@@ -102,8 +107,7 @@ actor MailSource {
             throw MailSourceError.credentialsRequired
         }
         let shortUsername = try IMAPWire.quote(String(split[0]))
-        let accountID = SHA256.hash(data: Data(credentials.username.lowercased().utf8))
-            .prefix(16).map { String(format: "%02x", $0) }.joined()
+        let accountID = Self.accountID(for: credentials.username)
 
         var session = MailSession(timeoutSeconds: search == nil ? 45 : 15)
         let connection = session.connection

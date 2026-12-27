@@ -116,6 +116,48 @@ final class LauncherRankingTests: XCTestCase {
                        [fuzzy, metadata])
     }
 
+    func testDuplicateMessagesDoNotHideDistinctResultsBeyondTheCutoff() throws {
+        let link = try XCTUnwrap(MailMessageLink.url(for: "<copies@example.org>"))
+        let copies = (0..<45).map { index in
+            SearchItem(id: "mail:copy:\(index)", title: "Report", detail: "", url: link,
+                       source: .mail, icon: "envelope")
+        }
+        let others = (0..<40).map { row("drive:\($0)", "Report \($0)") }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: copies + others)
+        let selected = copies[39]
+        let rows = ranking.search("report", retaining: selected.id) { $0.uniqueMessages(retaining: selected.id) }
+        XCTAssertEqual(rows.count, 32)
+        XCTAssertEqual(rows.first, selected)
+        XCTAssertEqual(rows.filter { $0.source == .drive }.count, 31)
+
+        let last = try XCTUnwrap(others.last)
+        let late = ranking.search("report", indexedTitleMatches: copies, retaining: last.id) {
+            $0.uniqueMessages(retaining: last.id)
+        }
+        XCTAssertEqual(late.count, 32)
+        XCTAssertEqual(late.last, last)
+    }
+
+    func testHiddenProvidersAndDuplicatePagesLeaveRoomForAnotherTitle() throws {
+        let unavailable = (0..<16).map { row("fastmail:\($0)", "Plan", .mail) }
+        let pages = (0..<20).map { index in
+            SearchItem(id: "bookmark:\(index)", title: "Plan", detail: "",
+                       url: URL(string: "https://example.org/plan"), source: .bookmark, icon: "bookmark")
+        }
+        let file = row("drive:plan", "Project Plan")
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: unavailable + pages + [file])
+        for text in ["", "plan"] {
+            let visible = ranking.search(text) { rows in
+                SafariBookmarkSource.uniquePages(in: rows.filter { $0.source != .mail })
+            }
+            XCTAssertEqual(visible, [pages[0], file])
+        }
+        // A provider becoming available again must not need a rebuilt index.
+        XCTAssertTrue(ranking.search("plan").contains(unavailable[0]))
+    }
+
     func testFileGrantAbbreviationsAndCountsRemainLocal() throws {
         let folderFile = row("file:grant-uuid:private.pdf", "Private", .files)
         let pinnedFile = row("pin:pin-uuid", "Pinned", .files)

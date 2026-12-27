@@ -181,12 +181,12 @@ final class Updater: NSObject, NSApplicationDelegate {
 
     private func configure() async throws {
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
-        field.placeholderString = "Fine-grained GitHub token"
+        field.placeholderString = "Token or leave blank for GitHub CLI"
         let link = URL(string: "https://github.com/settings/personal-access-tokens/new?name=Keyline%20Updates&target_name=dpinney&actions=read&contents=read&expires_in=365")!
         let saved = (try? UpdateAccess.load(silent: false)) != nil
         while true {
             let choice = alert("GitHub access for updates",
-                "Keyline is private. Use GitHub CLI on this Mac, or create a token for only dpinney/keyline with read access to Contents and Actions. Paste it here to save it in Keychain. \(saved ? "A token is saved." : "")",
+                "Use GitHub CLI or create a token for dpinney/keyline with read access to Contents and Actions. Keyline verifies the token before saving it in Keychain.\(saved ? " Connecting with GitHub CLI removes the saved token." : "")",
                 buttons: ["Connect", "Create Token…", "Cancel"] + (saved ? ["Forget Token"] : []), input: field)
             switch choice {
             case 0:
@@ -206,9 +206,11 @@ final class Updater: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { NSWorkspace.shared.open(link) }
             case 3:
                 try UpdateAccess.save(nil)
-                response("login")
+                response("forgotten")
                 return
-            default: response("login"); return
+            default:
+                response(mode == "account" ? "cancelled" : "login")
+                return
             }
         }
     }

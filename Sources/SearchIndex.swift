@@ -685,8 +685,8 @@ private enum SearchText {
     }
 }
 
-/// The launcher always displays 32 global matches. Keep only those base
-/// results, never remote responses or a second copy of the full catalog.
+/// Cache only the first window of local matches, never remote responses
+/// or a second copy of the full catalog.
 struct LauncherRanking {
     private struct Key: Hashable {
         let text: String
@@ -701,7 +701,8 @@ struct LauncherRanking {
     mutating func search(
         _ query: String, source: SearchSource? = nil, fullText: Bool = false,
         contentMatches: [SearchItem] = [], indexedTitleMatches: [SearchItem] = [],
-        retaining id: String? = nil
+        retaining id: String? = nil,
+        visible: ([SearchItem]) -> [SearchItem] = { $0 }
     ) -> [SearchItem] {
         let key = Key(text: query, source: source, fullText: fullText)
         let base: [SearchItem]
@@ -721,16 +722,36 @@ struct LauncherRanking {
                                 rescoring: base)
         }
 
-        // A late batch can push an arrow-selected match below the cutoff. Recheck
-        // just that ID against current data so a removed or renamed row stays gone.
-        guard let id, rows.count == SearchIndex.defaultLimit,
-              !rows.contains(where: { $0.id == id }) else { return rows }
-        let current = index.item(withID: id)
-        let candidate = SearchIndex(items: current.map { [$0] } ?? [])
-        let matches = candidate.search(query, usage: usage, source: source, fullText: fullText,
-                                       contentMatches: contentMatches.filter { $0.id == id },
-                                       indexedTitleMatches: indexedTitleMatches.filter { $0.id == id })
-        if let match = matches.first { rows[rows.count - 1] = match }
-        return rows
+        // Recheck just the selected ID if a late batch pushed it past the cutoff.
+        // Reserve it before coalescing so a duplicate can't change the handoff.
+        let limit = SearchIndex.defaultLimit
+        var retained: SearchItem?
+        if let id, rows.count == limit, !rows.contains(where: { $0.id == id }) {
+            let current = index.item(withID: id)
+            let candidate = SearchIndex(items: current.map { [$0] } ?? [])
+            retained = candidate.search(query, usage: usage, source: source, fullText: fullText,
+                                        contentMatches: contentMatches.filter { $0.id == id },
+                                        indexedTitleMatches: indexedTitleMatches.filter { $0.id == id }).first
+        }
+
+        // Only grow the window when hidden providers or duplicate links used
+        // up slots. The common case remains one bounded, cached search.
+        var window = limit
+        while true {
+            let exhausted = rows.count < window
+            if let retained, !rows.contains(where: { $0.id == retained.id }) { rows.append(retained) }
+            let displayed = visible(rows)
+            if exhausted || displayed.count >= limit {
+                guard displayed.count > limit else { return displayed }
+                var result = Array(displayed.prefix(limit))
+                if let id, let match = displayed.dropFirst(limit).first(where: { $0.id == id }) {
+                    result[limit - 1] = match
+                }
+                return result
+            }
+            window *= 2
+            rows = index.search(query, usage: usage, source: source, limit: window, fullText: fullText,
+                                contentMatches: contentMatches, indexedTitleMatches: indexedTitleMatches)
+        }
     }
 }

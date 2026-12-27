@@ -163,6 +163,22 @@ private struct LauncherLifecycle: ViewModifier {
         guard resolved.fileURL.resolvingSymlinksInPath().path == roadmap.resolvingSymlinksInPath().path else {
             throw CocoaError(.fileReadNoSuchFile)
         }
+        // An explicit selection must not silently move to a different file
+        // while its provider is unavailable. A new arrow press can override it.
+        try FileManager.default.removeItem(at: roadmap)
+        await model.reloadFolders()
+        guard model.missingSelection, model.selected == nil, !model.results.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try Data().write(to: roadmap)
+        await model.reloadFolders()
+        guard model.selected?.id == chosen.id else { throw CocoaError(.fileReadUnknown) }
+        try FileManager.default.removeItem(at: roadmap)
+        await model.reloadFolders()
+        model.move(1)
+        guard model.selected == model.results.first, !model.missingSelection else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         FileHandle.standardOutput.write(Data("Keyline late selection checks passed\n".utf8))
     }
 

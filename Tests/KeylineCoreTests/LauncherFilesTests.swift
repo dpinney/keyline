@@ -27,12 +27,15 @@ final class LauncherFilesTests: XCTestCase {
                                 detail: "Notes", url: nil, source: .files, icon: "doc")
         let other = SearchItem(id: "mail:private", title: "Sensitive", detail: "Inbox",
                                url: nil, source: .mail, icon: "envelope")
-        try await cache.replace(with: [first, second, other], revision: 1)
+        var withMail = first
+        withMail.mailMessageURL = URL(string: "https://example.org/private")
+        try await cache.replace(with: [withMail, first, first, second, other], revision: 1)
         let cold = await FolderTitleCache(directory: dir).load(grants: [a])
         XCTAssertEqual(cold, [first])
         XCTAssertEqual(SearchIndex(items: cold).search("ap").first, first)
         let bytes = try Data(contentsOf: dir.appendingPathComponent("folder-titles-v1.json"))
         XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("Sensitive"))
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private"))
         try await cache.replace(with: [], revision: 3)
         try await cache.replace(with: [first], revision: 2)
         let afterRemoval = await cache.load(grants: [a, b])
