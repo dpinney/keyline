@@ -29,8 +29,18 @@ jobs:
           swiftc -O -parse-as-library script/mac/GitHubRelease.swift script/mac/TestGitHubRelease.swift -o "$RUNNER_TEMP/KeylineReleaseTest"
           "$RUNNER_TEMP/KeylineReleaseTest" --live
 
-      - name: Build Mac update utility
-        run: swiftc -target arm64-apple-macos14.0 -O -parse-as-library script/mac/{Installation,Updater,GitHubRelease}.swift -o "$RUNNER_TEMP/KeylineUpdater"
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52061813935
+          name: Keyline-macOS-arm64.zip
+          path: incoming
+          skip-decompress: true
+      - name: Rehearse signed Mac update
+        run: |
+          ditto -x -k "$(find incoming -type f | head -1)" "$RUNNER_TEMP/repack"
+          bash script/mac/package.sh "$RUNNER_TEMP/repack/Keyline.app" "$RUNNER_TEMP"
+          bash script/mac/test-install.sh "$RUNNER_TEMP/Keyline-macOS-arm64.zip"
   macos:
     if: github.ref != 'refs/heads/codex/mac-update-checks'
     outputs:
