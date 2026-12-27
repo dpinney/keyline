@@ -81,6 +81,14 @@ enum SimulatorSmoke {
             }
             for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
             guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
+            // Check the real Send To menu without running the user's shortcut.
+            guard model.beginSend() else { throw Failure(message: "Send To unavailable") }
+            try await waitUntil { !model.navigationLoading }
+            model.query = "1tht"
+            guard model.sendTitle == row.title, model.selected?.id == "send:1tht",
+                  model.cancelSend(), model.query == "ar", model.selected?.id == row.id else {
+                throw Failure(message: "1THT selection or cancellation")
+            }
             model.query = "planning"
             guard model.enterFolder() else { throw Failure(message: "Could not browse") }
             try await waitUntil { !model.navigationLoading }

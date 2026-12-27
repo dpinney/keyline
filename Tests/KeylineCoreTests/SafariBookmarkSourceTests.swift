@@ -94,6 +94,29 @@ final class SafariBookmarkSourceTests: XCTestCase {
         XCTAssertEqual(SafariBookmarkSource.uniquePages(in: index.search("journal", usage: usage)), [saved])
     }
 
+    func testLateBookmarkDoesNotReplaceSelectedHistoryRow() throws {
+        let saved = try XCTUnwrap(SafariBookmarkSource.items([
+            Entry(title: "Journal", url: "https://portal.example", folders: [])
+        ]).first)
+        let history = try XCTUnwrap(SafariHistorySource().searchItems(from: [
+            .init(url: try XCTUnwrap(URL(string: "https://portal.example/")), title: "Project Journal", lastVisitMicroseconds: 1)
+        ]).first)
+        let unrelated = SearchItem(id: "drive:journal", title: "Journal A", detail: "", url: saved.url,
+                                   source: .drive, icon: "doc")
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [history, unrelated])
+        let selected = try XCTUnwrap(ranking.search("journal").dropFirst().first)
+        XCTAssertEqual(selected, history)
+        ranking.index = SearchIndex(items: [history, unrelated, saved])
+        let ranked = ranking.search("journal", retaining: selected.id)
+        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: ranked), [saved, unrelated])
+        let displayed = SafariBookmarkSource.uniquePages(in: ranked, retaining: selected.id)
+        XCTAssertEqual(displayed.count, 2)
+        XCTAssertTrue(displayed.contains(history))
+        XCTAssertTrue(displayed.contains(unrelated))
+        XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [saved], retaining: selected.id), [saved])
+    }
+
     func testLocalizedZIPKeepsBookmarksAndHistorySeparate() throws {
         let folder = root.appendingPathComponent("Safari")
         let zip = root.appendingPathComponent("Safari.zip")

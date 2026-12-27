@@ -1,6 +1,8 @@
 name: Keyline for Mac and iPhone
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     tags: ['v*']
@@ -47,9 +49,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - name: Test Space, Shift+Return and keypad Enter in the Mac search field
+      - name: Test Mac keyboard actions and selection after late matches
         run: |
-          swiftc -parse-as-library Sources/LauncherSearchField.swift script/tests/keyboard.swift -o "$RUNNER_TEMP/KeylineKeyboard"
+          swiftc -parse-as-library -D KEYLINE_RANKING_TESTS Sources/CoreModels.swift Sources/SearchIndex.swift \
+            Sources/LauncherSearchField.swift script/tests/keyboard.swift -o "$RUNNER_TEMP/KeylineKeyboard"
           "$RUNNER_TEMP/KeylineKeyboard"
       - name: Test search and source parsers
         run: swift test -j 2

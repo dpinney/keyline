@@ -133,9 +133,11 @@ def publish(output, version, build, sha):
     if current:
         subprocess.run(["gh", "release", "upload", tag, *files, "--repo", repo], check=True)
     else:
+        changes = Path("release-notes") / f"{version}.md"
+        summary = changes.read_text().strip() + "\n\n" if changes.is_file() else ""
         notes = f"""Keyline {version} · Build {build}
 
-Download one of these ZIP files on an Apple silicon Mac running macOS 14 or later.
+{summary}Download one of these ZIP files on an Apple silicon Mac running macOS 14 or later.
 
 - **{MAC_INSTALLER}** is the recommended Mac download. Open **Install Keyline** once. Keyline signs updates on your Mac and restarts when hidden. It uses your existing GitHub CLI login or a read-only token for this private repository.
 - **{MAC}** is the standalone Mac build. Use the installer above to enable updates and keep your signing identity.

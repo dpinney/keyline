@@ -60,7 +60,7 @@ enum ApplicationSource {
         return ApplicationShortcut(id: id, name: name, url: url)
     }
 
-    static func shortcutURL(named name: String) -> URL? {
+    static func shortcutURL(named name: String, input: String? = nil) -> URL? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty,
               !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
@@ -68,8 +68,22 @@ enum ApplicationSource {
         components.scheme = "shortcuts"
         components.host = "run-shortcut"
         components.queryItems = [URLQueryItem(name: "name", value: name)]
+        if let input {
+            components.queryItems?.append(URLQueryItem(name: "input", value: "text"))
+            components.queryItems?.append(URLQueryItem(name: "text", value: input))
+        }
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url
+    }
+
+    static func captureURL(title: String, link: URL) -> URL? {
+        guard link.user == nil, link.password == nil else { return nil }
+        let webLink = ["https", "http"].contains(link.scheme?.lowercased() ?? "") && link.host?.isEmpty == false
+        guard link.isFileURL || webLink else { return nil }
+        let name = title.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        return shortcutURL(named: "1THT", input: name + "\n" + link.absoluteString)
     }
 
     @MainActor
@@ -116,6 +130,11 @@ enum ApplicationSource {
         default:
             return false
         }
+        return await openURL(url)
+    }
+
+    @MainActor
+    static func openURL(_ url: URL) async -> Bool {
         #if os(macOS)
         let configuration = NSWorkspace.OpenConfiguration()
         if url.isFileURL && url.pathExtension.caseInsensitiveCompare("app") == .orderedSame {

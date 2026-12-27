@@ -318,7 +318,12 @@ struct SearchIndex: Sendable {
     // Offsets are sorted and unique even when several words start with the same letter.
     private let wordStarts: [UInt64: [Int]]
 
+    fileprivate static let defaultLimit = 32
+
     var count: Int { entries.count }
+    fileprivate func item(withID id: String) -> SearchItem? {
+        offsetsByID[id].map { entries[$0].item }
+    }
     func contains(id: String) -> Bool { offsetsByID[id] != nil }
 
     /// Reused sources precede the new rows. As in a fresh index, the first copy of each ID wins.
@@ -398,7 +403,7 @@ struct SearchIndex: Sendable {
         _ query: String,
         usage: SearchUsage = SearchUsage(),
         source: SearchSource? = nil,
-        limit: Int = 32,
+        limit: Int = SearchIndex.defaultLimit,
         fullText: Bool = false,
         contentMatches: [SearchItem] = [],
         indexedTitleMatches: [SearchItem] = [],
@@ -695,7 +700,8 @@ struct LauncherRanking {
 
     mutating func search(
         _ query: String, source: SearchSource? = nil, fullText: Bool = false,
-        contentMatches: [SearchItem] = [], indexedTitleMatches: [SearchItem] = []
+        contentMatches: [SearchItem] = [], indexedTitleMatches: [SearchItem] = [],
+        retaining id: String? = nil
     ) -> [SearchItem] {
         let key = Key(text: query, source: source, fullText: fullText)
         let base: [SearchItem]
@@ -708,9 +714,23 @@ struct LauncherRanking {
                 recent.append((key, base))
             }
         }
-        guard !indexedTitleMatches.isEmpty || (fullText && !contentMatches.isEmpty) else { return base }
-        return index.search(query, usage: usage, source: source, fullText: fullText,
-                            contentMatches: contentMatches, indexedTitleMatches: indexedTitleMatches,
-                            rescoring: base)
+        var rows = base
+        if !indexedTitleMatches.isEmpty || (fullText && !contentMatches.isEmpty) {
+            rows = index.search(query, usage: usage, source: source, fullText: fullText,
+                                contentMatches: contentMatches, indexedTitleMatches: indexedTitleMatches,
+                                rescoring: base)
+        }
+
+        // A late batch can push an arrow-selected match below the cutoff. Recheck
+        // just that ID against current data so a removed or renamed row stays gone.
+        guard let id, rows.count == SearchIndex.defaultLimit,
+              !rows.contains(where: { $0.id == id }) else { return rows }
+        let current = index.item(withID: id)
+        let candidate = SearchIndex(items: current.map { [$0] } ?? [])
+        let matches = candidate.search(query, usage: usage, source: source, fullText: fullText,
+                                       contentMatches: contentMatches.filter { $0.id == id },
+                                       indexedTitleMatches: indexedTitleMatches.filter { $0.id == id })
+        if let match = matches.first { rows[rows.count - 1] = match }
+        return rows
     }
 }

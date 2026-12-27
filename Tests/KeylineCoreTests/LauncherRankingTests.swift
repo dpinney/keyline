@@ -49,6 +49,63 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(index.search("mr", usage: usage, limit: 2), [renamed, reports[670]])
     }
 
+    func testLateTitlesKeepTheMovedSelectionInsideTheResultLimit() throws {
+        let budget = row("drive:budget", "Microgrid Deployment Budget")
+        let roadmap = row("drive:roadmap", "Microgrid Deployment Roadmap")
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [budget, roadmap])
+        let selected = try XCTUnwrap(ranking.search("microgrid").dropFirst().first)
+        XCTAssertEqual(selected, roadmap)
+
+        let late = (0..<31).map { row("spotlight:\($0)", "Microgrid.txt", .files) }
+        let normal = ranking.search("microgrid", indexedTitleMatches: late)
+        XCTAssertEqual(normal.count, 32)
+        XCTAssertFalse(normal.contains(selected))
+        let moved = ranking.search("microgrid", indexedTitleMatches: late, retaining: selected.id)
+        XCTAssertEqual(moved, Array(normal.dropLast()) + [selected])
+        XCTAssertEqual(ranking.search("microgrid", indexedTitleMatches: late), normal)
+        XCTAssertEqual(ranking.search("microgrid"), [budget, roadmap])
+    }
+
+    func testRetainedMatchUsesCurrentIndexAndProviderRows() {
+        let selected = row("drive:chosen", "Zinc Report")
+        let others = (0..<40).map { row("drive:\($0)", "Report \($0)") }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: others + [selected])
+        XCTAssertEqual(ranking.search("report", retaining: selected.id).last, selected)
+        ranking.index = SearchIndex(items: others + [row(selected.id, "New plan")])
+        XCTAssertEqual(ranking.search("report", retaining: selected.id), ranking.search("report"))
+        ranking.index = SearchIndex(items: others)
+        XCTAssertEqual(ranking.search("report", retaining: selected.id), ranking.search("report"))
+
+        let external = row("spotlight:chosen", "Zinc Report", .files)
+        let files = [external]
+        XCTAssertEqual(ranking.search("report", indexedTitleMatches: files, retaining: external.id).last, external)
+        XCTAssertEqual(ranking.search("report", retaining: external.id), ranking.search("report"))
+        XCTAssertEqual(ranking.search("report", source: .drive, indexedTitleMatches: files, retaining: external.id),
+                       ranking.search("report", source: .drive))
+    }
+
+    func testLateMailCopyKeepsTheSelectedProviderAndHandoff() throws {
+        let link = try XCTUnwrap(MailMessageLink.url(for: "<report@example.org>"))
+        let inbox = SearchItem(id: "mail:inbox", title: "Report", detail: "", url: link, source: .mail, icon: "envelope")
+        let sent = SearchItem(id: "fastmail:sent", title: "Re: Report", detail: "",
+                              url: URL(string: "https://app.fastmail.com/mail/Inbox/abc"), source: .mail,
+                              icon: "envelope", mailMessageURL: link)
+        let other = row("mail:other", "Report A", .mail)
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [sent, other])
+        let selected = try XCTUnwrap(ranking.search("report").dropFirst().first)
+        XCTAssertEqual(selected, sent)
+        let late = ranking.search("report", indexedTitleMatches: [inbox], retaining: selected.id)
+        XCTAssertEqual(late.uniqueMessages(), [inbox, other])
+        let displayed = late.uniqueMessages(retaining: selected.id)
+        XCTAssertEqual(displayed.count, 2)
+        XCTAssertTrue(displayed.contains(other))
+        XCTAssertTrue(displayed.contains(sent))
+        XCTAssertEqual([inbox, other].uniqueMessages(retaining: selected.id), [inbox, other])
+    }
+
     func testShortKeyFallsBackToFuzzyAndBodyHitsWithoutDuplicateRows() {
         let projects = (0..<600).map { row("project-\($0)", "Project \($0)") }
         let fuzzy = row("fuzzy", "Input Zone")

@@ -57,3 +57,24 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
         return name
     }
 }
+
+extension Array where Element == SearchItem {
+    // A late duplicate can outrank an arrow-selected row. Reserve its link
+    // only while the selection is still present in the current, eligible rows.
+    func uniqueLinks(retaining id: String?, by link: (SearchItem) -> URL?) -> [SearchItem] {
+        var seen = Set<URL>()
+        if let id, let selected = first(where: { $0.id == id }), let url = link(selected) {
+            seen.insert(url)
+        }
+        return filter { row in
+            guard row.id != id, let url = link(row) else { return true }
+            return seen.insert(url).inserted
+        }
+    }
+
+    func uniqueMessages(retaining id: String? = nil) -> [SearchItem] {
+        uniqueLinks(retaining: id) { row in
+            row.source == .mail ? (row.mailMessageURL ?? row.url) : nil
+        }
+    }
+}

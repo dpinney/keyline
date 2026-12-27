@@ -746,7 +746,7 @@ final class LauncherModel: ObservableObject {
         mailItems = snapshot.items
         mailCount = snapshot.items.count
         mailRefreshedAt = snapshot.updatedAt
-        mailMessage = snapshot.credentialWarning
+        mailMessage = snapshot.statusMessage
     }
 
     private func startSafariBookmarks() async {
@@ -1287,10 +1287,14 @@ final class LauncherModel: ObservableObject {
                     return
                 }
                 guard revision == navigationRevision else { return }
-                let actions = [
+                var actions = [
                     SendChoice.reference(isFile: payload.url.isFileURL),
                     SendChoice.share()
-                ] + PlatformHandoff.applications(for: payload).map(SendChoice.application)
+                ]
+                if let url = ApplicationSource.captureURL(title: item.title, link: payload.url) {
+                    actions.append(.capture(url))
+                }
+                actions += PlatformHandoff.applications(for: payload).map(SendChoice.application)
                 let send = PendingSend(origin: item, payload: payload, query: learningQuery,
                                        source: learningSource, fullText: learningFullText, choices: actions)
                 let shortcuts = actions.map(\.row) + roots
@@ -1427,6 +1431,19 @@ final class LauncherModel: ObservableObject {
                         }
                     } catch {
                         if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+                    }
+                }
+            case .capture(let url):
+                let revision = beginNavigationLoad()
+                Task {
+                    guard revision == navigationRevision else { return }
+                    let opened = await ApplicationSource.openURL(url)
+                    guard finishNavigationLoad(revision) else { return }
+                    if opened {
+                        _ = cancelSend()
+                        actionStatus = "Sent to Shortcuts"
+                    } else {
+                        actionError = "Couldn’t open 1THT. Check that the shortcut is installed."
                     }
                 }
             case .application(let app):
@@ -1959,7 +1976,7 @@ final class LauncherModel: ObservableObject {
             }
             if searchMail {
                 group.addTask { [mail] in
-                    await ContentSearchResult.search(.mail) { (try await mail.searchText(text), false) }
+                    await ContentSearchResult.search(.mail) { try await mail.searchText(text) }
                 }
             }
             #if os(iOS)
@@ -2053,24 +2070,23 @@ final class LauncherModel: ObservableObject {
             #endif
             let titleMatches = searchesFullText ? [] : external
             let contents = searchesFullText ? contentMatches + external : []
+            let movedID = movedSelection ? id : nil
             var rows = ranking.search(query, source: source, fullText: searchesFullText,
-                                      contentMatches: contents, indexedTitleMatches: titleMatches)
+                                      contentMatches: contents, indexedTitleMatches: titleMatches,
+                                      retaining: movedID)
             if searchableBookmarks > 0 && (source == nil || source == .bookmark) {
-                rows = SafariBookmarkSource.uniquePages(in: rows)
+                rows = SafariBookmarkSource.uniquePages(in: rows, retaining: movedID)
             }
-            // The best ranked copy of a message wins across JMAP, IMAP and
-            // local Mail, including any existing abbreviation.
+            // Exclude unavailable providers before choosing a copy of a message.
             if source == nil || source == .mail {
-                var messages = Set<URL>()
-                rows = rows.filter { row in
-                    guard row.source == .mail else { return true }
+                rows.removeAll { row in
+                    guard row.source == .mail else { return false }
                     #if os(macOS)
-                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return false }
+                    if row.mailRowID != nil && (!useAppleMail || appleMailStamp == nil) { return true }
                     #endif
-                    if row.id.hasPrefix("fastmail:"), !fastmailStore.contains(row.id) { return false }
-                    guard let link = row.mailMessageURL ?? row.url else { return true }
-                    return messages.insert(link).inserted
+                    return row.id.hasPrefix("fastmail:") && !fastmailStore.contains(row.id)
                 }
+                rows = rows.uniqueMessages(retaining: movedID)
             }
             if rows != results { results = rows }
         case .folders(_, let contents, let browserIndex, _, let canCopy):
@@ -2361,7 +2377,7 @@ private struct PendingSend {
 
 private struct SendChoice {
     enum Action {
-        case reference, share, application(HandoffApplication)
+        case reference, share, capture(URL), application(HandoffApplication)
     }
 
     let row: SearchItem
@@ -2376,6 +2392,11 @@ private struct SendChoice {
 
     static func share() -> Self {
         Self(row: makeRow("share", "Share", "System share options", "square.and.arrow.up"), action: .share)
+    }
+
+    static func capture(_ url: URL) -> Self {
+        Self(row: makeRow("1tht", "1THT", "Send title and link to the THTZ inbox", "tray.and.arrow.down"),
+             action: .capture(url))
     }
 
     static func application(_ app: HandoffApplication) -> Self {

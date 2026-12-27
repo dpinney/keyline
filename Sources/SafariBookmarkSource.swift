@@ -125,15 +125,14 @@ struct SafariBookmarkSource: Sendable {
 
     // Coalesce after ranking, so a previously learned History target can
     // still win even after the user bookmarks the same page.
-    static func uniquePages(in results: [SearchItem]) -> [SearchItem] {
-        var pages = Set<URL>()
-        return results.filter { row in
-            guard row.source == .bookmark || row.source == .safari, let url = row.url else { return true }
+    static func uniquePages(in results: [SearchItem], retaining id: String? = nil) -> [SearchItem] {
+        results.uniqueLinks(retaining: id) { row in
+            guard row.source == .bookmark || row.source == .safari, let url = row.url else { return nil }
             if url.path.isEmpty, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
                 parts.percentEncodedPath = "/"
-                return pages.insert(parts.url ?? url).inserted
+                return parts.url ?? url
             }
-            return pages.insert(url).inserted
+            return url
         }
     }
 

@@ -27,6 +27,33 @@ final class ShortcutSourceTests: XCTestCase {
         XCTAssertNil(ApplicationSource.shortcutRunURL(for: other))
     }
 
+    func testCaptureSendsOneTextInputWithTitleAndLink() throws {
+        let title = "A+B & #? 📎\nPlan&name=Other"
+        for link in [try XCTUnwrap(URL(string: "https://example.org/a%20b?q=a+b&input=clipboard#part")),
+                     URL(fileURLWithPath: "/tmp/A+B & Plan.pdf")] {
+            let url = try XCTUnwrap(ApplicationSource.captureURL(title: title, link: link))
+            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(parts.scheme, "shortcuts")
+            XCTAssertEqual(parts.host, "run-shortcut")
+            XCTAssertEqual(parts.queryItems, [
+                URLQueryItem(name: "name", value: "1THT"),
+                URLQueryItem(name: "input", value: "text"),
+                URLQueryItem(name: "text", value: "A+B & #? 📎 Plan&name=Other\n" + link.absoluteString)
+            ])
+            XCTAssertFalse(url.absoluteString.contains("+"))
+            XCTAssertNil(item("1THT", url).shortcutName)
+        }
+    }
+
+    func testCaptureRejectsUnusableOrCredentialedLinks() throws {
+        for raw in ["javascript:alert(1)", "shortcuts://run-shortcut?name=X",
+                    "https://user:pass@example.org/", "https:missing-host", "keyline://search"] {
+            let link = try XCTUnwrap(URL(string: raw))
+            XCTAssertNil(ApplicationSource.captureURL(title: "Report", link: link))
+        }
+        XCTAssertNil(ApplicationSource.captureURL(title: "  ", link: URL(fileURLWithPath: "/tmp/x")))
+    }
+
     func testOnlyPlainRunLinksAreAppleShortcuts() throws {
         let links = [
             "shortcuts://", "shortcuts://open-shortcut?name=Run",
