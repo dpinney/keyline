@@ -162,7 +162,7 @@ jobs:
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
         run: bash script/configure_google.sh
-      - name: Build for iPhone (unsigned)
+      - name: Archive the iPhone Release app without signing
         if: matrix.profile == 'large'
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj \
@@ -170,11 +170,14 @@ jobs:
             -destination 'generic/platform=iOS' \
             -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
-            CODE_SIGNING_ALLOWED=NO build
+            -archivePath "$RUNNER_TEMP/Keyline-iPhone.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO archive
       - name: Verify the iPhone archive
         if: matrix.profile == 'large'
         run: |
-          app="$RUNNER_TEMP/Keyline-iOS/Build/Products/Release-iphoneos/Keyline.app"
+          xcarchive="$RUNNER_TEMP/Keyline-iPhone.xcarchive"
+          test "$(plutil -extract ApplicationProperties.ApplicationPath raw "$xcarchive/Info.plist")" = Applications/Keyline.app
+          app="$xcarchive/Products/Applications/Keyline.app"
           archive="$RUNNER_TEMP/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip"
           /usr/bin/ditto -c -k --keepParent "$app" "$archive"
           unpacked="$(mktemp -d "$RUNNER_TEMP/Keyline-device.XXXXXX")"

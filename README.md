@@ -37,9 +37,11 @@ The installer includes the project and its dependency lockfile. Xcode downloads 
 
 ### Automatic updates with TestFlight
 
-This requires [Apple Developer Program access](https://developer.apple.com/programs/whats-included/). Use a Git clone of this repository and a paid team in Xcode. Set the target bundle ID explicitly under Signing & Capabilities and confirm the matching iOS app record in App Store Connect. Use [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) with access limited to this repository. Keep [Package.resolved](Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved) in sync with the Xcode project when updating dependencies.
+TestFlight requires an active [Apple Developer Program membership](https://developer.apple.com/programs/whats-included/). The GitHub simulator jobs use no Apple account. They verify an unsigned Xcode archive and never upload a build to Apple.
 
-Create an internal TestFlight group for your account. Add an iOS Archive action for internal testing and [a TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight) targeting that group. Set a branch condition on `main` and a periodic build well within the 90-day build lifetime. Complete any Apple compliance prompts. Accept the invitation and enable Automatic Updates in TestFlight. This setup is separate from the local installer.
+For TestFlight, use a Git clone of this repository and select your developer team in Xcode. Set the target bundle ID explicitly under Signing & Capabilities and confirm the matching iOS app record in App Store Connect. One signing option is [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) with access limited to this repository. Keep [Package.resolved](Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved) in sync with the Xcode project when updating dependencies.
+
+Create an internal TestFlight group for your account. In Xcode Cloud, add an iOS Archive action for internal testing and [a TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight) targeting that group. Set a branch condition on `main` and a periodic build well within the 90-day build lifetime. Complete any Apple compliance prompts. Accept the invitation and enable Automatic Updates in TestFlight. This setup is separate from the local installer.
 
 ## Pair your Mac and iPhone
 
@@ -228,10 +230,10 @@ In [GitHub Actions](https://github.com/dpinney/keyline/actions/workflows/build.y
 gh workflow run build.yml --ref "$(git branch --show-current)" -f iphone_only=true
 ```
 
-GitHub-hosted Macs build the installer, compile the app and UI tests for iPhoneOS without signing, and check the search shortcut and URL scheme in the built app. Each simulator starts clean. The logs list the exact model and iOS version. Download the two **Keyline-iPhone-Simulator** artifacts to review screenshots.
+GitHub-hosted Macs build the installer, archive the Release app and compile the UI test runner for iPhoneOS without signing. They check the search shortcut, URL scheme and privacy manifest in the packaged app. Each simulator starts clean. The logs list the exact model and iOS version. Download the two **Keyline-iPhone-Simulator** artifacts to review screenshots.
 
 - Both a Pro Max and a smaller iPhone run the Debug UI suite. The smaller phone uses dark mode and larger text. Xcode selects an SE or mini when available, with a standard iPhone as fallback.
-- Tests exercise account setup, Calendar before permission, shortcut import and the search intent, paired data exchange, learned abbreviations, file bookmarks after relaunch, folder navigation, nested copies, Send To, Quick Look and search links. Simulated Google responses cover title and content search, offline recovery, incremental changes and separation between accounts.
-- The compact phone also runs the search link and rotation test against a Release build without simulator fixtures.
+- Tests exercise account setup, Calendar before permission, shortcut import and the search intent, paired data exchange, learned abbreviations, file bookmarks after relaunch, folder navigation, nested copies, Send To, Quick Look and search links. Simulated Google responses cover title and content search, offline recovery, incremental changes, copying the correct link and separation between accounts.
+- A fresh compact simulator runs the Release build without test fixtures. It checks Calendar before permission, search links and rotation, then exports a document to On My iPhone, pins it through the system Files picker and searches its contents after relaunch.
 
 A signed device is still needed to verify the physical Action button, live Google and mail accounts, iCloud Drive propagation and downloads, personal records and third-party Open In destinations.

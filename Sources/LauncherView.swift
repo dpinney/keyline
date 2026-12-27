@@ -667,6 +667,7 @@ struct LauncherView: View {
                         Text(item.title)
                             .font(.body.weight(selected ? .semibold : .medium))
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .truncationMode(item.source == .files && !item.isFolder ? .middle : .tail)
                         Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)

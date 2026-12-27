@@ -15,13 +15,14 @@ run_tests() {
     local config="$1" status=0
     local log="$work/$config.log" result="$work/$config.xcresult"
     local screens="$output/$profile/$config"
-    local tests=(testSearchLinkReturnsToTitleSearch)
+    local tests=(testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
     local options=(-onlyUsePackageVersionsFromResolvedFile)
     if [[ "$config" == Release ]]; then
-        options+=("-only-testing:KeylineUITests/KeylineUITests/${tests[0]}")
+        for test in "${tests[@]}"; do
+            options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
+        done
     else
-        tests+=(testAccountSetupAndRelaunch testCalendarFilterBeforePermission
-                testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink testSystemFilesPinAfterExport)
+        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
@@ -32,6 +33,29 @@ run_tests() {
         mkdir -p "$(dirname "$screens")"
         xcrun xcresulttool export attachments --path "$result" --output-path "$screens" || true
     fi
+    # Keep one copy per screenshot and preserve Xcode's attachment references,
+    # including the recordings from a failed UI test.
+    if [[ -f "$screens/manifest.json" ]]; then
+        python3 - "$screens" <<'PYTHON'
+import json, pathlib, re, sys
+
+folder = pathlib.Path(sys.argv[1])
+manifest = folder / 'manifest.json'
+entries = json.loads(manifest.read_text())
+for test in entries:
+    for item in test.get('attachments', []):
+        name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
+        if re.fullmatch(r'Keyline-iPhone-[-A-Za-z0-9]+', name):
+            destination = folder / (name + '.png')
+            if not destination.exists():
+                (folder / item['exportedFileName']).rename(destination)
+                item['exportedFileName'] = destination.name
+manifest.write_text(json.dumps(entries, indent=2))
+PYTHON
+    elif [[ $status -eq 0 ]]; then
+        echo "::error::No screenshot manifest for $profile $config"
+        return 1
+    fi
     if [[ $status -ne 0 ]]; then
         tail -n 65 "$log"
         return "$status"
@@ -39,17 +63,6 @@ run_tests() {
     for test in "${tests[@]}"; do
         grep -q "Test Case .* $test.*passed" "$log" || { echo "::error::$test did not pass on $model"; return 1; }
     done
-    # Xcode exports attachments with UUIDs. Add stable filenames for review.
-    python3 - "$screens" <<'PY'
-import json, pathlib, re, shutil, sys
-folder = pathlib.Path(sys.argv[1])
-manifest = folder / 'manifest.json'
-for test in json.loads(manifest.read_text()):
-    for item in test.get('attachments', []):
-        name = item.get('suggestedHumanReadableName', '').split('_0_')[0]
-        if re.fullmatch(r'Keyline-iPhone-[-A-Za-z0-9]+', name):
-            shutil.copyfile(folder / item['exportedFileName'], folder / (name + '.png'))
-PY
     echo "$config UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
@@ -57,39 +70,41 @@ PY
 # or documents, even when running locally.
 run_phone() (
     set -euo pipefail
-    local profile=$1 runtime=$2 model=$3
+    local profile=$1 runtime=$2 model=$3 config=$4
     local work
     work=$(mktemp -d "$derived/Phone-$profile.XXXXXX")
     # Keep the ID in this subshell. Bash drops function locals before the
     # EXIT trap when a nested command fails.
-    udid=$(xcrun simctl create "Keyline-$profile-$$" "$model" "$runtime")
+    udid=$(xcrun simctl create "Keyline-$profile-$config-$$" "$model" "$runtime")
     cleanup() {
         xcrun simctl shutdown "$udid" || true
         xcrun simctl delete "$udid" || true
     }
     trap cleanup EXIT
-    echo "Booting $profile $model on $runtime"
+    echo "Booting $profile $model on $runtime for $config"
     xcrun simctl boot "$udid"
     if [[ "$profile" == compact ]]; then
         xcrun simctl bootstatus "$udid" -b >/dev/null
         xcrun simctl ui "$udid" appearance dark
         xcrun simctl ui "$udid" content_size extra-large
     fi
-    run_tests Debug
-    # Check the real Send To handoff for the synthetic spreadsheet without
-    # visiting a Google URL. Never print pasteboard contents in build logs.
-    if [[ "$(xcrun simctl pbpaste "$udid")" != "https://docs.google.com/spreadsheets/d/doc/edit" ]]; then
+    run_tests "$config"
+    if [[ "$config" == Release ]]; then
+        python3 script/verify_iphone.py "$derived/Build/Products/Release-iphonesimulator/Keyline.app"
+    elif [[ "$(xcrun simctl pbpaste "$udid")" != "https://docs.google.com/spreadsheets/d/doc/edit" ]]; then
+        # Verify the synthetic spreadsheet link without visiting Google or
+        # printing pasteboard contents in build logs.
         echo "::error::Copy link did not copy the expected Google Sheets URL"
         exit 1
-    fi
-    if [[ "$profile" == compact ]]; then
-        run_tests Release
-        python3 script/verify_iphone.py "$derived/Build/Products/Release-iphonesimulator/Keyline.app"
     fi
 )
 
 while read -r profile runtime model; do
     if [[ "$requested" == both || "$requested" == "$profile" ]]; then
-        run_phone "$profile" "$runtime" "$model" </dev/null
+        run_phone "$profile" "$runtime" "$model" Debug </dev/null
+        if [[ "$profile" == compact ]]; then
+            # Release must start without Debug's saved documents or grants.
+            run_phone "$profile" "$runtime" "$model" Release </dev/null
+        fi
     fi
 done <<< "$profiles"

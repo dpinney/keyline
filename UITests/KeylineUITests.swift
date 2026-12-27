@@ -335,8 +335,10 @@ final class KeylineUITests: XCTestCase {
         }
         XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
         file.tap()
+        let open = app.buttons["Open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
         capture("Keyline-iPhone-Files-Picker")
-        tapButton("Open", in: app)
+        open.tap()
         let forget = app.buttons["Forget Keyline-Learning.json"]
         XCTAssertTrue(forget.waitForExistence(timeout: 10), app.debugDescription)
         app.terminate()
@@ -346,9 +348,12 @@ final class KeylineUITests: XCTestCase {
         app.launch()
         tapButton("Files", in: app)
         let document = app.buttons["Keyline-Learning.json"]
-        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription)
         let field = app.textFields.firstMatch
         field.tap()
+        field.typeText("keyline")
+        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse((document.value as? String ?? "").contains("File Provider Storage"))
+        tapButton("Clear search", in: app)
         field.typeText("preferences")
         XCTAssertTrue(document.waitForNonExistence(timeout: 5))
         tapButton("Full Text", in: app)
