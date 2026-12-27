@@ -72,7 +72,7 @@ final class LauncherModel: ObservableObject {
         case nil: return nil
         }
     }
-    @Published private(set) var calendarAccess = EKEventStore.authorizationStatus(for: .event)
+    @Published private(set) var calendarAccess: EKAuthorizationStatus = .notDetermined
     @Published private(set) var calendarBusy = true
     @Published private(set) var calendarCount = 0
     @Published private(set) var contactsAllowed = false
@@ -259,7 +259,7 @@ final class LauncherModel: ObservableObject {
     private var chosenID: String?
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
-    private var ready = false
+    @Published private(set) var ready = false
     private var refreshedAt: Date?
     private var folderRefreshedAt: Date?
     private var cloudObserver: NSObjectProtocol?
@@ -453,7 +453,7 @@ final class LauncherModel: ObservableObject {
         guard ready else { return }
         Task { await refreshPairing() }
         // Permission changes must take effect even while a file provider is busy.
-        if calendarAccess != calendar.status { await reloadCalendar() }
+        if !calendarBusy && calendarAccess != calendar.status { await reloadCalendar() }
         guard !initialLoad else { return }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
@@ -1094,6 +1094,7 @@ final class LauncherModel: ObservableObject {
         let revision = calendarRevision
         calendarBusy = true
         defer { if revision == calendarRevision { calendarBusy = false } }
+        calendarAccess = calendar.status
         let items = await calendar.items()
         guard revision == calendarRevision, !Task.isCancelled else { return }
         calendarAccess = calendar.status
@@ -1480,10 +1481,18 @@ final class LauncherModel: ObservableObject {
         sendTitle == nil && item.source != .sample && !item.title.isEmpty
     }
 
+    private func recordURL(for item: SearchItem) -> URL? {
+        switch item.source {
+        case .calendar: return event(item)?.url
+        case .reminders: return reminder(item)?.url
+        default: return nil
+        }
+    }
+
     private var planningKinds: Set<PlanningKind> {
         var kinds: Set<PlanningKind> = []
-        if [.fullAccess, .notDetermined].contains(calendar.status) { kinds.insert(.event) }
-        if [.fullAccess, .notDetermined].contains(reminders.status) { kinds.insert(.reminder) }
+        if PlanningKind.canOffer(calendar.status, writable: calendar.hasWritableCalendar) { kinds.insert(.event) }
+        if PlanningKind.canOffer(reminders.status, writable: reminders.hasWritableList) { kinds.insert(.reminder) }
         return kinds
     }
 
@@ -1513,7 +1522,7 @@ final class LauncherModel: ObservableObject {
                     destinations = await folders.writableFolders(knownFolders)
                 }
                 guard revision == navigationRevision else { return }
-                let input = ActionInput(item, file: file?.fileURL)
+                let input = ActionInput(item, file: file?.fileURL, recordURL: recordURL(for: item))
                 let payload = input.link.map { HandoffPayload(url: $0, rootURL: file?.rootURL) }
                 let apps: [SendChoice]
                 if platformExtras, let payload {
@@ -1708,6 +1717,12 @@ final class LauncherModel: ObservableObject {
                 case .reference:
                     try PlatformHandoff.copyText(send.input.reference)
                     status = send.input.isFile ? "Path copied" : send.input.link == nil ? "Title copied" : "Link copied"
+                case .originalLink:
+                    guard let link = send.input.originalLink, link == recordURL(for: send.origin) else {
+                        throw DestinationFailure.unavailable
+                    }
+                    try PlatformHandoff.copyText(link.absoluteString)
+                    status = "Link copied"
                 case .share:
                     let failure: (Error) -> Void = { [weak self] error in self?.actionError = error.localizedDescription }
                     if let payload = send.payload, payload.url.isFileURL || payload.url.isWebLink {
@@ -1741,6 +1756,11 @@ final class LauncherModel: ObservableObject {
                     status = nil
                 case .plan(let kind):
                     guard finishNavigationLoad(revision) else { return }
+                    guard planningKinds.contains(kind) else {
+                        _ = cancelSend()
+                        actionError = DestinationFailure.unavailable.localizedDescription
+                        return
+                    }
                     planDraft = PlanDraft(kind: kind, input: send.input)
                     return
                 case .handoff:

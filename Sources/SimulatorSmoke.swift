@@ -1,9 +1,43 @@
-#if DEBUG && targetEnvironment(simulator) && os(iOS)
+#if targetEnvironment(simulator) && os(iOS)
 import Foundation
+import os
+
+// The same two timing boundaries are used in optimized and Debug simulator
+// builds. Only durations are logged. No measurement code ships on a device.
+@MainActor
+enum SimulatorFocus {
+    private static var start: TimeInterval?
+    private static var attempt: TimeInterval?
+    private(set) static var launchMilliseconds: Double?
+
+    static func appStarted() { start = ProcessInfo.processInfo.systemUptime }
+
+    static func willFocus() {
+        if start != nil, attempt == nil { attempt = ProcessInfo.processInfo.systemUptime }
+    }
+
+    static func didFocus() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let start, let attempt {
+            let elapsed = (now - start) * 1000
+            launchMilliseconds = elapsed
+            self.start = nil
+            let log = Logger(subsystem: "org.pinney.keyline", category: "SearchFocus")
+            let message = String(format: "First focus %.1f ms, field ready %.1f ms, responder %.1f ms",
+                                 elapsed, (attempt - start) * 1000, (now - attempt) * 1000)
+            log.notice("\(message, privacy: .public)")
+        }
+        #if DEBUG
+        SimulatorSmoke.focused(at: now)
+        #endif
+    }
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator) && os(iOS)
 import AppIntents
 import Contacts
 import EventKit
-import os
 import QuickLook
 import UIKit
 
@@ -11,24 +45,12 @@ import UIKit
 /// bookmark storage, coordinated reads and UIKit's Quick Look file support.
 @MainActor
 enum SimulatorSmoke {
-    private static var appStart: TimeInterval?
-    private static var launchMilliseconds: Double?
     private static var focusStart: TimeInterval?
     private static var readyMilliseconds: Double?
 
-    static func appStarted() {
-        if CommandLine.arguments.contains("--keyline-smoke-test") {
-            appStart = ProcessInfo.processInfo.systemUptime
-        }
-    }
-
-    static func focused() {
-        if let appStart {
-            launchMilliseconds = (ProcessInfo.processInfo.systemUptime - appStart) * 1000
-            self.appStart = nil
-        }
+    static func focused(at now: TimeInterval) {
         guard let focusStart else { return }
-        readyMilliseconds = (ProcessInfo.processInfo.systemUptime - focusStart) * 1000
+        readyMilliseconds = (now - focusStart) * 1000
         self.focusStart = nil
     }
 
@@ -74,7 +96,7 @@ enum SimulatorSmoke {
 
     static func run(_ model: LauncherModel) async {
         do {
-            try await waitUntil { launchMilliseconds != nil }
+            try await waitUntil { SimulatorFocus.launchMilliseconds != nil }
             // Exercise the iPhone action and both scopes without opening any shortcut.
             let importer = AddKeylineShortcutNames()
             importer.names = ["Quasar Planner ☀️", "Quasar Planner ☀️"]
@@ -206,7 +228,7 @@ enum SimulatorSmoke {
             _ = try await SearchKeyline().perform()
             try await waitUntil { model.launchRequest > previousLaunch && readyMilliseconds != nil }
             model.smokeTiming = String(format: "app init %.1f ms, warm App Intent %.1f ms",
-                                       launchMilliseconds ?? -1, readyMilliseconds ?? -1)
+                                       SimulatorFocus.launchMilliseconds ?? -1, readyMilliseconds ?? -1)
             guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
                   !model.searchesFullText, !model.fullTextSearching else {
                 throw Failure(message: "Open Keyline Search left the previous scope active")

@@ -165,13 +165,16 @@ struct DriveBrowser: Sendable {
 }
 
 actor DriveSync {
-    private let session: URLSession
+    // Creating an ephemeral session also initializes the networking stack.
+    // Offline launches and title-only lookups can use the cache without it.
+    private let suppliedSession: URLSession?
+    private lazy var session = suppliedSession ?? URLSession(configuration: .ephemeral)
     // The user feed doesn't cover every change in a shared drive. Rescan
     // periodically without requesting the broader scope to list member drives.
     private let fullIndexInterval: TimeInterval = 3_600
 
-    init(session: URLSession = URLSession(configuration: .ephemeral)) {
-        self.session = session
+    init(session: URLSession? = nil) {
+        suppliedSession = session
     }
 
     func searchFullText(_ query: String, snapshot: DriveSnapshot, accessToken: String) async throws -> DriveTextMatches {

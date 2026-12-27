@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(EventKit)
+import EventKit
+#endif
 
 /// The subject is fixed at the first Tab. Never interpret a contact, event,
 /// message body or app link as a command. Use only the visible title and an
@@ -7,11 +10,21 @@ struct ActionInput: Sendable, Equatable {
     let item: SearchItem
     let title: String
     let link: URL?
+    // A calendar invitation can contain a private meeting URL. Offer a
+    // separate, explicit copy action. Never forward it as the record itself.
+    let originalLink: URL?
 
-    init(_ item: SearchItem, file: URL? = nil) {
+    init(_ item: SearchItem, file: URL? = nil, recordURL: URL? = nil) {
         self.item = item
         title = item.title.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        if [.calendar, .reminders].contains(item.source), let recordURL,
+           recordURL.user == nil, recordURL.password == nil,
+           recordURL.isWebLink || MailMessageLink.isValid(recordURL) {
+            originalLink = recordURL
+        } else {
+            originalLink = nil
+        }
         if item.source == .files, let file, file.isFileURL {
             link = file
         } else if let url = item.url, url.user == nil, url.password == nil,
@@ -88,6 +101,15 @@ struct ActionInput: Sendable, Equatable {
 
 enum PlanningKind: String, Identifiable, Sendable {
     case reminder, event
+
+    #if canImport(EventKit)
+    // Ask for access only after a choice. A completed source scan can rule out
+    // read-only accounts without querying EventKit on the Tab keystroke.
+    static func canOffer(_ access: EKAuthorizationStatus, writable: Bool?) -> Bool {
+        access == .notDetermined || (access == .fullAccess && writable != false)
+    }
+    #endif
+
     var id: String { rawValue }
     var title: String { self == .reminder ? "New reminder" : "New event" }
     var symbol: String { self == .reminder ? "checklist" : "calendar.badge.plus" }
@@ -116,7 +138,7 @@ enum DestinationGroup: String, Sendable {
 
 struct SendChoice: Sendable {
     enum Action: Sendable {
-        case reference, share, copy(to: String)
+        case reference, originalLink, share, copy(to: String)
         case compose, person(DestinationPerson), address(DestinationPerson, String)
         case shortcut(String), run(String, String, ActionInput.Format), plan(PlanningKind), group(DestinationGroup), handoff
         #if !SWIFT_PACKAGE
@@ -133,6 +155,7 @@ struct SendChoice: Sendable {
         var row = makeRow(id, title, detail, icon)
         switch action {
         case .reference: row.keywords = title == "Copy link" ? ["clipboard", "copy URL"] : ["clipboard"]
+        case .originalLink: row.keywords = ["copy link", "copy URL", "clipboard", "source"]
         case .share: row.keywords = ["share sheet", "AirDrop"]
         case .compose: row.keywords = ["compose", "mail", "send email"]
         case .person(let person): row.keywords = person.addresses
@@ -193,6 +216,10 @@ struct DestinationCatalog: Sendable {
             .command("share", "Share", input.link == nil ? "Share title" : "System share options",
                      "square.and.arrow.up", .share)
         ]
+        if let link = input.originalLink {
+            let detail = link.isWebLink ? link.host ?? "Web page" : "Email message"
+            main.append(.command("original", "Copy original link", detail, "link", .originalLink))
+        }
         var recipients: [SendChoice] = []
         if canCompose && input.canEmail {
             if item.source == .contacts, let person = people.first(where: { $0.id == item.id }) {

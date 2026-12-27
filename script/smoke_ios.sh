@@ -112,7 +112,17 @@ run_phone() (
             xcrun simctl privacy "$udid" grant "$service" "$bundle"
         done
         run_tests "$config" Planning
+        if [[ "$(xcrun simctl pbpaste "$udid")" != "message://%3Csolar%40example.invalid%3E" ]]; then
+            echo "::error::The reminder did not preserve the synthetic email link"
+            exit 1
+        fi
     fi
+    # Diagnostic timings across real launches, including the optimized app.
+    # Ignore availability of the simulator log store when judging pass/fail.
+    echo "Search field timings ($profile $config)"
+    xcrun simctl spawn "$udid" log show --last 30m --style compact \
+        --predicate 'subsystem == "org.pinney.keyline" AND category == "SearchFocus"' \
+        | grep 'First focus' || true
 )
 
 while read -r profile runtime model; do

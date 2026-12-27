@@ -19,6 +19,7 @@ struct CalendarEventDetail: Identifiable, Sendable {
 final class AppleCalendarSource {
     private let reader = CalendarEventReader()
     private var details: [String: CalendarEventDetail] = [:]
+    private(set) var hasWritableCalendar: Bool?
 
     var status: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .event)
@@ -32,6 +33,7 @@ final class AppleCalendarSource {
     func items() async -> [SearchItem] {
         guard status == .fullAccess else {
             details.removeAll()
+            hasWritableCalendar = nil
             return []
         }
 
@@ -39,9 +41,11 @@ final class AppleCalendarSource {
         guard !Task.isCancelled else { return [] }
         guard status == .fullAccess else {
             details.removeAll()
+            hasWritableCalendar = nil
             return []
         }
         details = snapshot.details
+        hasWritableCalendar = snapshot.writable
         return snapshot.items
     }
 
@@ -66,7 +70,7 @@ private actor CalendarEventReader {
         }
     }
 
-    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail]) {
+    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail], writable: Bool) {
         let events = events(around: .now)
         let details = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = details.values.map { event in
@@ -87,7 +91,7 @@ private actor CalendarEventReader {
                 ].compactMap { $0 }
             )
         }
-        return (items, details)
+        return (items, details, store.calendars(for: .event).contains(where: \.allowsContentModifications))
     }
 
     private func events(around now: Date) -> [CalendarEventDetail] {

@@ -51,11 +51,18 @@ struct Benchmark {
             let merged = index.search(key, usage: usage, limit: rows.count, indexedTitleMatches: late)
             precondition(ranking.search(key, indexedTitleMatches: late) == Array(merged.prefix(32)))
         }
-        for (label, arrivals) in [("repeat", [SearchItem]()), ("merge 64 arriving hits", late)] {
+        // The full corpus exceeds the launcher's 24-query cache. Measure
+        // backspacing and late arrivals in an active search independently
+        // from cycling through a set too large to retain.
+        let active = Array(keys.prefix(14))
+        for key in active { _ = ranking.search(key) }
+        for (label, queries, arrivals) in [("repeat", active, [SearchItem]()),
+                                           ("merge 64 arriving hits", active, late),
+                                           ("cycle beyond cache", keys, [SearchItem]())] {
             var samples: [Double] = []
             var hits = 0
             for _ in 0..<12 {
-                for key in keys {
+                for key in queries {
                     let before = DispatchTime.now().uptimeNanoseconds
                     let result = ranking.search(key, indexedTitleMatches: arrivals)
                     samples.append(Double(DispatchTime.now().uptimeNanoseconds - before) / 1_000_000)

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(EventKit)
+import EventKit
+#endif
 import XCTest
 @testable import KeylineCore
 
@@ -42,6 +45,17 @@ final class DestinationTests: XCTestCase {
         XCTAssertFalse(actions(input, mail: false).primary.contains { $0.row.id == "send:compose" })
         XCTAssertTrue(actions(input, mail: false).contacts.isEmpty)
     }
+
+    #if canImport(EventKit)
+    func testReadOnlyPlanningSourcesStayOutOfTab() {
+        XCTAssertTrue(PlanningKind.canOffer(.notDetermined, writable: nil))
+        XCTAssertTrue(PlanningKind.canOffer(.fullAccess, writable: true))
+        XCTAssertFalse(PlanningKind.canOffer(.fullAccess, writable: false))
+        for revoked in [EKAuthorizationStatus.denied, .restricted, .writeOnly] {
+            XCTAssertFalse(PlanningKind.canOffer(revoked, writable: true))
+        }
+    }
+    #endif
 
     func testCompatibilityOmitsEmptyGroupsDeniedPlansUnpairedTargetsAndFoldersAsAttachments() {
         let folder = SearchItem(id: "file:A:", title: "Archive", detail: "", url: nil,
@@ -168,6 +182,34 @@ final class DestinationTests: XCTestCase {
         let removed = try XCTUnwrap(restored.saved.first { $0.name == "Convert File" })
         catalog.remove(removed.id)
         XCTAssertEqual(catalog.input(for: removed.name), .off)
+    }
+
+    func testOriginalLinkRequiresExplicitCopyAndStaysOutOfOtherActions() throws {
+        let web = try XCTUnwrap(URL(string: "https://example.org/private?meeting=42"))
+        let email = try XCTUnwrap(MailMessageLink.url(for: "<proofs@example.org>"))
+        for source in [SearchSource.calendar, .reminders] {
+            let row = SearchItem(id: "record", title: "Review", detail: "", url: web, source: source, icon: "calendar")
+            for url in [web, email] {
+                let input = ActionInput(row, recordURL: url)
+                XCTAssertEqual(input.originalLink, url)
+                XCTAssertEqual(input.text, "Review")
+                XCTAssertNil(input.link)
+                XCTAssertNil(input.planLink)
+                XCTAssertFalse(ShortcutInput.web.accepts(input, format: .reference))
+                let draft = try XCTUnwrap(input.draftURL(to: nil))
+                XCTAssertFalse(draft.absoluteString.contains("example.org"))
+                let rows = actions(input).primary.map(\.row)
+                XCTAssertEqual(SearchIndex(items: rows).search("copy link", includeAliases: true).first?.id, "send:original")
+                XCTAssertFalse(rows.contains { $0.id == "send:1tht" })
+            }
+            for raw in ["file:///Local/Secret", "shortcuts://run-shortcut?name=Run", "message://invalid",
+                        "https://user:pass@example.org", "mailto:someone@example.org"] {
+                let input = ActionInput(row, recordURL: URL(string: raw))
+                XCTAssertNil(input.originalLink)
+                XCTAssertFalse(actions(input).primary.contains { $0.row.id == "send:original" })
+            }
+        }
+        XCTAssertNil(ActionInput(file, recordURL: web).originalLink)
     }
 
     func testMetadataNeverForwardsActionURLsOrImplicitCredentials() throws {

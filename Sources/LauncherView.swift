@@ -91,6 +91,8 @@ struct LauncherView: View {
     }
 
     private var showFileSetup: Bool {
+        // Don't flash the first-run card before restoring a returning user's grants.
+        if model.initialLoad && model.source == nil && model.isGlobalSearch { return false }
         guard !model.hasFileGrants, model.incomingItem == nil || model.source != nil else { return false }
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
         if model.source == nil, let first = model.results.first,
@@ -130,13 +132,19 @@ struct LauncherView: View {
             if model.sendTitle != nil || model.preparingDestinations { navigationBar }
             else if !compact { header }
             search
-            if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
-            else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
-            if model.preparingDestinations {
-                ProgressView("Finding destinations…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else { resultList }
-            controls
+            // Mount the native field first. Tabs, menus and scrolling results
+            // can be laid out when source restoration starts on the next pass.
+            if model.ready {
+                if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
+                else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
+                if model.preparingDestinations {
+                    ProgressView("Finding destinations…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else { resultList }
+                controls
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, spacing)

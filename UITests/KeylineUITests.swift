@@ -9,6 +9,11 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 25))
+        field.typeText("fast")
+        XCTAssertEqual(field.value as? String, "fast")
+        app.buttons["Clear search"].tap()
         let files = app.buttons["Files"]
         XCTAssertTrue(files.waitForExistence(timeout: 25))
         files.tap()
@@ -25,7 +30,6 @@ final class KeylineUITests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "keyline://search?q=Caf%C3%A9%20%26%20Tea"))
         app.open(url)
         XCTAssertTrue(back.waitForNonExistence(timeout: 10), app.debugDescription)
-        let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "Café & Tea")
         XCTAssertTrue(app.buttons["All"].isSelected)
@@ -378,6 +382,13 @@ final class KeylineUITests: XCTestCase {
         app.launchArguments = []
         app.open(try XCTUnwrap(URL(string: "keyline://search?q=solar%20proofs")))
         XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 25), app.debugDescription)
+        // Recover the original link explicitly without launching the mail app.
+        tab.tap()
+        let copyLink = app.buttons["Copy original link"]
+        XCTAssertTrue(copyLink.waitForExistence(timeout: 10), app.debugDescription)
+        copyLink.tap()
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(field.value as? String, "solar proofs")
         // Only the saved URL contains this domain. The title and notes do not.
         app.buttons["Full Text"].tap()
         app.buttons["Clear search"].tap()

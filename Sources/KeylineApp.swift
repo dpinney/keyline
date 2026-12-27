@@ -10,8 +10,8 @@ import UIKit
 
 @main
 struct KeylineApp: App {
-    #if DEBUG && os(iOS) && targetEnvironment(simulator)
-    init() { SimulatorSmoke.appStarted() }
+    #if os(iOS) && targetEnvironment(simulator)
+    init() { SimulatorFocus.appStarted() }
     #endif
 
     @StateObject private var model = LauncherModel()

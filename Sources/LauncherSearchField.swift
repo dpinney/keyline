@@ -202,16 +202,29 @@ struct LauncherSearchField: UIViewRepresentable {
             pendingFocus = false
             Task { @MainActor [weak self] in
                 guard let self, self.window != nil else { return }
-                _ = self.becomeFirstResponder()
-                #if DEBUG && targetEnvironment(simulator)
-                if self.isFirstResponder { SimulatorSmoke.focused() }
-                #endif
+                _ = self.focusNow()
             }
+        }
+
+        private func focusNow() -> Bool {
+            #if targetEnvironment(simulator)
+            SimulatorFocus.willFocus()
+            #endif
+            if !isFirstResponder { _ = becomeFirstResponder() }
+            guard isFirstResponder else { return false }
+            #if targetEnvironment(simulator)
+            SimulatorFocus.didFocus()
+            #endif
+            return true
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if pendingFocus { requestFocus() }
+            guard pendingFocus, window != nil else { return }
+            // The field is in the hierarchy now. Some scenes only accept
+            // focus after activation, so keep the deferred request as fallback.
+            pendingFocus = false
+            if !focusNow() { requestFocus() }
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
