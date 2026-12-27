@@ -21,7 +21,7 @@ run_tests() {
         options+=("-only-testing:KeylineUITests/KeylineUITests/${tests[0]}")
     else
         tests+=(testAccountSetupAndRelaunch testCalendarFilterBeforePermission
-                testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
+                testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink testSystemFilesPinAfterExport)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \

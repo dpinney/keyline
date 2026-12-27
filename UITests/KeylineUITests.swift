@@ -50,37 +50,24 @@ final class KeylineUITests: XCTestCase {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
-        @MainActor func tapSettingsButton(_ identifier: String) {
-            let button = app.buttons[identifier]
-            XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
-            button.tap()
-        }
-        @MainActor func openSettings() {
-            app.launch()
-            let settings = app.buttons["Sources and settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 25))
-            settings.tap()
-            XCTAssertTrue(app.staticTexts["Keyline settings"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
-        }
-        openSettings()
+        launchSettings(app)
         capture("Keyline-iPhone-Settings")
-        tapSettingsButton("settings-bookmarks")
+        tapButton("settings-bookmarks", in: app)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Bookmarks")
-        tapSettingsButton("settings-back")
-        tapSettingsButton("settings-personal")
+        tapButton("settings-back", in: app)
+        tapButton("settings-personal", in: app)
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
         }
         capture("Keyline-iPhone-Apple-Sources")
-        tapSettingsButton("settings-back")
-        tapSettingsButton("settings-files")
+        tapButton("settings-back", in: app)
+        tapButton("settings-files", in: app)
         XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Add Folder"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Pin Files"].waitForExistence(timeout: 8))
-        tapSettingsButton("settings-back")
-        tapSettingsButton("settings-drive")
+        tapButton("settings-back", in: app)
+        tapButton("settings-drive", in: app)
         // Exercise the same editor on a preconfigured build. Never start
         // Google authorization or submit real credentials from CI.
         let change = app.buttons["Change client ID"]
@@ -103,36 +90,36 @@ final class KeylineUITests: XCTestCase {
         let signIn = app.buttons["Sign in with Google"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         app.terminate()
-        openSettings()
-        tapSettingsButton("settings-drive")
+        launchSettings(app)
+        tapButton("settings-drive", in: app)
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         let remove = app.buttons["Remove saved client ID"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-        tapSettingsButton("settings-back")
-        tapSettingsButton("settings-mail")
+        tapButton("settings-back", in: app)
+        tapButton("settings-mail", in: app)
         XCTAssertTrue(app.buttons["Connect iCloud Mail…"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.secureTextFields["App-specific password"].exists)
         capture("Keyline-iPhone-Mail")
-        tapSettingsButton("Connect iCloud Mail…")
+        tapButton("Connect iCloud Mail…", in: app)
         XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
         capture("Keyline-iPhone-iCloud-Mail")
-        tapSettingsButton("Cancel")
+        tapButton("Cancel", in: app)
         XCTAssertTrue(app.secureTextFields["App-specific password"].waitForNonExistence(timeout: 5))
-        tapSettingsButton("Connect Fastmail…")
+        tapButton("Connect Fastmail…", in: app)
         XCTAssertTrue(app.secureTextFields["Fastmail API token"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
         capture("Keyline-iPhone-Fastmail")
-        tapSettingsButton("settings-back")
+        tapButton("settings-back", in: app)
         let sync = app.buttons["settings-sync"]
         if !sync.exists || !sync.isHittable { app.swipeUp() }
-        tapSettingsButton("settings-sync")
+        tapButton("settings-sync", in: app)
         XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
         capture("Keyline-iPhone-Sync")
-        tapSettingsButton("Done")
+        tapButton("Done", in: app)
         // Exercise the launcher entry point on the unconfigured distribution.
         if !preconfigured {
             let setup = app.buttons["Set up Google Drive"]
@@ -309,6 +296,90 @@ final class KeylineUITests: XCTestCase {
         #else
         throw XCTSkip("Use a disposable simulator for the file fixtures.")
         #endif
+    }
+
+    @MainActor
+    func testSystemFilesPinAfterExport() throws {
+        #if targetEnvironment(simulator)
+        // Only save synthetic data on a disposable simulator created by the test script.
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-") == true else {
+            throw XCTSkip("Use script/smoke_ios.sh to create an isolated Files library.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        launchSettings(app)
+        let general = app.buttons["settings-general"]
+        if !general.exists || !general.isHittable { app.swipeUp() }
+        tapButton("settings-general", in: app)
+        tapButton("Export learning", in: app)
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
+        let local = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "On My iPhone", "On My iPhone")
+        ).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 8), app.debugDescription)
+        capture("Keyline-iPhone-Files-Export")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+
+        launchSettings(app)
+        tapButton("settings-files", in: app)
+        tapButton("Pin Files", in: app)
+        let exported = NSPredicate(format: "label BEGINSWITH %@", "Keyline-Learning")
+        let file = app.descendants(matching: .any).matching(exported).firstMatch
+        if !file.waitForExistence(timeout: 4), app.tabBars.buttons["Browse"].exists {
+            app.tabBars.buttons["Browse"].tap()
+            if !file.waitForExistence(timeout: 2), local.exists { local.tap() }
+        }
+        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        file.tap()
+        capture("Keyline-iPhone-Files-Picker")
+        tapButton("Open", in: app)
+        let forget = app.buttons["Forget Keyline-Learning.json"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+
+        // The new process has to reopen the document through its saved bookmark.
+        // "preferences" is a key in the JSON, never part of the filename.
+        app.launch()
+        tapButton("Files", in: app)
+        let document = app.buttons["Keyline-Learning.json"]
+        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription)
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("preferences")
+        XCTAssertTrue(document.waitForNonExistence(timeout: 5))
+        tapButton("Full Text", in: app)
+        XCTAssertTrue(document.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Keyline-iPhone-Files-Restored")
+        tapButton("Sources and settings", in: app)
+        tapButton("Forget Keyline-Learning.json", in: app)
+        XCTAssertTrue(forget.waitForNonExistence(timeout: 10))
+        tapButton("Done", in: app)
+        XCTAssertTrue(document.waitForNonExistence(timeout: 10))
+        #else
+        throw XCTSkip("Use a disposable iPhone simulator for the local export.")
+        #endif
+    }
+
+    @MainActor
+    private func launchSettings(_ app: XCUIApplication) {
+        app.launch()
+        let settings = app.buttons["Sources and settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 25))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Keyline settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func tapButton(_ identifier: String, in app: XCUIApplication,
+                           file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[identifier]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        button.tap()
     }
 
     @MainActor
