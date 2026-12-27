@@ -140,7 +140,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         guard let id = request, let message = note.object as? String, message.hasPrefix(id + "/") else { return }
         switch message.dropFirst(id.count + 1) {
         case "quit":
-            if mode == "manual" || (mode == "auto" && automaticUpdates && inactive && hiddenSince != nil) {
+            if mode == "manual" || mode == "setup" || (mode == "auto" && automaticUpdates && inactive && hiddenSince != nil) {
                 NSApp.terminate(nil)
             } else {
                 finishCheck(id, "Update deferred until the launcher is hidden.", success: false)
@@ -149,6 +149,8 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             finishCheck(id, "Up to date. Checked " + Date.now.formatted(date: .abbreviated, time: .shortened) + ".", success: true)
         case "login":
             finishCheck(id, "Connect GitHub access to check this private repository.", success: true)
+        case "connected":
+            finishCheck(id, "GitHub connected. Automatic updates can now use this account.", success: false)
         case "later":
             finishCheck(id, "Update postponed. Check again when you’re ready.", success: true)
         case "blocked":

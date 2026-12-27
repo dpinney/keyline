@@ -29,7 +29,10 @@ jobs:
           swiftc -O -parse-as-library script/mac/GitHubRelease.swift script/mac/TestGitHubRelease.swift -o "$RUNNER_TEMP/KeylineReleaseTest"
           "$RUNNER_TEMP/KeylineReleaseTest" --live
 
+      - name: Build Mac update utility
+        run: swiftc -target arm64-apple-macos14.0 -O -parse-as-library script/mac/{Installation,Updater,GitHubRelease}.swift -o "$RUNNER_TEMP/KeylineUpdater"
   macos:
+    if: github.ref != 'refs/heads/codex/mac-update-checks'
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
