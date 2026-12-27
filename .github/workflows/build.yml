@@ -147,7 +147,11 @@ jobs:
           if-no-files-found: error
 
   ios:
-    name: iPhone Release build and UI tests
+    name: iPhone UI tests (${{ matrix.profile }})
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [large, compact]
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -157,6 +161,7 @@ jobs:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
         run: bash script/configure_google.sh
       - name: Build for iPhone (unsigned)
+        if: matrix.profile == 'large'
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme Keyline -configuration Release \
@@ -165,6 +170,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
             CODE_SIGNING_ALLOWED=NO build
       - name: Verify the iPhone archive
+        if: matrix.profile == 'large'
         run: |
           app="$RUNNER_TEMP/Keyline-iOS/Build/Products/Release-iphoneos/Keyline.app"
           archive="$RUNNER_TEMP/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip"
@@ -180,14 +186,29 @@ jobs:
           shasum -a 256 "$archive"
           echo "The iPhone Release bundle is unsigned. Installation requires Apple signing." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the unsigned iPhone build for inspection
+        if: matrix.profile == 'large'
         uses: actions/upload-artifact@v7
         with:
           path: ${{ runner.temp }}/Keyline-iphoneos-arm64-UNSIGNED-not-installable.zip
           archive: false
           if-no-files-found: error
-      - name: Test on large and compact iPhone simulators
-        id: smoke
+      - name: Compile the UI test runner for iPhoneOS (unsigned)
+        if: matrix.profile == 'large'
+        run: |
+          xcodebuild -quiet -project Keyline.xcodeproj \
+            -scheme KeylinePhoneTests -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
+            CODE_SIGNING_ALLOWED=NO build-for-testing
+          products="$RUNNER_TEMP/Keyline-iOS/Build/Products/Release-iphoneos"
+          runner=$(find "$products" -path '*/KeylineUITests.xctest/KeylineUITests' -type f -print -quit)
+          test -n "$runner"
+          lipo "$runner" -verify_arch arm64
+      - name: Test on an iPhone simulator
         timeout-minutes: 16
+        env:
+          KEYLINE_PHONE_PROFILE: ${{ matrix.profile }}
         run: |
           bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
           bash script/configure_google.sh --verify "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist"
@@ -195,7 +216,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: Keyline-iPhone-Simulator
+          name: Keyline-iPhone-Simulator-${{ matrix.profile }}
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 

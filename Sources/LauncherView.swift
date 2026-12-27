@@ -967,7 +967,13 @@ struct LauncherView: View {
             } else if model.folderBusy && model.hasFileGrants {
                 Text(model.showingCachedFiles ? "Searching saved titles · Refreshing…" : "Refreshing Files…")
                     .foregroundStyle(.secondary)
-            } else if let message = model.driveMessage, model.source != .drive || model.account != nil {
+            } else if model.driveOffline, model.source == nil || model.source == .drive || model.source == .files {
+                Button("Drive offline · Retry") { Task { await model.refreshDrive() } }
+                    .buttonStyle(.plain)
+                    .disabled(model.driveBusy)
+                    .help(model.driveMessage ?? "")
+                    .foregroundStyle(accent)
+            } else if !model.driveOffline, let message = model.driveMessage, model.source != .drive || model.account != nil {
                 Button("Drive needs attention") { settings(.drive) }
                     .buttonStyle(.plain)
                     .help(message)

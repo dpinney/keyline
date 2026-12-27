@@ -269,6 +269,25 @@ private final class SignInBrowser: NSObject, ASWebAuthenticationPresentationCont
     }
 }
 
+#if DEBUG && os(iOS) && targetEnvironment(simulator)
+extension GoogleAuth {
+    // An in-memory sign-in for the disposable simulator. Do not read or
+    // write a Google credential in the simulator's Keychain.
+    static func simulatedDrive(permissionID: String) -> GoogleAuth {
+        let defaults = UserDefaults(suiteName: "org.pinney.keyline.drive-fixture")!
+        let account = Account(id: "drive:" + permissionID, email: "fixture@example.invalid")
+        let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8), bundleID: "")
+        let id = UUID()
+        defaults.setVolatileDomain([sessionKey: id.uuidString], forName: UserDefaults.argumentDomain)
+        let auth = GoogleAuth(defaults: defaults)
+        auth.imported = client
+        auth.credential = DriveCredential(id: id, account: account, clientID: client.id, refresh: "")
+        auth.bearer = ("fixture", .distantFuture)
+        return auth
+    }
+}
+#endif
+
 private struct DriveCredential: Codable, Sendable {
     let id: UUID
     let account: GoogleAuth.Account

@@ -790,7 +790,13 @@ struct LauncherSettings: View {
                     Task { await model.refreshDrive(force: true) }
                 }
                 .disabled(model.driveBusy)
-                if model.driveMessage != nil || model.googleWarning != nil {
+                if model.driveOffline {
+                    Button("Retry Drive sync", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshDrive() }
+                    }
+                    .disabled(model.driveBusy)
+                }
+                if (model.driveMessage != nil && !model.driveOffline) || model.googleWarning != nil {
                     Button("Reconnect Google Drive", systemImage: "person.crop.circle") {
                         Task { await model.connectDrive() }
                     }

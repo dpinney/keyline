@@ -1,6 +1,47 @@
 import XCTest
 
 final class KeylineUITests: XCTestCase {
+    // This test needs no fixtures, credentials or simulator-only code. Run it
+    // against the Release app as well, including when built for iPhoneOS.
+    @MainActor
+    func testSearchLinkReturnsToTitleSearch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let files = app.buttons["Files"]
+        XCTAssertTrue(files.waitForExistence(timeout: 25))
+        files.tap()
+        let mode = app.buttons["Full Text"]
+        mode.tap()
+        XCTAssertTrue(files.isSelected)
+        XCTAssertEqual(mode.value as? String, "On")
+        app.buttons["Sources and settings"].tap()
+        XCTAssertTrue(app.buttons["settings-files"].waitForExistence(timeout: 8))
+
+        let url = try XCTUnwrap(URL(string: "keyline://search?q=Caf%C3%A9%20%26%20Tea"))
+        app.open(url)
+        XCTAssertTrue(app.buttons["settings-files"].waitForNonExistence(timeout: 10))
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Café & Tea")
+        XCTAssertTrue(app.buttons["All"].isSelected)
+        XCTAssertEqual(mode.value as? String, "Off")
+        // Incoming links should leave the field ready for the next keystroke.
+        field.typeText(" 42")
+        XCTAssertEqual(field.value as? String, "Café & Tea 42")
+        #if targetEnvironment(simulator)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["Launcher actions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Clear search"].isHittable)
+        XCTAssertTrue(mode.isHittable)
+        capture("Keyline-iPhone-Landscape")
+        #endif
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(app.buttons["Clear search"].waitForNonExistence(timeout: 5))
+    }
+
     @MainActor
     func testAccountSetupAndRelaunch() throws {
         #if targetEnvironment(simulator)
@@ -136,6 +177,63 @@ final class KeylineUITests: XCTestCase {
     }
 
     @MainActor
+    func testDriveTitlesSurviveOfflineLaunch() throws {
+        #if DEBUG && targetEnvironment(simulator)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        @MainActor func launchDrive(_ scenario: String) {
+            app.launchEnvironment["KEYLINE_UI_DRIVE"] = scenario
+            app.launch()
+            let drive = app.buttons["Google Drive"]
+            XCTAssertTrue(drive.waitForExistence(timeout: 25), app.debugDescription)
+            drive.tap()
+        }
+
+        let field = app.textFields.firstMatch
+        let budget = app.buttons["Juniper Budget"]
+        let renamed = app.buttons["Juniper Forecast"]
+        let retry = app.buttons["Drive offline · Retry"]
+        launchDrive("online")
+        XCTAssertTrue(budget.waitForExistence(timeout: 15), app.debugDescription)
+        field.tap()
+        field.typeText("nebulamint")
+        XCTAssertTrue(budget.waitForNonExistence(timeout: 5))
+        app.buttons["Full Text"].tap()
+        XCTAssertTrue(budget.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Keyline-iPhone-Drive-Full-Text")
+        app.terminate()
+
+        // A new process must find the saved index before networking works.
+        launchDrive("offline")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), app.debugDescription)
+        field.tap()
+        field.typeText("juniper")
+        XCTAssertTrue(budget.waitForExistence(timeout: 10))
+        XCTAssertTrue(budget.isHittable)
+        capture("Keyline-iPhone-Drive-Offline")
+        retry.tap()
+        // Only the incremental changes feed contains the renamed document.
+        XCTAssertTrue(renamed.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(budget.exists)
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(field.value as? String, "juniper")
+        capture("Keyline-iPhone-Drive-Recovered")
+        app.terminate()
+
+        // Neither title should be visible to a different account while offline.
+        launchDrive("other")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), app.debugDescription)
+        field.tap()
+        field.typeText("juniper")
+        XCTAssertFalse(budget.exists)
+        XCTAssertFalse(renamed.exists)
+        #else
+        throw XCTSkip("The in-memory Google account requires a Debug simulator.")
+        #endif
+    }
+
+    @MainActor
     func testFileLaunchAndColdSearchLink() throws {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
@@ -164,6 +262,19 @@ final class KeylineUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "aster report")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
         capture("Keyline-iPhone-Simulator-search")
+        app.buttons["Send Aster Report.txt"].tap()
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Copy path"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Share"].exists)
+        field.typeText("1tht")
+        XCTAssertTrue(app.buttons["1THT"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Copy path"].exists)
+        capture("Keyline-iPhone-Send")
+        cancel.tap()
+        XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "aster report")
+        XCTAssertTrue(app.buttons["Aster Report.txt"].isSelected)
         // Check the touch UI rather than only calling the search model.
         app.buttons["Clear search"].tap()
         XCTAssertTrue(app.buttons["Quick Look for Meeting notes.txt"].waitForExistence(timeout: 10))

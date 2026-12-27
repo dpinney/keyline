@@ -39,7 +39,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 derived="${KEYLINE_DERIVED_DATA:-$root/DerivedData/iPhone}"
 app="$derived/Build/Products/Debug-iphoneos/Keyline.app"
 build=(xcodebuild -quiet -project "$root/Keyline.xcodeproj" -scheme Keyline
-       -configuration Debug -derivedDataPath "$derived")
+       -configuration Debug -onlyUsePackageVersionsFromResolvedFile -derivedDataPath "$derived")
 
 step "Finding your iPhone"
 selection=$(python3 - "$requested" "$team" "${build[@]}" <<'PY'
