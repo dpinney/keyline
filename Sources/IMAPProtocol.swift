@@ -401,8 +401,8 @@ struct IMAPMailResults: Sendable {
             for folder in folders {
                 try Task.checkCancellation()
                 do {
-                    let items = try await readFolder(folder, accountID: accountID, search: search, command: command)
-                    batches.append(items)
+                    let batch = try await readFolder(folder, accountID: accountID, search: search, command: command)
+                    batches.append(batch)
                     unavailable.removeAll { $0 == folder.role }
                 } catch MailSourceError.commandRejected {
                     // A tagged NO/BAD ends this command. The next folder
@@ -422,8 +422,8 @@ struct IMAPMailResults: Sendable {
         let warning = unavailable.isEmpty ? nil :
             "iCloud Mail could not search " + unavailable.map(\.rawValue).joined(separator: " and ") + "."
         var links = Set<URL>()
-        let unique = batches.map { rows in
-            rows.filter { item in
+        let unique = batches.map { batch in
+            batch.items.filter { item in
                 guard let url = item.url else { return true }
                 return links.insert(url).inserted
             }
@@ -442,32 +442,37 @@ struct IMAPMailResults: Sendable {
                 hits.append(rows[offset])
             }
         }
-        return Self(items: hits, coverageWarning: warning, partial: warning != nil)
+        return Self(items: hits, coverageWarning: warning, partial: warning != nil || batches.contains { $0.partial })
     }
 
     private static func readFolder(
         _ mailbox: IMAPMailbox, accountID: String, search: IMAPWire.SearchCommand?, command: Command
-    ) async throws -> [SearchItem] {
+    ) async throws -> (items: [SearchItem], partial: Bool) {
         let name = mailbox == .inbox ? "INBOX" : try IMAPWire.quote(mailbox.name)
         let selected = try await command("EXAMINE " + name, nil)
         guard let count = selected.compactMap(\.exists).last,
               let validity = selected.compactMap(\.uidValidity).last, validity > 0
         else { throw MailSourceError.unexpectedResponse }
-        guard count > 0 else { return [] }
+        guard count > 0 else { return ([], false) }
 
         let uidSet: String
         let includesUID: (UInt32) -> Bool
         let limit: Int
+        let matchedCount: Int?
         if let search {
-            // Fetch one extra to distinguish a complete page from a truncated one.
+            // Keep one extra header for deduplication. Look one UID beyond
+            // that fetch so duplicates cannot hide an incomplete search.
             limit = searchLimit + 1
             let replies = try await command(search.command, search.literal)
-            let matches = try replies.compactMap { try $0.searchUIDs(limit: limit) }
-            guard matches.count == 1, let uids = matches.first else { throw MailSourceError.unexpectedResponse }
-            guard !uids.isEmpty else { return [] }
+            let matches = try replies.compactMap { try $0.searchUIDs(limit: limit + 1) }
+            guard matches.count == 1, let found = matches.first else { throw MailSourceError.unexpectedResponse }
+            guard !found.isEmpty else { return ([], false) }
+            matchedCount = found.count
+            let uids = found.prefix(limit)
             uidSet = uids.map(String.init).joined(separator: ",")
             includesUID = Set(uids).contains
         } else {
+            matchedCount = nil
             limit = indexLimit
             // UIDNEXT is not a count. Deleted messages can leave gaps.
             let first = count - min(count, UInt32(limit)) + 1
@@ -489,7 +494,8 @@ struct IMAPMailResults: Sendable {
             items[uid] = IMAPHeader(header).searchItem(accountID: accountID, uidValidity: validity, uid: uid,
                                                       mailbox: mailbox)
         }
-        return items.keys.sorted(by: >).prefix(limit).compactMap { items[$0] }
+        let rows = items.keys.sorted(by: >).prefix(limit).compactMap { items[$0] }
+        return (rows, matchedCount.map { rows.count < $0 } ?? false)
     }
 }
 

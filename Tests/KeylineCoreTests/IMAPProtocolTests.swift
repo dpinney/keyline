@@ -193,6 +193,44 @@ final class IMAPProtocolTests: XCTestCase {
         XCTAssertEqual(result.items.last?.title, "3-81")
     }
 
+    func testSearchReportsTruncationEvenWhenDuplicateHeadersHideTheCutoff() async throws {
+        // One Inbox message has two copies. With 61 matches all distinct
+        // messages fit. With 62 matches the oldest UID is beyond the fetch.
+        for count in [60, 61, 62] {
+            let search = try IMAPWire.textSearch("report")
+            let result = try await IMAPMailResults.read(accountID: "example", search: search) { command, _ in
+                if command == "EXAMINE INBOX" { return try self.selected(count) }
+                if command.hasPrefix("LIST ") { return try self.replies("* LIST () NIL Sent\r\n* LIST () NIL Archive") }
+                if command.hasPrefix("EXAMINE ") { return try self.selected(0) }
+                if command == search.command { return try self.replies("* ESEARCH UID ALL 1:\(count)") }
+                let start = max(1, count - IMAPMailResults.searchLimit)
+                let ids = (start...count).reversed().map(String.init).joined(separator: ",")
+                XCTAssertTrue(command.hasPrefix("UID FETCH \(ids) ("))
+                return try (start...count).map { uid in
+                    try self.message(uid, id: uid == 10 ? "11" : "\(uid)", subject: "Report")
+                }
+            }
+            XCTAssertEqual(result.items.count, min(count - 1, 60))
+            XCTAssertEqual(result.partial, count == 62)
+            XCTAssertNil(result.coverageWarning)
+        }
+    }
+
+    func testSearchReportsMissingHeadersWithoutDiscardingOtherHits() async throws {
+        let search = try IMAPWire.textSearch("report")
+        let result = try await IMAPMailResults.read(accountID: "example", search: search) { command, _ in
+            if command == "EXAMINE INBOX" { return try self.selected(0) }
+            if command.hasPrefix("LIST ") { return try self.replies("* LIST () NIL Sent\r\n* LIST () NIL Archive") }
+            if command == #"EXAMINE "Sent""# { return try self.selected(0) }
+            if command == #"EXAMINE "Archive""# { return try self.selected(2) }
+            if command == search.command { return try self.replies("* SEARCH 18 42") }
+            XCTAssertTrue(command.hasPrefix("UID FETCH 42,18 ("))
+            return try [self.message(18, id: "found", subject: "Report")]
+        }
+        XCTAssertEqual(result.items.map(\.title), ["Report"])
+        XCTAssertTrue(result.partial)
+    }
+
     func testRejectedSentKeepsArchiveAndReportsPartialCoverage() async throws {
         let result = try await IMAPMailResults.read(accountID: "example", search: IMAPWire.textSearch("guide")) {
             command, _ in
