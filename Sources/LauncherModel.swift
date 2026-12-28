@@ -406,8 +406,8 @@ final class LauncherModel: ObservableObject {
             guard let position = results.firstIndex(where: { $0.id == selectedID }) else { return "Choose a destination" }
             return results.count == 1 ? "1 match" : "\(position + 1) of \(results.count)"
         }
-        if send.actions["send:people"] != nil { return "Type an action or name" }
-        return "Type to filter"
+        if send.actions["send:people"] != nil { return "Action, name or time" }
+        return "Try tomorrow at 9"
     }
 
     func hasNextStep(_ item: SearchItem) -> Bool {
@@ -1849,7 +1849,7 @@ final class LauncherModel: ObservableObject {
                         actionError = DestinationFailure.unavailable.localizedDescription
                         return
                     }
-                    planDraft = PlanDraft(kind: kind, input: send.input)
+                    planDraft = PlanDraft(kind: kind, input: send.input, start: proposedStart)
                     return
                 case .handoff:
                     try await offerToPeer(send.origin)
@@ -2566,7 +2566,10 @@ final class LauncherModel: ObservableObject {
         return rows
     }
 
+    private var proposedStart: Date?
+
     private func rank(retaining previous: String? = nil) {
+        proposedStart = nil
         switch page {
         case .search:
             #if os(macOS)
@@ -2589,8 +2592,21 @@ final class LauncherModel: ObservableObject {
         case .folders(_, let contents, let browserIndex, _, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
             results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
-        case .send(_, let shortcuts, let sendIndex):
-            results = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : shortcuts
+        case .send(let send, let shortcuts, let sendIndex):
+            var rows = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : shortcuts
+            if hasQuery, send.step == nil, let date = PlanTime.parse(query) {
+                let plans = shortcuts.filter { row in
+                    if case .plan = send.actions[row.id] { return true }
+                    return false
+                }.map { row in
+                    SearchItem(id: row.id, title: row.title, detail: date.formatted(date: .abbreviated, time: .shortened),
+                               url: nil, source: row.source, icon: row.icon)
+                }
+                proposedStart = date
+                let ids = Set(plans.map(\.id))
+                rows = plans + rows.filter { !ids.contains($0.id) }
+            }
+            results = rows
         }
         var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         #if os(macOS)

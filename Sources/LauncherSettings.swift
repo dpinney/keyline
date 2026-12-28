@@ -1466,13 +1466,13 @@ private struct UpdateSettings: View {
         }
         if launcher.canUpdate {
             Section {
-                Button("GitHub access…") { launcher.checkForUpdate("account") }
+                Button("Remove old update token…") { launcher.checkForUpdate("account") }
                     .disabled(launcher.checkingUpdate)
                 Link("Download Mac installer", destination: URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
             } header: {
-                Text("Private releases")
+                Text("Verified releases")
             } footer: {
-                Text("Keyline needs read access to its GitHub releases. For a manual update, quit Keyline and run the installer over your existing copy.")
+                Text("Updates verify the public build and download. No GitHub login is needed. For a manual update, quit Keyline and run the installer over your existing copy.")
             }
         }
     }

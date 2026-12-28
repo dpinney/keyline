@@ -594,7 +594,7 @@ struct SearchIndex: Sendable {
         // Never autocorrect initials, version numbers, dates or literal symbols.
         // One typo in one word can introduce at most one missing mask bit.
         let eligible: [Bool] = words.count <= 6 && compact.count <= 64 ? words.map { word in
-            (5...32).contains(word.count) && word.allSatisfy { (97...122).contains($0) }
+            (4...32).contains(word.count) && word.allSatisfy { (97...122).contains($0) }
         } : []
         let canCorrect = eligible.contains(true)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
@@ -621,7 +621,9 @@ struct SearchIndex: Sendable {
                 match = titleMatch
             } else if !indexedTitleIDs.isEmpty, indexedTitleIDs.contains(entry.item.id) {
                 match = (.indexedTitle, 0)
-            } else if canCorrect, (queryMask & ~entry.titleMask).nonzeroBitCount <= 1,
+            } else if canCorrect,
+                      (limit > 128 || results.count < limit || results.last!.tier.rawValue <= MatchTier.correction.rawValue),
+                      (queryMask & ~entry.titleMask).nonzeroBitCount <= 1,
                       let quality = Self.correction(entry, words: words, eligible: eligible, length: compact.count) {
                 match = (.correction, quality)
             } else if includeKeywords, let keywordMatch = Self.matchKeyword(entry, compact: compact) {
@@ -785,6 +787,12 @@ struct SearchIndex: Sendable {
         guard abs(count - query.count) <= 1, (97...122).contains(title[start]) else { return false }
         var i = 0
         while i < min(count, query.count), title[start + i] == query[i] { i += 1 }
+        // Four-letter words allow only an adjacent swap, never a loose
+        // substitution or deletion that would swamp short abbreviations.
+        if query.count == 4 {
+            guard count == 4, i + 1 < 4, title[start + i] == query[i + 1],
+                  title[start + i + 1] == query[i] else { return false }
+        }
         var q = i, t = i
         if count == query.count {
             guard i < count else { return false }
@@ -962,7 +970,7 @@ struct LauncherRanking {
         retaining id: String? = nil,
         visible: ([SearchItem]) -> [SearchItem] = { $0 }
     ) -> [SearchItem] {
-        let key = Key(text: query, source: source, fullText: fullText)
+        let key = Key(text: query.trimmingCharacters(in: .whitespacesAndNewlines), source: source, fullText: fullText)
         let base: [SearchItem]
         if let position = recent.lastIndex(where: { $0.key == key }) {
             base = recent[position].rows

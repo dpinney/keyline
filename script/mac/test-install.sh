@@ -31,22 +31,22 @@ archive="$1"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 ditto -x -k "$archive" "$root/candidate"
 next="$(version "$root/candidate/Keyline.app")"
-baseline=0.9.0
+baseline=0.9.1
 old="$baseline"
 # Until the next version is chosen, only the disposable base's version
 # fields change. Exercise the published launcher and updater either way.
-if [[ "$next" == "$baseline" ]]; then old=0.8.2; fi
+if [[ "$next" == "$baseline" ]]; then old=0.9.0; fi
 previous="$RUNNER_TEMP/Keyline-$baseline.zip"
 scripts=script/mac
 if [[ -f "$previous" ]]; then
-    [[ "$(digest "$previous")" == 27a6fc16180b81417ff3d5970caca8f1da62191af4a56cfbffd41066846fac33 ]] || fail "Wrong baseline."
+    [[ "$(digest "$previous")" == d109f2651dd6743b3868bba4c231c52f644634bf6e8d33bcf78fb7ee21df215c ]] || fail "Wrong baseline."
     ditto -x -k "$previous" "$root/base"
     verify "$root/base/Keyline.app" org.pinney.keyline Keyline
     [[ "$(version "$root/base/Keyline.app")" == "$baseline" ]]
     scripts="$root/previous-sources"
     mkdir "$scripts"
     for name in Installation.swift Updater.swift GitHubRelease.swift; do
-        git show "64ef70bfc886de349c4ce4f22e957d359bc0a9ef:script/mac/$name" > "$scripts/$name"
+        git show "0611ae1bfd7bb02b1ed124f6376a98f2d90fff9c:script/mac/$name" > "$scripts/$name"
     done
     echo "Rehearsing $old → $next with published $baseline launcher and updater code."
 else
@@ -72,7 +72,12 @@ def replace_once(before, after):
     if raw.count(before) != 1:
         raise ValueError("Unexpected update helper source: " + before)
     raw = raw.replace(before, after)
-replace_once('token: UpdateAccess.load(silent: automatic)',
+parameter = 'token: UpdateAccess.load(silent: automatic)'
+if parameter not in raw:
+    parameter = 'GitHubRelease.check(current: Installation.version)'
+    replace_once(parameter, parameter[:-1] + ', fixtureInput)')
+    parameter = 'fixtureInput'
+replace_once(parameter,
     'fetch: TestGitHubRelease.rehearsal(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
     + ', archive: try Data(contentsOf: URL(fileURLWithPath: ' + json.dumps(archive) + ')))')
 replace_once('let app = NSApplication.shared',

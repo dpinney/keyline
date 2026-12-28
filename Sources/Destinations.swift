@@ -285,3 +285,51 @@ struct DestinationCatalog: Sendable {
         primary = main
     }
 }
+
+/// Parse only a complete, explicit day and time. No detector work on ordinary
+/// destination queries. Never infer a time from a number in someone's name.
+enum PlanTime {
+    static func parse(_ text: String, now: Date = .now, calendar: Calendar = .current) -> Date? {
+        guard text.utf8.count <= 64 else { return nil }
+        var parts = text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let day = parts.removeFirst()
+        let delta: Int
+        switch day {
+        case "today": delta = 0
+        case "tomorrow": delta = 1
+        default:
+            let names = ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"]
+            guard let index = names.firstIndex(where: { $0 == day || $0.prefix(3) == day }) else { return nil }
+            delta = (index + 8 - calendar.component(.weekday, from: now)) % 7
+        }
+        if parts.first == "at" { parts.removeFirst() }
+        guard parts.count == 1 || (parts.count == 2 && ["am","pm"].contains(parts[1])) else { return nil }
+        var clock = parts.joined()
+        if clock == "noon" { clock = "12:00" }
+        let am = clock.hasSuffix("am"), pm = clock.hasSuffix("pm")
+        if am || pm { clock.removeLast(2) }
+        let fields = clock.split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...2).contains(fields.count), fields.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+              fields[0].count <= 2, var hour = Int(fields[0]), hour < 24 else { return nil }
+        var minute = 0
+        if fields.count == 2 {
+            guard fields[1].count == 2, let value = Int(fields[1]), value < 60 else { return nil }
+            minute = value
+        }
+        if am || pm {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (pm ? 12 : 0)
+        }
+        func date(_ offset: Int) -> Date? {
+            guard let base = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now)),
+                  let result = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: base,
+                                             matchingPolicy: .strict),
+                  calendar.isDate(result, inSameDayAs: base) else { return nil }
+            return result
+        }
+        guard let result = date(delta) else { return nil }
+        if result > now { return result }
+        return day == "today" ? nil : date(delta + 7)
+    }
+}

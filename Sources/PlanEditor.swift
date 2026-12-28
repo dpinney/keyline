@@ -5,6 +5,7 @@ struct PlanDraft: Identifiable {
     let id = UUID()
     let kind: PlanningKind
     let input: ActionInput
+    var start: Date? = nil
 }
 
 /// Only creates a new record after review. Opening a destination never edits
@@ -31,7 +32,8 @@ struct PlanEditor: View {
         self.draft = draft
         self.saved = saved
         _title = State(initialValue: draft.kind == .event ? draft.input.defaultEventTitle : draft.input.title)
-        _timed = State(initialValue: draft.kind == .event)
+        _timed = State(initialValue: draft.kind == .event || draft.start != nil)
+        if let start = draft.start { _start = State(initialValue: start) }
     }
 
     private var isEvent: Bool { draft.kind == .event }

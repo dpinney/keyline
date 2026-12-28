@@ -160,8 +160,6 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             }
         case "ok":
             finishCheck(id, "Up to date. Checked " + Date.now.formatted(date: .abbreviated, time: .shortened) + ".", success: true)
-        case "login":
-            finishCheck(id, "Connect GitHub access to check this private repository.", success: true)
         case "locked":
             finishCheck(id, "The login Keychain was unavailable. Unlock it before the next check.",
                         retryAfter: MacUpdateSchedule.interrupted)
@@ -169,9 +167,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             // Dismissing account settings changes neither access nor the check schedule.
             request = nil
         case "forgotten":
-            finishCheck(id, "Saved token removed. Keyline can still use GitHub CLI.", success: false)
-        case "connected":
-            finishCheck(id, "GitHub connected. Automatic updates can now use this account.", success: false)
+            finishCheck(id, "No old update token remains on this Mac.", success: false)
         case "later":
             finishCheck(id, "Update postponed. Check again when you’re ready.", success: true)
         case "blocked":

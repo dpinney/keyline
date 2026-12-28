@@ -67,16 +67,6 @@ struct TestGitHubRelease {
         }, pause: { _ in })
         _ = try await GitHubRelease.check(current: "0.9.0", fetch: check)
         await metadata.expect(2)
-        for (body, outcome) in [
-            (#"{"status":"403","message":"API rate limit exceeded"}"#, GitHubRelease.Failure.rateLimit),
-            (#"{"status":403,"message":"You have exceeded a secondary rate limit."}"#, .rateLimit),
-            (#"{"status":"403","message":"Resource not accessible"}"#, .login),
-            (#"{"status":404}"#, .login), (#"{"status":429}"#, .rateLimit),
-            (#"{"status":503}"#, .interrupted), (#"{"status":"400"}"#, .response)
-        ] {
-            precondition(GitHubRelease.Client.cliFailure(1, body: Data(body.utf8)) == outcome)
-        }
-        precondition(GitHubRelease.Client.cliFailure(4, body: Data()) == .login)
         let attempts = Attempts()
         let fetch = GitHubRelease.retrying({ path, limit in
             if path == "releases/assets/99" {
@@ -106,7 +96,7 @@ struct TestGitHubRelease {
         let intact = try Data(contentsOf: destination)
         precondition(intact == existing)
         await attempts.expect(4)
-        for failure in [GitHubRelease.Failure.login, .rateLimit, .response, .archive, .storage, .build, .interrupted] {
+        for failure in [GitHubRelease.Failure.rateLimit, .response, .archive, .storage, .build, .interrupted] {
             let calls = Attempts()
             let alwaysFails = GitHubRelease.retrying({ _, _ in
                 _ = await calls.record()
@@ -170,17 +160,18 @@ struct TestGitHubRelease {
         for host in ["http://release-assets.githubusercontent.com", "https://example.com", "https://user@release-assets.githubusercontent.com"] {
             precondition(GitHubRelease.Client.redirect(from: source, to: URL(string: host)) == nil)
         }
-        print("Private release checks passed.")
+        print("Public release checks passed.")
         if CommandLine.arguments.contains("--live") {
-            guard let token = ProcessInfo.processInfo.environment["GH_TOKEN"],
-                  let live = try await GitHubRelease.check(current: "0.0.0", token: token)
-            else { fatalError("A read-only token and an existing release are required.") }
+            #if !REHEARSE_UPDATE
+            guard let live = try await GitHubRelease.check(current: "0.0.0")
+            else { fatalError("An existing release is required.") }
             let previous = dir.appendingPathComponent("Previous.zip")
             try await live.download(to: previous)
-            if live.version == "0.9.0", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
-                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.9.0.zip"))
+            if live.version == "0.9.1", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
+                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.9.1.zip"))
             }
             print("Verified Keyline \(live.version) from GitHub (\(live.size) bytes, SHA-256 \(live.sha256)).")
+            #endif
         }
     }
 #endif

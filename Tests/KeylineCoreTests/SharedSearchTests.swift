@@ -20,6 +20,26 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
     }
 
+    func testTimedDestinationsAndShortWordSwaps() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 14)))
+        func parse(_ text: String) -> Date? { PlanTime.parse(text, now: now, calendar: cal) }
+        let nine = try XCTUnwrap(parse("Tomorrow at 9"))
+        XCTAssertEqual(cal.component(.hour, from: nine), 9)
+        XCTAssertEqual(cal.component(.day, from: nine), 8)
+        XCTAssertEqual(parse("tomorrow 09:00 AM"), nine)
+        XCTAssertEqual(parse("Friday at noon"), parse("fri 12pm"))
+        XCTAssertEqual(cal.component(.day, from: try XCTUnwrap(parse("sat 9"))), 14)
+        for text in ["tomorrow 2:30", "today 12pm", "mon 25", "tomorrow", "Ana 3", "fri 2:75", "fri 13pm"] {
+            XCTAssertNil(parse(text), text)
+        }
+        let plan = item("file:a", "Plan")
+        let index = SearchIndex(items: [plan])
+        XCTAssertEqual(index.search("paln"), [plan])
+        XCTAssertTrue(index.search("plin").isEmpty)
+    }
+
     func testShortcutsAndTitleQualityOutrankBoundedCorrections() {
         let invoice = item("drive:inv", "Invoice 2026.pdf")
         let exact = item("drive:name", "Invocie")

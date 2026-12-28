@@ -1,9 +1,7 @@
 import AppKit
 import Security
-import LocalAuthentication
 
-// Keep private repository credentials separate from the launcher's accounts.
-// An existing GitHub CLI login is used in place, never copied into this item.
+// Cleanup only. Never read an old private-release credential.
 enum UpdateAccess {
     static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
@@ -11,37 +9,11 @@ enum UpdateAccess {
         kSecAttrAccount as String: "dpinney/keyline"
     ]
 
-    static func load(silent: Bool) throws -> String? {
-        var request = query
-        request[kSecReturnData as String] = true
-        if silent {
-            let context = LAContext()
-            context.interactionNotAllowed = true
-            request[kSecUseAuthenticationContext as String] = context
+    static func forget() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard [errSecSuccess, errSecItemNotFound].contains(status) else {
+            throw InstallError("Couldn’t remove the saved GitHub token.")
         }
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &value)
-        if status == errSecItemNotFound { return nil }
-        if silent && (status == errSecInteractionNotAllowed || status == errSecNotAvailable) {
-            throw InstallError("Unlock your login Keychain to check for updates.", .locked)
-        }
-        guard status == errSecSuccess, let data = value as? Data,
-              let token = String(data: data, encoding: .utf8) else { throw GitHubRelease.Failure.login }
-        return token
-    }
-
-    static func save(_ token: String?) throws {
-        guard let token else {
-            let status = SecItemDelete(query as CFDictionary)
-            guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw InstallError("Couldn’t remove the saved GitHub token.") }
-            return
-        }
-        let item = [kSecValueData as String: Data(token.utf8)]
-        var status = SecItemUpdate(query as CFDictionary, item as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(query.merging(item) { _, new in new } as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw InstallError("Couldn’t save the GitHub token in your login Keychain.") }
     }
 }
 
@@ -192,52 +164,18 @@ final class Updater: NSObject, NSApplicationDelegate {
         try await transaction.apply(version: version, installing: true, background: false) {}
     }
 
-    private func configure() async throws {
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
-        field.placeholderString = "Token or leave blank for GitHub CLI"
-        let link = URL(string: "https://github.com/settings/personal-access-tokens/new?name=Keyline%20Updates&target_name=dpinney&actions=read&contents=read&expires_in=365")!
-        let saved = (try? UpdateAccess.load(silent: false)) != nil
-        while true {
-            let choice = alert("GitHub access for updates",
-                "Use GitHub CLI or create a token for dpinney/keyline with read access to Contents and Actions. Keyline verifies the token before saving it in Keychain.\(saved ? " Connecting with GitHub CLI removes the saved token." : "")",
-                buttons: ["Connect", "Create Token…", "Cancel"] + (saved ? ["Forget Token"] : []), input: field)
-            switch choice {
-            case 0:
-                let token = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                showProgress("Verifying GitHub access…")
-                do {
-                    _ = try await GitHubRelease.check(current: Installation.version, token: token.isEmpty ? nil : token)
-                    try UpdateAccess.save(token.isEmpty ? nil : token)
-                    alert("GitHub connected", "Keyline can now check for updates. Choose Check for Updates to install a newer release now.")
-                    response("connected")
-                    return
-                } catch GitHubRelease.Failure.login {
-                    alert("GitHub access denied", "Verify the repository and both read permissions, or sign in with GitHub CLI.")
-                }
-            case 1:
-                // Reopen the secure dialog first so it won't take focus back from GitHub.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { NSWorkspace.shared.open(link) }
-            case 3:
-                try UpdateAccess.save(nil)
-                response("forgotten")
-                return
-            default:
-                response(mode == "account" ? "cancelled" : "login")
+    private func update() async throws {
+        if mode == "account" {
+            guard alert("Remove old update token?", "Updates no longer use GitHub credentials. This removes only the updater’s saved token from this Mac. You can revoke it separately on GitHub.", buttons: ["Remove", "Cancel"]) == 0 else {
+                response("cancelled")
                 return
             }
-        }
-    }
-
-    private func update() async throws {
-        if mode == "account" { try await configure(); return }
-        if mode == "manual" { showProgress("Checking GitHub…") }
-        let available: GitHubRelease?
-        do {
-            available = try await GitHubRelease.check(current: Installation.version, token: UpdateAccess.load(silent: automatic))
-        } catch GitHubRelease.Failure.login {
-            if automatic { response("login") } else { try await configure() }
+            try UpdateAccess.forget()
+            response("forgotten")
             return
         }
+        if mode == "manual" { showProgress("Checking for updates…") }
+        let available = try await GitHubRelease.check(current: Installation.version)
         guard let release = available else {
             if mode == "manual" { alert("Keyline is up to date", "You’re running Keyline \(Installation.version).") }
             response("ok")

@@ -5,10 +5,9 @@ import Foundation
 /// main-branch workflow identify the bytes we're prepared to sign.
 struct GitHubRelease: Sendable {
     enum Failure: String, LocalizedError {
-        case login, release, build, archive, response, rateLimit, interrupted, pending, storage
+        case release, build, archive, response, rateLimit, interrupted, pending, storage
         var errorDescription: String? {
             switch self {
-            case .login: return "Sign in with GitHub CLI or provide a token with read access to Contents and Actions for dpinney/keyline."
             case .release: return "GitHub returned an unexpected Keyline release."
             case .build: return "Couldn’t verify this release against a successful Keyline build. Try again after the build finishes."
             case .archive: return "The downloaded ZIP didn’t match the verified build."
@@ -91,14 +90,11 @@ struct GitHubRelease: Sendable {
         let artifacts: [Artifact]
     }
 
-    static func check(current: String, token: String?) async throws -> Self? {
+    static func check(current: String) async throws -> Self? {
         try await check(current: current, fetch: retrying { path, limit in
             let endpoint = "repos/\(repo)/\(path)"
             let accept = path.hasPrefix("releases/assets/") ? "application/octet-stream" : "application/vnd.github+json"
-            if let token {
-                return try await Client.request(endpoint, accept: accept, limit: limit, token: token)
-            }
-            return try await Client.cli(endpoint, accept: accept, limit: limit)
+            return try await Client.request(endpoint, accept: accept, limit: limit)
         })
     }
 
@@ -132,7 +128,7 @@ struct GitHubRelease: Sendable {
         let sha = String(digest.dropFirst(7))
         guard hex(sha, count: 64) else { throw Failure.release }
 
-        // Check Actions access at setup even if already running this release.
+        guard installed.lexicographicallyPrecedes(next) else { return nil }
         let path = "actions/runs/\(id)"
         let run: Run = try await metadata(path, .build)
         guard run.id == id, run.run_attempt > 0, run.head_sha == release.target_commitish,
@@ -145,7 +141,6 @@ struct GitHubRelease: Sendable {
             throw Failure.pending
         }
         guard run.status == "completed", run.conclusion == "success" else { throw Failure.build }
-        guard installed.lexicographicallyPrecedes(next) else { return nil }
 
         if version == "0.7.0" {
             // The last release without a durable digest in its successful job name.
@@ -189,8 +184,7 @@ struct GitHubRelease: Sendable {
             completionHandler(Self.redirect(from: response.url, to: request.url))
         }
 
-        static func request(_ endpoint: String, accept: String, limit: Int, token: String) async throws -> Data {
-            guard !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }) else { throw Failure.login }
+        static func request(_ endpoint: String, accept: String, limit: Int) async throws -> Data {
             let config = URLSessionConfiguration.ephemeral
             config.urlCache = nil
             config.urlCredentialStorage = nil
@@ -203,7 +197,6 @@ struct GitHubRelease: Sendable {
             let url = URL(string: "https://api.github.com/\(endpoint)")!
             var request = URLRequest(url: url)
             request.setValue("Keyline-Updater", forHTTPHeaderField: "User-Agent")
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue(accept, forHTTPHeaderField: "Accept")
             do {
                 let (bytes, response) = try await session.bytes(for: request)
@@ -214,7 +207,6 @@ struct GitHubRelease: Sendable {
                      http.value(forHTTPHeaderField: "Retry-After") != nil)) {
                     throw Failure.rateLimit
                 }
-                if [401, 403, 404].contains(http.statusCode), http.url == url { throw Failure.login }
                 if [408, 500, 502, 503, 504].contains(http.statusCode) ||
                     (http.statusCode == 403 && http.url != url) {
                     throw Failure.interrupted
@@ -233,62 +225,6 @@ struct GitHubRelease: Sendable {
                 throw Failure.interrupted
             }
               catch { throw Failure.response } // Never surface a signed download URL.
-        }
-
-        // GitHub can return a 403 for throttling. Asking for a replacement
-        // token in that case would interrupt a working login.
-        static func cliFailure(_ exit: Int32, body: Data) -> Failure {
-            let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-            let status = (fields?["status"] as? String) ?? (fields?["status"] as? NSNumber)?.stringValue
-            let message = (fields?["message"] as? String)?.lowercased()
-            if status == "429" || (status == "403" && message?.contains("rate limit") == true) { return .rateLimit }
-            if exit == 4 || ["401", "403", "404"].contains(status ?? "") { return .login }
-            if exit == 1 && (status == nil || ["408", "500", "502", "503", "504"].contains(status ?? "")) {
-                return .interrupted
-            }
-            return .response
-        }
-
-        // Let gh use its own login. Never ask it for the credential or inherit
-        // caller-provided tokens, debug, proxy, config, PATH or host overrides.
-        static func cli(_ endpoint: String, accept: String, limit: Int) async throws -> Data {
-            try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async {
-                    continuation.resume(with: Result {
-                        guard let binary = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first(where: {
-                            FileManager.default.isExecutableFile(atPath: $0)
-                        }) else { throw Failure.login }
-                        let process = Process()
-                        process.executableURL = URL(fileURLWithPath: binary)
-                        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-                        process.environment = [
-                            "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin",
-                            "GH_PAGER": "cat", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"
-                        ]
-                        process.arguments = ["api", "--hostname", "github.com", "-H", "Accept: \(accept)", endpoint]
-                        let output = Pipe()
-                        process.standardInput = FileHandle.nullDevice
-                        process.standardError = FileHandle.nullDevice
-                        process.standardOutput = output
-                        try process.run()
-                        DispatchQueue.global().asyncAfter(deadline: .now() + 120) { [weak process] in
-                            if let process, process.isRunning { process.terminate() }
-                        }
-                        defer { if process.isRunning { process.terminate() } }
-                        var data = Data()
-                        while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-                            guard data.count + chunk.count <= limit else { throw Failure.response }
-                            data.append(chunk)
-                        }
-                        process.waitUntilExit()
-                        guard process.terminationStatus == 0 else {
-                            if process.terminationReason == .uncaughtSignal { throw Failure.interrupted }
-                            throw cliFailure(process.terminationStatus, body: data)
-                        }
-                        return data
-                    })
-                }
-            }
         }
     }
 }
