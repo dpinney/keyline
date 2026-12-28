@@ -47,6 +47,35 @@ def required(name, pattern):
     return value
 
 
+def prepare_keychain_access(app, team, directory):
+    """Carry entitlements through Xcode export of a CODE_SIGNING_ALLOWED=NO archive.
+
+    Xcode reads requested entitlements from the archived signatures. These
+    temporary signatures use no identity. Xcode replaces them during export.
+    Only the host can read both groups, with its original group still first.
+    """
+    if not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise SystemExit("Invalid team for Keychain groups.")
+    host = f"{team}.org.pinney.keyline"
+    share = host + ".Share"
+    plugin = app / "PlugIns" / "KeylineShare.appex"
+    for bundle, groups in [(plugin, [share]), (app, [host, share])]:
+        entitlements = {
+            "application-identifier": groups[0],
+            "com.apple.developer.team-identifier": team,
+            "keychain-access-groups": groups,
+        }
+        path = directory / (bundle.name + ".plist")
+        path.write_bytes(plistlib.dumps(entitlements))
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
+                        "--entitlements", str(path), str(bundle)], check=True)
+        output = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(bundle)],
+                                check=True, stdout=subprocess.PIPE)
+        if plistlib.loads(output.stdout) != entitlements:
+            raise SystemExit("Unexpected Keychain permissions in the iPhone archive.")
+    print("Checked separate Keychain groups for Keyline and Share.")
+
+
 def upload(archive):
     require_dispatch()
     team = required("APPLE_TEAM_ID", r"[A-Z0-9]{10}")
@@ -60,6 +89,7 @@ def upload(archive):
 
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as work:
         directory = Path(work)
+        prepare_keychain_access(archive / "Products/Applications/Keyline.app", team, directory)
         key_path = directory / f"AuthKey_{key_id}.p8"
         with os.fdopen(os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
             stream.write(key + "\n")

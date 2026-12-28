@@ -119,6 +119,29 @@ struct SearchUsage: Codable, Equatable, Sendable {
         preferences[key] = makePreference(item, key: key, explicit: false)
     }
 
+    // A mistaken first open should be correctable without silently
+    // replacing an explicit abbreviation. Keep a single streak in memory,
+    // outside all persisted, exported and synchronized records.
+    struct Corrections {
+        private var candidate: (key: String, winner: String, alternative: String, count: Int)?
+
+        mutating func observe(_ item: SearchItem, query: String, source: SearchSource?,
+                              fullText: Bool, usage: inout SearchUsage) {
+            guard !fullText, query.utf8.count <= 64,
+                  let key = SearchUsage.preferenceKey(query, source: source, fullText: false),
+                  let saved = usage.preferences[key], !saved.explicit, saved.hasTarget,
+                  saved.itemID != item.id else { candidate = nil; return }
+            if let last = candidate, last.key == key, last.winner == saved.itemID, last.alternative == item.id {
+                if last.count == 2 {
+                    usage.forgetPreference(for: query, source: source, fullText: false)
+                    candidate = nil
+                } else { candidate?.count += 1 }
+            } else {
+                candidate = (key, saved.itemID, item.id, 1)
+            }
+        }
+    }
+
     mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil, fullText: Bool = false) {
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText) else { return }
         rememberSpotlightURL(item)

@@ -431,7 +431,7 @@ struct LauncherSettings: View {
                 .accessibilityIdentifier("settings-add-folder")
             Button("Pin Files", systemImage: "pin") { pick(.documents) }
                 .accessibilityIdentifier("settings-pin-files")
-            Button("Add a copy destination", systemImage: "folder.badge.gearshape") {
+            Button("Add a writable folder", systemImage: "folder.badge.gearshape") {
                 pick(.copyFolder)
             }
             if model.hasFileGrants {
@@ -452,7 +452,7 @@ struct LauncherSettings: View {
                         .help("Remove access in Keyline. The original stays in place.")
                     }
                 }
-                Text("Removing access leaves your files in place. To allow copies, add the folder as a copy destination.")
+                Text("Writable folders allow copies and confirmed moves. Removing access leaves your files in place.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !model.folderRoots.isEmpty {
                     Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))

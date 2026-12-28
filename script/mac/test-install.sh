@@ -73,13 +73,13 @@ def replace_once(before, after):
         raise ValueError("Unexpected update helper source: " + before)
     raw = raw.replace(before, after)
 parameter = 'token: UpdateAccess.load(silent: automatic)'
-if parameter not in raw:
-    parameter = 'GitHubRelease.check(current: Installation.version)'
-    replace_once(parameter, parameter[:-1] + ', fixtureInput)')
-    parameter = 'fixtureInput'
-replace_once(parameter,
-    'fetch: TestGitHubRelease.rehearsal(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
-    + ', archive: try Data(contentsOf: URL(fileURLWithPath: ' + json.dumps(archive) + ')))')
+fixture = ('fetch: TestGitHubRelease.rehearsal(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
+           + ', archive: try Data(contentsOf: URL(fileURLWithPath: ' + json.dumps(archive) + ')))')
+if parameter in raw:
+    replace_once(parameter, fixture)
+else:
+    call = 'GitHubRelease.check(current: Installation.version'
+    replace_once(call + ')', call + ', ' + fixture + ')')
 replace_once('let app = NSApplication.shared',
     'freopen(' + json.dumps(root + '/trace') + ', "a", stdout); setbuf(stdout, nil); dup2(1, 2)\n        let app = NSApplication.shared')
 replace_once('else if await requestedByLauncher() { try await update() }\n            } catch {',

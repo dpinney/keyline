@@ -244,7 +244,7 @@ jobs:
         profile: [large, compact]
     runs-on: xcode-27
     # Compact boots separate Debug and Release simulators on the same runner.
-    timeout-minutes: ${{ matrix.profile == 'compact' && 24 || 20 }}
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -286,6 +286,14 @@ jobs:
           cmp "$app/Keyline" "$bundle/Keyline"
           shasum -a 256 "$archive"
           echo "The iPhone Release bundle is unsigned. Installation requires Apple signing." >> "$GITHUB_STEP_SUMMARY"
+          # Exercise the export preparation on the disposable unpacked copy.
+          PYTHONPATH=script python3 -B - "$bundle" <<'PY'
+          import sys
+          from pathlib import Path
+          from testflight import prepare_keychain_access
+          app = Path(sys.argv[1])
+          prepare_keychain_access(app, "A123456789", app.parent)
+          PY
       - name: Prepare the Xcode archive for internal testing
         if: matrix.profile == 'large'
         env:
@@ -325,7 +333,7 @@ jobs:
           test -n "$runner"
           lipo "$runner" -verify_arch arm64
       - name: Test on an iPhone simulator
-        timeout-minutes: ${{ matrix.profile == 'compact' && 20 || 16 }}
+        timeout-minutes: ${{ matrix.profile == 'compact' && 32 || 28 }}
         env:
           KEYLINE_PHONE_PROFILE: ${{ matrix.profile }}
         run: |

@@ -20,6 +20,31 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
     }
 
+    func testCorrectingTheFirstOpenDoesNotOverrideExplicitChoices() {
+        let a = item("drive:a", "Project Atlas"), b = item("drive:b", "Project Beta")
+        var usage = SearchUsage()
+        var streak = SearchUsage.Corrections()
+        func choose(_ row: SearchItem) {
+            streak.observe(row, query: "pr", source: nil, fullText: false, usage: &usage)
+            usage.recordOpen(row, query: "pr")
+        }
+        choose(a)
+        var peer = usage
+        choose(b)
+        choose(b)
+        XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
+        choose(a)
+        choose(b)
+        XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
+        choose(b)
+        choose(b)
+        peer.mergePaired(usage) { _ in true }
+        XCTAssertEqual(peer.preferredID(for: "pr"), b.id)
+        usage.setPreferred(a, for: "pr")
+        for _ in 0..<5 { choose(b) }
+        XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
+    }
+
     func testLateResultsAndIncomingText() throws {
         let a = item("a", "Alpha"), b = item("b", "Beta"), c = item("c", "Charlie")
         XCTAssertEqual(LauncherRanking.stabilize([c, a, b], keeping: "b", old: [a, b], learned: nil), [c, b, a])

@@ -371,7 +371,7 @@ struct LauncherView: View {
         .keyboardShortcut("v", modifiers: [.command, .shift])
         Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
         Button("Pin Files", systemImage: "pin") { pick(.documents) }
-        Button("Add a copy destination", systemImage: "folder.badge.gearshape") { pick(.copyFolder) }
+        Button("Add a writable folder", systemImage: "folder.badge.gearshape") { pick(.copyFolder) }
         if model.account == nil {
             Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive",
                    systemImage: "person.crop.circle", action: connectDrive)
@@ -631,6 +631,17 @@ struct LauncherView: View {
             (model.hasQuery || model.sendTitle != nil || !showFileSetup) && !dynamicTypeSize.isAccessibilitySize {
             let single = model.results.count == 1 && model.selected != nil
             HStack(spacing: 0) {
+                if model.sendTitle != nil {
+                    Button {
+                        cancelPending()
+                        _ = model.goBack()
+                    } label: {
+                        Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Back one step")
+                    .buttonStyle(.plain)
+                }
                 footer
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)

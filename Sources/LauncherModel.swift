@@ -298,6 +298,7 @@ final class LauncherModel: ObservableObject {
     // Keep the user's choice independent of the currently available rows.
     // A provider refresh can temporarily leave it outside the index.
     private var chosenID: String?
+    private var corrections = SearchUsage.Corrections()
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
     private var mergingIndexes: Task<SearchIndex, Never>?
@@ -661,6 +662,7 @@ final class LauncherModel: ObservableObject {
 
     func recordOpen(_ item: SearchItem, query: String, source: SearchSource?, fullText: Bool) {
         objectWillChange.send()
+        corrections.observe(item, query: query, source: source, fullText: fullText, usage: &ranking.usage)
         ranking.usage.recordOpen(item, query: query, source: source, fullText: fullText)
         persistLearning()
         if self.query == query && self.source == source && searchesFullText == fullText {

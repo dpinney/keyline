@@ -24,12 +24,26 @@ def verify_export_compliance(info):
         sys.exit("Review the export compliance declaration before uploading Keyline.")
 
 
+def verify_share(app, info):
+    extension = app / "PlugIns" / "KeylineShare.appex"
+    if not (extension / "Info.plist").is_file():
+        sys.exit("Missing Keyline Share extension.")
+    plugin = plistlib.loads((extension / "Info.plist").read_bytes())
+    if (plugin.get("CFBundleIdentifier") != info["CFBundleIdentifier"] + ".Share"
+            or any(plugin.get(key) != info[key] for key in ("CFBundleVersion", "CFBundleShortVersionString"))
+            or plugin.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.share-services"
+            or not (extension / "KeylineShare").is_file()):
+        sys.exit("Check the Share extension bundle ID, versions, executable and activation.")
+    print("Verified embedded Keyline Share extension.")
+
+
 def verify(app):
     with (app / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
     if info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"]:
         verify_upload_sdk(info)
         verify_export_compliance(info)
+    verify_share(app, info)
     if not any("keyline" in entry.get("CFBundleURLSchemes", []) for entry in info.get("CFBundleURLTypes", [])):
         sys.exit("The built app did not register keyline://search.")
 

@@ -652,7 +652,7 @@ actor AppleFolderSource {
     func copy(_ source: AppleFolderFile, to destinationID: String) throws -> URL {
         let (relativePath, folder) = try findLocation(destinationID)
         guard folder.allowsWrites == true else {
-            throw FolderAccessError.unavailable("Add this folder again as a copy destination to allow writing.")
+            throw FolderAccessError.unavailable("Choose Add a writable folder to allow copies and moves.")
         }
         let destination = try resolve(relativePath, in: folder)
         let sourceScoped = source.rootURL.startAccessingSecurityScopedResource()

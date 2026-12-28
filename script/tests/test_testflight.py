@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import testflight
-from verify_iphone import verify_export_compliance, verify_upload_sdk
+from verify_iphone import verify_export_compliance, verify_upload_sdk, verify_share
 
 
 class TestFlightTests(unittest.TestCase):
@@ -43,6 +43,24 @@ class TestFlightTests(unittest.TestCase):
 
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
+
+    def test_embedded_extension_must_match_app(self):
+        app = self.archive / "Products/Applications/Keyline.app"
+        plugin = app / "PlugIns/KeylineShare.appex"
+        plugin.mkdir(parents=True)
+        info = {"CFBundleIdentifier": "org.pinney.keyline", "CFBundleVersion": "28",
+                "CFBundleShortVersionString": "0.10.0"}
+        with self.assertRaises(SystemExit):
+            verify_share(app, info)
+        embedded = dict(info, CFBundleIdentifier="org.pinney.keyline.Share",
+                        NSExtension={"NSExtensionPointIdentifier": "com.apple.share-services"})
+        (plugin / "KeylineShare").touch()
+        (plugin / "Info.plist").write_bytes(plistlib.dumps(embedded))
+        verify_share(app, info)
+        for key in info:
+            (plugin / "Info.plist").write_bytes(plistlib.dumps(dict(embedded, **{key: "wrong"})))
+            with self.assertRaises(SystemExit):
+                verify_share(app, info)
 
     def test_export_compliance_requires_a_boolean_declaration(self):
         key = "ITSAppUsesNonExemptEncryption"
@@ -82,7 +100,23 @@ class TestFlightTests(unittest.TestCase):
                     testflight.upload(self.archive)
         self.run_xcode.assert_not_called()
 
-    def test_internal_only_export_and_private_key_lifetime(self):
+    def test_keychain_permissions_are_asymmetric(self):
+        signatures = {}
+        def simulate(args, **kwargs):
+            self.assertEqual(args[0], "/usr/bin/codesign")
+            if "-d" in args:
+                return subprocess.CompletedProcess(args, 0, stdout=signatures[args[-1]])
+            self.assertIn("-", args)
+            signatures[args[-1]] = Path(args[args.index("--entitlements") + 1]).read_bytes()
+        self.run_xcode.side_effect = simulate
+        app = self.root / "Keyline.app"
+        testflight.prepare_keychain_access(app, "A123456789", self.root)
+        groups = [plistlib.loads(value)["keychain-access-groups"] for value in signatures.values()]
+        self.assertEqual(groups, [["A123456789.org.pinney.keyline.Share"],
+                                  ["A123456789.org.pinney.keyline", "A123456789.org.pinney.keyline.Share"]])
+
+    @patch.object(testflight, "prepare_keychain_access")
+    def test_internal_only_export_and_private_key_lifetime(self, prepare):
         def inspect(args, check):
             def option(flag):
                 return args[args.index(flag) + 1]
@@ -107,10 +141,12 @@ class TestFlightTests(unittest.TestCase):
 
         self.run_xcode.side_effect = inspect
         testflight.upload(self.archive)
+        prepare.assert_called_once()
         self.run_xcode.assert_called_once()
         self.assertEqual(list(self.root.rglob("*.p8")), [])
 
-    def test_failed_export_removes_key_and_fails_job(self):
+    @patch.object(testflight, "prepare_keychain_access")
+    def test_failed_export_removes_key_and_fails_job(self, _prepare):
         self.run_xcode.side_effect = subprocess.CalledProcessError(1, "xcodebuild")
         with self.assertRaises(subprocess.CalledProcessError):
             testflight.upload(self.archive)
