@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Keyline — Command and a forward arrow</title>
+  <defs>
+    <!-- The same lighting is used on both platforms. The Mac tile has its own rim. -->
+    <linearGradient id="sea" x1=".36" y1="0" x2=".66" y2="1">
+      <stop stop-color="#00bfb9"/><stop offset=".45" stop-color="#0084cd"/><stop offset="1" stop-color="#1431b9"/>
+    </linearGradient>
+    <radialGradient id="sky" cx=".14" cy=".02" r=".92">
+      <stop stop-color="#67ffe9"/><stop offset=".5" stop-color="#05f2d9" stop-opacity=".44"/><stop offset="1" stop-color="#00bffd" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pool" cx=".08" cy="1.04" r=".89">
+      <stop stop-color="#03f5ff" stop-opacity=".86"/><stop offset=".56" stop-color="#00aeff" stop-opacity=".28"/><stop offset="1" stop-color="#007aff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bounce" cx=".99" cy=".44" r=".59">
+      <stop stop-color="#46cdff" stop-opacity=".35"/><stop offset="1" stop-color="#018afa" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1=".3" y1="0" x2=".62" y2="1">
+      <stop stop-color="white" stop-opacity=".93"/><stop offset=".32" stop-color="#ccffff" stop-opacity=".17"/>
+      <stop offset=".64" stop-color="#4895ff" stop-opacity=".12"/><stop offset="1" stop-color="#86eaff" stop-opacity=".68"/>
+    </linearGradient>
+    <linearGradient id="frost" gradientUnits="userSpaceOnUse" x1="506" y1="211" x2="592" y2="811">
+      <stop stop-color="white"/><stop offset=".42" stop-color="#f1fffe"/><stop offset=".7" stop-color="#c9eeff"/>
+      <stop offset=".94" stop-color="#e2f8ff"/><stop offset="1" stop-color="#f7ffff"/>
+    </linearGradient>
+    <linearGradient id="neon" gradientUnits="userSpaceOnUse" x1="490" y1="214" x2="560" y2="810">
+      <stop stop-color="#6fffef"/><stop offset=".35" stop-color="#00edda"/><stop offset=".72" stop-color="#19afff"/><stop offset="1" stop-color="#488aff"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="0" y1="454" x2="0" y2="564">
+      <stop stop-color="white"/><stop offset=".75" stop-color="#e0f6ff"/><stop offset="1" stop-color="#bbeaff"/>
+    </linearGradient>
+    <linearGradient id="overlap" gradientUnits="userSpaceOnUse" x1="0" y1="390" x2="0" y2="634">
+      <stop stop-color="#0062a2" stop-opacity="0"/><stop offset=".3" stop-color="#0475a9" stop-opacity=".3"/>
+      <stop offset=".67" stop-color="#004785" stop-opacity=".39"/><stop offset="1" stop-color="#00b4cd" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="tip" gradientUnits="userSpaceOnUse" x1="570" y1="0" x2="758" y2="0">
+      <stop stop-color="#0062ac" stop-opacity="0"/><stop offset="1" stop-color="#007ad0" stop-opacity=".36"/>
+    </linearGradient>
+    <linearGradient id="join" gradientUnits="userSpaceOnUse" x1="320" y1="0" x2="389" y2="0">
+      <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="blend" maskUnits="userSpaceOnUse" x="310" y="450" width="480" height="125">
+      <rect x="310" y="450" width="480" height="125" fill="url(#join)"/>
+    </mask>
+    <linearGradient id="grey" x2=".36" y2="1">
+      <stop stop-color="#535353"/><stop offset="1" stop-color="#101010"/>
+    </linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <filter id="tight" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+
+    <!-- A continuous stroke crosses itself once and exits toward the arrowhead. -->
+    <path id="loops" d="M442 512 H320 A122 122 0 1 1 442 390 V634 A122 122 0 1 1 320 512 H790"/>
+    <path id="head" d="M623 305 L830 512 L623 719"/>
+    <g id="outline" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <use xlink:href="#loops"/><use xlink:href="#head"/>
+    </g>
+    <g id="relief">
+      <use xlink:href="#outline" stroke="#002e80" stroke-width="109" transform="translate(3 26)" opacity=".5" filter="url(#soft)"/>
+      <use xlink:href="#outline" stroke="#00366c" stroke-width="106" transform="translate(1 8)" opacity=".55" filter="url(#tight)"/>
+      <use xlink:href="#outline" stroke="#9edcf9" transform="translate(0 5)" stroke-width="105"/>
+      <use xlink:href="#outline" stroke="white" stroke-width="104"/>
+    </g>
+    <g id="glass">
+      <use xlink:href="#outline" stroke="url(#frost)" stroke-width="98"/>
+      <path d="M442 390 V634" stroke="url(#overlap)" stroke-width="98"/>
+      <g mask="url(#blend)">
+        <path d="M320 512 H777" stroke="white" stroke-width="104"/>
+        <path d="M320 512 H777" stroke="url(#ribbon)" stroke-width="98"/>
+      </g>
+      <path d="M570 512 H769" stroke="url(#tip)" stroke-width="98"/>
+      <use xlink:href="#head" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="white" stroke-width="104"/>
+      <use xlink:href="#head" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke="url(#frost)" stroke-width="98"/>
+    </g>
+    <g id="ios">
+      <rect width="1024" height="1024" fill="url(#sea)"/>
+      <rect width="1024" height="1024" fill="url(#sky)"/>
+      <rect width="1024" height="1024" fill="url(#pool)"/>
+      <rect width="1024" height="1024" fill="url(#bounce)"/>
+      <use xlink:href="#relief"/><use xlink:href="#glass"/>
+    </g>
+    <g id="dark">
+      <use xlink:href="#relief" opacity=".32"/>
+      <use xlink:href="#outline" stroke="url(#neon)" stroke-width="101"/>
+      <use xlink:href="#glass" opacity=".16"/>
+    </g>
+    <g id="tinted">
+      <rect width="1024" height="1024" fill="url(#grey)"/>
+      <use xlink:href="#relief"/><use xlink:href="#glass"/>
+    </g>
+    <path id="tile" d="M341 0 H683 C789 0 856 5 912 45 Q951 71 979 112 C1019 168 1024 235 1024 341 V683 C1024 789 1019 856 979 912 Q951 953 912 979 C856 1019 789 1024 683 1024 H341 C235 1024 168 1019 112 979 Q71 953 45 912 C5 856 0 789 0 683 V341 C0 235 5 168 45 112 Q71 71 112 45 C168 5 235 0 341 0Z"/>
+    <clipPath id="mask"><use xlink:href="#tile"/></clipPath>
+    <g id="mac" transform="translate(100 100) scale(.8046875)">
+      <use xlink:href="#tile" transform="translate(0 16)" fill="#001434" opacity=".28" filter="url(#soft)"/>
+      <use xlink:href="#tile" transform="translate(0 4)" fill="#001434" opacity=".17" filter="url(#tight)"/>
+      <g clip-path="url(#mask)">
+        <use xlink:href="#ios"/>
+        <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="24" filter="url(#tight)"/>
+        <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="7"/>
+      </g>
+    </g>
+  </defs>
+  <use xlink:href="#mac"/>
+</svg>
