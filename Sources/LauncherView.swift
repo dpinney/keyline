@@ -413,7 +413,7 @@ struct LauncherView: View {
                             Image(systemName: model.searchesFullText ? "doc.text.fill" : "doc.text")
                         } else {
                             if model.searchesFullText { Image(systemName: "checkmark") }
-                            Text("Full Text")
+                            Text(model.searchesFullText ? "Full Text" : "Titles")
                         }
                     }
                     .font(.caption.weight(.semibold))
@@ -430,8 +430,12 @@ struct LauncherView: View {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 #endif
                 .accessibilityLabel("Full Text")
+                .accessibilityInputLabels([Text("Full Text"), Text("Titles")])
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
-                .help("Include document text and other searchable fields. Drive and Mail search their connected accounts.")
+                .accessibilityHint(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts")
+                #if os(macOS)
+                .help(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts. Spotlight always matches names only.")
+                #endif
             }
             if compact && model.ready {
                 Menu {
@@ -799,6 +803,7 @@ struct LauncherView: View {
         let learned = selected && model.learnedTarget == item.id
         let favorite = model.isGlobalSearch && model.isFavorite(item)
         let recent = model.isGlobalSearch && !model.hasQuery && !favorite && model.isRecent(item)
+        let suggested = model.isSuggested(item)
         let canSend = model.canSend(item)
         let canEnter = model.canEnterFolder(item)
         let tint = resultTint(item.source)
@@ -827,10 +832,11 @@ struct LauncherView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    if favorite || recent {
+                    if favorite || recent || suggested {
                         Image(systemName: favorite ? "star.fill" : "clock")
                             .font(.caption)
-                            .foregroundStyle(favorite ? accent : .secondary)
+                            .foregroundStyle(favorite || suggested ? accent : .secondary)
+                            .help(suggested ? "Frequently used with this type of item" : favorite ? "Favorite" : "Recently opened")
                             .accessibilityHidden(true)
                     }
                     if learned {
@@ -855,6 +861,7 @@ struct LauncherView: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(item.title)
             .accessibilityValue(detail + (favorite ? ", favorite" : recent ? ", recent" : "")
+                                + (suggested ? ", suggested destination" : "")
                                 + (learned ? ", learned abbreviation" : ""))
             #if os(iOS)
             if model.sendTitle == nil && !item.isFolder && item.source != .apps &&

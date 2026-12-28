@@ -131,7 +131,7 @@ struct DeviceSyncSettings: View {
         } header: {
             Text("Send to iPhone")
         } footer: {
-            Text("Only indexed items are included. Shortcuts share names and Tab input types. Install the same shortcuts on your phone. For automatic updates, enable device-only sources in General and turn on live Safari or Shortcut indexing.")
+            Text("Keyline sends indexed pages, Shortcut names and Tab input types. Install the same Shortcuts on your phone.")
         }
         #else
         if status.indexDate != nil {
@@ -149,7 +149,7 @@ struct DeviceSyncSettings: View {
                 Text("Enable learning sync on your Mac, too.").foregroundStyle(.secondary)
             }
         } footer: {
-            Text("Merge favorites, recent opens and title abbreviations for shared items. File paths, contact details, mail contents and Full Text queries stay out of the shared files.")
+            Text("Sync only covers matching items. It excludes file paths, contact details, mail contents, Full Text queries and destination history.")
         }
 
         if status.connected {

@@ -86,6 +86,23 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
+    // A short query may match thousands of titles. When only a handful
+    // have history, look those IDs up once instead of hashing every matching
+    // string three times. A dense history is cheaper to consult directly.
+    fileprivate func boostedOffsets(in offsets: [String: Int]) -> Set<Int>? {
+        let count = countsByItem.count + (stars?.count ?? 0) + (recentOpens?.count ?? 0)
+        guard offsets.count >= 512, count <= min(512, offsets.count / 10) else { return nil }
+        var result = Set<Int>()
+        result.reserveCapacity(count)
+        func include(_ id: String) {
+            if let offset = offsets[id] { result.insert(offset) }
+        }
+        countsByItem.keys.forEach(include)
+        stars?.keys.forEach(include)
+        recentOpens?.keys.forEach(include)
+        return result
+    }
+
     mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
         rememberSpotlightURL(item)
         if !fullText {
@@ -140,8 +157,16 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
         guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
-        if fullText, preferences[Self.fullTextKeyPrefix + key]?.hasTarget == true {
-            return Self.fullTextKeyPrefix + key
+        // Before filename-only Spotlight, opening a body hit could train a
+        // shortcut that restored it indefinitely. Keep deliberate aliases.
+        if fullText, let saved = preferences[Self.fullTextKeyPrefix + key], saved.hasTarget {
+            if saved.explicit || !saved.itemID.hasPrefix("spotlight:") {
+                return Self.fullTextKeyPrefix + key
+            }
+            if let url = spotlightURL(for: saved.itemID),
+               SpotlightFilenameQuery(query.split(whereSeparator: \.isWhitespace).map(String.init)).matches(url) {
+                return Self.fullTextKeyPrefix + key
+            }
         }
         return preferences[key]?.hasTarget == true ? key : nil
     }
@@ -333,10 +358,12 @@ struct SearchIndex: Sendable {
         let titleMask: UInt64
         let keywords: [[UInt32]]?
         let shortcutLauncher: Bool
+        let extensionLength: UInt8
 
         init(_ item: SearchItem) {
             self.item = item
             shortcutLauncher = item.source == .apps && item.shortcutName != nil
+            extensionLength = Self.fileExtensionLength(item)
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
             // Store each scalar once, with the position of its word. Avoid
@@ -359,6 +386,26 @@ struct SearchIndex: Sendable {
             }
         }
 
+        // Count only a short, ordinary extension. Its ASCII characters
+        // each contribute one normalized scalar, even in MP3 or DOCX.
+        // Keep dotfiles, version numbers and dotted folder names intact.
+        private static func fileExtensionLength(_ item: SearchItem) -> UInt8 {
+            guard (item.source == .drive || item.source == .files), !item.isFolder else { return 0 }
+            let bytes = item.title.utf8
+            var length: UInt8 = 0
+            var startsWithLetter = false
+            var index = bytes.endIndex
+            while index != bytes.startIndex {
+                bytes.formIndex(before: &index)
+                let byte = bytes[index]
+                if byte == 46 { return index != bytes.startIndex && startsWithLetter ? length : 0 }
+                startsWithLetter = (65...90).contains(byte) || (97...122).contains(byte)
+                guard length < 10, startsWithLetter || (48...57).contains(byte) else { return 0 }
+                length += 1
+            }
+            return 0
+        }
+
         func precedes(_ other: Self) -> Bool {
             if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
             // Prefer the later arrival when several messages share a subject.
@@ -368,7 +415,7 @@ struct SearchIndex: Sendable {
     }
 
     private enum MatchTier: Int {
-        case content, keyword, correction, indexedTitle, fuzzy, strong, exact, globalPreference, preference
+        case content, keyword, correction, indexedTitle, fuzzy, strong, filename, exact, globalPreference, preference
     }
 
     private struct RankedEntry {
@@ -432,24 +479,41 @@ struct SearchIndex: Sendable {
             self = sources[0]
             return
         }
-        var sorted = sources.first?.entries ?? []
-        for (position, source) in sources.enumerated().dropFirst() {
-            let incoming = source.entries.filter { entry in
-                !sources[..<position].contains { $0.offsetsByID[entry.item.id] != nil }
-            }
-            sorted = Self.merge(sorted, incoming)
-        }
+        // Give each ID to the first source before changing merge order. The
+        // first index already has an ID map, so don't build it a second time.
+        let first = sources.first
+        var batches = first.map { [$0.entries] } ?? []
         var seen = Set<String>()
+        seen.reserveCapacity(sources.dropFirst().reduce(items.count) { $0 + $1.count })
+        func include(_ id: String) -> Bool {
+            first?.offsetsByID[id] == nil && seen.insert(id).inserted
+        }
+        for source in sources.dropFirst() {
+            let incoming = source.entries.filter { include($0.item.id) }
+            if !incoming.isEmpty { batches.append(incoming) }
+        }
         let added = items.compactMap { item -> Entry? in
-            guard seen.insert(item.id).inserted,
-                  !sources.contains(where: { $0.offsetsByID[item.id] != nil }) else { return nil }
+            guard include(item.id) else { return nil }
             return Entry(item)
         }.sorted { $0.precedes($1) }
-        sorted = Self.merge(sorted, added)
+        if !added.isEmpty { batches.append(added) }
+        // Merge small sources together first. A large Drive or Files index
+        // should only have to be copied once when several accounts refresh.
+        while batches.count > 1 {
+            batches.sort { $0.count > $1.count }
+            let left = batches.removeLast()
+            let right = batches.removeLast()
+            batches.append(Self.merge(left, right))
+        }
+        let sorted = batches.first ?? []
         entries = sorted
         var offsets: [String: Int] = [:]
         offsets.reserveCapacity(sorted.count)
         var starts: [UInt64: [Int]] = [:]
+        @inline(__always)
+        func appendOnce(_ offset: Int, to offsets: inout [Int]) {
+            if offsets.last != offset { offsets.append(offset) }
+        }
         var filters: [Filter] = []
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
@@ -461,16 +525,16 @@ struct SearchIndex: Sendable {
                 // extension (e.g. .pdf) otherwise puts every row in the P bucket.
                 for (position, start) in entry.wordOffsets.enumerated() {
                     let first = UInt64(entry.compact[start])
-                    if starts[first]?.last != offset { starts[first, default: []].append(offset) }
+                    appendOnce(offset, to: &starts[first, default: []])
                     let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
                     if start + 1 < end {
                         let pair = first << 32 | UInt64(entry.compact[start + 1])
-                        if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
+                        appendOnce(offset, to: &starts[pair, default: []])
                     }
                 }
                 if entry.initials.count >= 2 {
                     let pair = UInt64(entry.initials[0]) << 32 | UInt64(entry.initials[1])
-                    if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
+                    appendOnce(offset, to: &starts[pair, default: []])
                 }
             }
         }
@@ -535,6 +599,7 @@ struct SearchIndex: Sendable {
         let canCorrect = eligible.contains(true)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
+        let boosted = base == nil && limit <= 128 ? usage.boostedOffsets(in: offsetsByID) : nil
         let scopedOffset = scopedID.flatMap { offsetsByID[$0] }
         let globalOffset = globalID.flatMap { offsetsByID[$0] }
         var results: [RankedEntry] = []
@@ -567,9 +632,14 @@ struct SearchIndex: Sendable {
                 match = nil
             }
             guard let match else { return }
-            let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item),
-                                        quality: match.quality, favorite: usage.isFavorite(entry.item.id),
-                                        recent: usage.isRecent(entry.item.id))
+            if limit <= 128, results.count == limit, let last = results.last,
+               last.tier.rawValue > match.tier.rawValue { return }
+            // Rows arriving from another provider have no main-index offset.
+            let checkUsage = index >= entries.count || (boosted?.contains(index) ?? true)
+            let candidate = RankedEntry(index: index, tier: match.tier,
+                                        opens: checkUsage ? usage.openCount(for: entry.item) : 0,
+                                        quality: match.quality, favorite: checkUsage && usage.isFavorite(entry.item.id),
+                                        recent: checkUsage && usage.isRecent(entry.item.id))
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
@@ -673,6 +743,14 @@ struct SearchIndex: Sendable {
         return results
     }
 
+    // The caller checks that the prefix fits in the current word or title.
+    // Compare in place without constructing slices in either scoring pass.
+    @inline(__always)
+    private static func matchesPrefix(_ letters: [UInt32], at start: Int, _ prefix: [UInt32]) -> Bool {
+        for index in prefix.indices where letters[start + index] != prefix[index] { return false }
+        return true
+    }
+
     // Track ordered word prefixes with zero or one correction. The two
     // cursors let "proejct sche" and "proj scheduel" work without trying
     // every possible split, or building an edit-distance matrix per title.
@@ -684,11 +762,11 @@ struct SearchIndex: Sendable {
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
             let count = end - start
             if corrected > 0, count >= words[corrected].count,
-               entry.compact[start..<end].starts(with: words[corrected]) {
+               matchesPrefix(entry.compact, at: start, words[corrected]) {
                 corrected += 1
             }
             let word = words[exact]
-            if count >= word.count, entry.compact[start..<end].starts(with: word) {
+            if count >= word.count, matchesPrefix(entry.compact, at: start, word) {
                 exact += 1
                 if exact == words.count { return nil } // Already a direct title match.
             } else if exact >= corrected, eligible[exact],
@@ -743,23 +821,25 @@ struct SearchIndex: Sendable {
     private static func match(_ entry: Entry, words: [[UInt32]], compact: [UInt32]) -> (MatchTier, Int)? {
         guard compact.count <= entry.compact.count else { return nil }
         let extra = min(entry.compact.count - compact.count, 100)
-        if entry.compact == compact { return (.exact, 0) }
-        if entry.compact.starts(with: compact) { return (.strong, 500 - extra) }
+        if matchesPrefix(entry.compact, at: 0, compact) {
+            if extra == 0 { return (.exact, 0) }
+            if extra == Int(entry.extensionLength) { return (.filename, 0) }
+            return (.strong, 500 - extra)
+        }
         if compact.count == 1, let first = compact.first {
             if entry.initials.contains(first) { return (.strong, 300 - extra) }
             guard let offset = entry.compact.firstIndex(of: first) else { return nil }
             return (.fuzzy, 400 - min(offset, 100) - extra)
         }
-        if entry.initials.starts(with: compact) {
-            return (.strong, (entry.initials == compact ? 400 : 350) - extra)
+        if compact.count <= entry.initials.count, matchesPrefix(entry.initials, at: 0, compact) {
+            return (.strong, (entry.initials.count == compact.count ? 400 : 350) - extra)
         }
 
         var nextWord = 0
         for (position, start) in entry.wordOffsets.enumerated() {
             let queryWord = words[nextWord]
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
-            guard queryWord.count <= end - start, entry.compact[start] == queryWord[0],
-                  entry.compact[start..<end].starts(with: queryWord) else { continue }
+            guard queryWord.count <= end - start, matchesPrefix(entry.compact, at: start, queryWord) else { continue }
             nextWord += 1
             if nextWord == words.count { return (.strong, 300 - extra) }
         }
@@ -884,8 +964,12 @@ struct LauncherRanking {
     ) -> [SearchItem] {
         let key = Key(text: query, source: source, fullText: fullText)
         let base: [SearchItem]
-        if let hit = recent.last(where: { $0.key == key }) {
-            base = hit.rows
+        if let position = recent.lastIndex(where: { $0.key == key }) {
+            base = recent[position].rows
+            if position != recent.count - 1 {
+                let hit = recent.remove(at: position)
+                recent.append(hit)
+            }
         } else {
             base = index.search(query, usage: usage, source: source, fullText: fullText)
             if query.utf8.count <= 256 {

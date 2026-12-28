@@ -40,14 +40,43 @@ struct TestGitHubRelease {
         }
     }
 
-#if !REHEARSE_UPDATE
     actor Attempts {
         private var count = 0
         func record() -> Int { count += 1; return count }
         func expect(_ expected: Int) { precondition(count == expected) }
     }
 
+    static func rehearsal(version: String, digest: String, archive: Data) -> GitHubRelease.Fetch {
+        let attempts = Attempts()
+        let original = fixture(version: version, digest: digest, archive: archive)
+        return GitHubRelease.retrying({ path, limit in
+            if path == "releases/assets/99", await attempts.record() == 1 {
+                print("Simulating an interrupted ZIP transfer")
+                return Data(archive.prefix(archive.count / 2))
+            }
+            return try await original(path, limit)
+        }, pause: { _ in })
+    }
+
+#if !REHEARSE_UPDATE
     static func testRetries(_ destination: URL) async throws {
+        let metadata = Attempts()
+        let check = GitHubRelease.retrying({ path, limit in
+            if path == "releases/latest", await metadata.record() == 1 { return Data() }
+            return try await fixture()(path, limit)
+        }, pause: { _ in })
+        _ = try await GitHubRelease.check(current: "0.9.0", fetch: check)
+        await metadata.expect(2)
+        for (body, outcome) in [
+            (#"{"status":"403","message":"API rate limit exceeded"}"#, GitHubRelease.Failure.rateLimit),
+            (#"{"status":403,"message":"You have exceeded a secondary rate limit."}"#, .rateLimit),
+            (#"{"status":"403","message":"Resource not accessible"}"#, .login),
+            (#"{"status":404}"#, .login), (#"{"status":429}"#, .rateLimit),
+            (#"{"status":503}"#, .interrupted), (#"{"status":"400"}"#, .response)
+        ] {
+            precondition(GitHubRelease.Client.cliFailure(1, body: Data(body.utf8)) == outcome)
+        }
+        precondition(GitHubRelease.Client.cliFailure(4, body: Data()) == .login)
         let attempts = Attempts()
         let fetch = GitHubRelease.retrying({ path, limit in
             if path == "releases/assets/99" {
@@ -148,8 +177,8 @@ struct TestGitHubRelease {
             else { fatalError("A read-only token and an existing release are required.") }
             let previous = dir.appendingPathComponent("Previous.zip")
             try await live.download(to: previous)
-            if live.version == "0.8.2", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
-                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.8.2.zip"))
+            if live.version == "0.9.0", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
+                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.9.0.zip"))
             }
             print("Verified Keyline \(live.version) from GitHub (\(live.size) bytes, SHA-256 \(live.sha256)).")
         }

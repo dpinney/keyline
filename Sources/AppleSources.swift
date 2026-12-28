@@ -18,6 +18,7 @@ struct CalendarEventDetail: Identifiable, Sendable {
 @MainActor
 final class AppleCalendarSource {
     private let reader = CalendarEventReader()
+    private var revision = 0
     private var details: [String: CalendarEventDetail] = [:]
     private(set) var hasWritableCalendar: Bool?
 
@@ -31,6 +32,8 @@ final class AppleCalendarSource {
     }
 
     func items() async -> [SearchItem] {
+        revision += 1
+        let request = revision
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil
@@ -38,7 +41,7 @@ final class AppleCalendarSource {
         }
 
         let snapshot = await reader.snapshot()
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled, revision == request else { return [] }
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil
@@ -249,8 +252,10 @@ actor AppleFolderSource {
         activeScan = nil
     }
 
-    func grantIDs() -> Set<UUID> {
-        Set(savedFolders().map(\.id))
+    func rootSnapshot() -> (rows: [SearchItem], paths: [UUID: String]) {
+        let folders = savedFolders()
+        return (folders.map { rootItem(for: $0) },
+                Dictionary(folders.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first }))
     }
 
     func add(_ url: URL, writable: Bool = false) throws {
@@ -502,13 +507,13 @@ actor AppleFolderSource {
     }
 
     func spotlightResults(_ search: SpotlightFileSearch, query: String,
-                          fullText: Bool, scope: SpotlightScope) async throws -> SpotlightFileSearch.Result {
+                          scope: SpotlightScope) async throws -> SpotlightFileSearch.Result {
         try Task.checkCancellation()
         guard scope != .off else { return .init(items: [], partial: false) }
         let roots = spotlightRoots(scope)
         let active = roots.map { $0.1 }.filter { $0.startAccessingSecurityScopedResource() }
         defer { for root in active { root.stopAccessingSecurityScopedResource() } }
-        let result = try await search.search(query, fullText: fullText, scope: scope)
+        let result = try await search.search(query, scope: scope)
         try Task.checkCancellation()
         return .init(items: matchSpotlightItems(result.items, roots: roots), partial: result.partial)
     }

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import testflight
+from verify_iphone import verify_export_compliance, verify_upload_sdk
 
 
 class TestFlightTests(unittest.TestCase):
@@ -26,6 +27,7 @@ class TestFlightTests(unittest.TestCase):
         env = patch.dict(os.environ, {
             "RUNNER_TEMP": str(self.root),
             "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": "dpinney/keyline",
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_EVENT_PATH": str(self.event),
             "APPLE_TEAM_ID": "A123456789",
@@ -42,13 +44,31 @@ class TestFlightTests(unittest.TestCase):
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
 
+    def test_export_compliance_requires_a_boolean_declaration(self):
+        key = "ITSAppUsesNonExemptEncryption"
+        verify_export_compliance({key: False})
+        for info in [{}, {key: "false"}, {key: 0}, {key: True}]:
+            with self.subTest(info=info), self.assertRaisesRegex(SystemExit, "export compliance"):
+                verify_export_compliance(info)
+
+    def test_device_sdk_is_independent_of_the_deployment_target(self):
+        for sdk in ["iphoneos27.0", "iphoneos27.2.1", "iphoneos28.0"]:
+            verify_upload_sdk({"DTSDKName": sdk, "MinimumOSVersion": "17.0"})
+        for sdk in ["iphoneos26.5", "iphonesimulator27.1", "iphoneos27beta", "", None]:
+            with self.subTest(sdk=sdk), self.assertRaisesRegex(SystemExit, "iOS 27 SDK"):
+                verify_upload_sdk({"DTSDKName": sdk, "MinimumOSVersion": "27.0"})
+        self.run_xcode.assert_not_called()
+
     def test_upload_requires_an_explicit_main_dispatch(self):
         for event, ref in [("push", "heads/main"), ("pull_request", "pull/3/merge"),
                            ("workflow_dispatch", "tags/v1"), ("workflow_dispatch", "heads/topic")]:
             with self.subTest(event=event, ref=ref), patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF="refs/" + ref):
                 with self.assertRaises(SystemExit):
                     testflight.upload(self.archive)
-        for inputs in [{}, {"testflight": "false"}, {"testflight": "true", "iphone_only": "true"}]:
+        with patch.dict(os.environ, GITHUB_REPOSITORY="someone/keyline"), self.assertRaises(SystemExit):
+            testflight.upload(self.archive)
+        for inputs in [{}, {"testflight": "false"}, {"testflight": "true", "iphone_only": "true"},
+                       {"testflight": "true", "testflight_status": "true"}]:
             self.write_inputs(**inputs)
             with self.assertRaises(SystemExit):
                 testflight.upload(self.archive)
@@ -95,6 +115,27 @@ class TestFlightTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             testflight.upload(self.archive)
         self.assertEqual(list(self.root.rglob("*.p8")), [])
+
+    def test_verify_embedded_google_configuration_before_signing(self):
+        app = self.archive / "Products/Applications/Keyline.app"
+        app.mkdir(parents=True)
+        props = {"ApplicationPath": "Applications/Keyline.app"}
+        (self.archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": props}))
+        info = {"CFBundleIdentifier": "org.pinney.keyline", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "CFBundleShortVersionString": "0.9.0", "CFBundleVersion": "26"}
+        for client in ("", "10-abc.apps.googleusercontent.com"):
+            with self.subTest(client=client), patch.object(testflight, "verify") as verify:
+                os.environ["KEYLINE_GOOGLE_CLIENT_ID"] = client
+                info["GIDClientID"] = "11-other.apps.googleusercontent.com"
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                with self.assertRaisesRegex(SystemExit, "Google Drive"):
+                    testflight.check_archive(self.archive)
+                verify.assert_not_called()
+                info["GIDClientID"] = client or "unconfigured.apps.googleusercontent.com"
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                testflight.check_archive(self.archive)
+                verify.assert_called_once_with(app)
+        self.run_xcode.assert_not_called()
 
     def test_rejects_a_simulator_or_different_app(self):
         app = self.archive / "Products/Applications/Keyline.app"

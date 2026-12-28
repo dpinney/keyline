@@ -47,6 +47,8 @@
 	</array>
 	<key>GIDClientID</key>
 	<string>$(KEYLINE_GOOGLE_CLIENT_ID)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>KeylineICloudLearningEnabled</key>
 	<string>$(KEYLINE_ICLOUD_LEARNING_ENABLED)</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

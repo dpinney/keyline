@@ -36,6 +36,25 @@ struct Benchmark {
         print(String(format: "Keyline benchmark | %d titles | build %.2f s | %d queries | median %.2f ms | p95 %.2f ms | %d matches",
                      rows.count, build, times.count, times[times.count / 2], times[times.count * 95 / 100], matches))
 
+        // Reusing uneven source indexes is the common refresh path. Keep
+        // preparation outside the measurement, and check against a fresh build.
+        let ranges = [0..<30_000, 30_000..<32_000, 32_000..<40_000, 40_000..<42_000,
+                      42_000..<47_000, 47_000..<47_500, 47_500..<48_500]
+        let prepared = ranges.map { SearchIndex(items: Array(rows[$0])) }
+        let local = Array(rows[48_500...])
+        var refresh: [Double] = []
+        for _ in 0..<5 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let rebuilt = SearchIndex(items: local, reusing: prepared)
+            refresh.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+            precondition(rebuilt.count == index.count)
+            for key in ["", "ann rep", "mm", "invoice 2049", "budegt"] {
+                precondition(rebuilt.search(key, usage: usage) == index.search(key, usage: usage))
+            }
+        }
+        print(String(format: "Keyline index refresh | 7 prepared sources + local titles | median %.2f ms",
+                     refresh.sorted()[refresh.count / 2]))
+
         // Exercise the same cache and merge path as the two native launchers.
         // Compare every ID with a fresh scan before measuring the faster path.
         var ranking = LauncherRanking()

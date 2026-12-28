@@ -31,20 +31,24 @@ archive="$1"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 ditto -x -k "$archive" "$root/candidate"
 next="$(version "$root/candidate/Keyline.app")"
-old=0.8.2
-previous="$RUNNER_TEMP/Keyline-$old.zip"
+baseline=0.9.0
+old="$baseline"
+# Until the next version is chosen, only the disposable base's version
+# fields change. Exercise the published launcher and updater either way.
+if [[ "$next" == "$baseline" ]]; then old=0.8.2; fi
+previous="$RUNNER_TEMP/Keyline-$baseline.zip"
 scripts=script/mac
-if [[ "$next" == 0.9.0 && -f "$previous" ]]; then
-    [[ "$(digest "$previous")" == 7d97b612779ee819be1e29a1779a4512871d7346a9fe6cfc1dc8f75df1f96019 ]] || fail "Wrong baseline."
+if [[ -f "$previous" ]]; then
+    [[ "$(digest "$previous")" == 27a6fc16180b81417ff3d5970caca8f1da62191af4a56cfbffd41066846fac33 ]] || fail "Wrong baseline."
     ditto -x -k "$previous" "$root/base"
     verify "$root/base/Keyline.app" org.pinney.keyline Keyline
-    [[ "$(version "$root/base/Keyline.app")" == "$old" ]]
+    [[ "$(version "$root/base/Keyline.app")" == "$baseline" ]]
     scripts="$root/previous-sources"
     mkdir "$scripts"
     for name in Installation.swift Updater.swift GitHubRelease.swift; do
-        git show "cb70c9661e14c2543505d419a85a415985c0d3e0:script/mac/$name" > "$scripts/$name"
+        git show "64ef70bfc886de349c4ce4f22e957d359bc0a9ef:script/mac/$name" > "$scripts/$name"
     done
-    echo "Rehearsing $old → $next with the published launcher and its updater sources."
+    echo "Rehearsing $old → $next with published $baseline launcher and updater code."
 else
     # Forks without private release access and builds after publication still
     # exercise the current helper, with a simulated earlier version.
@@ -69,7 +73,7 @@ def replace_once(before, after):
         raise ValueError("Unexpected update helper source: " + before)
     raw = raw.replace(before, after)
 replace_once('token: UpdateAccess.load(silent: automatic)',
-    'fetch: TestGitHubRelease.fixture(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
+    'fetch: TestGitHubRelease.rehearsal(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
     + ', archive: try Data(contentsOf: URL(fileURLWithPath: ' + json.dumps(archive) + ')))')
 replace_once('let app = NSApplication.shared',
     'freopen(' + json.dumps(root + '/trace') + ', "a", stdout); setbuf(stdout, nil); dup2(1, 2)\n        let app = NSApplication.shared')
@@ -126,6 +130,7 @@ echo "The Mac installer prepared the same upgrade using the original signing key
 open -gj "$target" --args --keyline-background --keyline-ready "$(uuidgen)"
 for ((i=0;i<220;i++)); do
     if [[ -f "$root/trace" ]] && grep -q 'Verified update and relaunch' "$root/trace"; then
+        grep -q 'Simulating an interrupted ZIP transfer' "$root/trace"
         cmp "$state/identity" "$root/identity"
         verify "$target" org.pinney.keyline Keyline
         [[ "$(version "$target")" == "$next" ]]

@@ -113,3 +113,37 @@ extension Array where Element == SearchItem {
         }
     }
 }
+
+/// Spotlight supplies candidates. A file is eligible only when its actual
+/// last path component matches, even for a query made in Full Text mode.
+struct SpotlightFilenameQuery: Sendable {
+    let terms: [String]
+    private let folded: [String]
+    private let initials: String?
+
+    init(_ terms: [String]) {
+        self.terms = terms
+        folded = terms.map(Self.fold)
+        initials = Self.initials(in: terms).map(Self.fold)
+    }
+
+    static func initials(in terms: [String]) -> String? {
+        guard terms.count == 1, let key = terms.first, (2...4).contains(key.count),
+              key.allSatisfy(\.isLetter) else { return nil }
+        return key
+    }
+
+    func matches(_ url: URL) -> Bool {
+        guard url.isFileURL, !terms.isEmpty else { return false }
+        let name = Self.fold(url.lastPathComponent)
+        if folded.allSatisfy({ !$0.isEmpty && name.contains($0) }) { return true }
+        guard let initials else { return false }
+        let words = name.split { $0 == " " || $0 == "-" || $0 == "_" }
+        return words.lazy.compactMap(\.first).starts(with: initials)
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                     locale: Locale(identifier: "en_US_POSIX"))
+    }
+}

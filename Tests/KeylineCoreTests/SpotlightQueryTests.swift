@@ -1,8 +1,57 @@
-#if os(macOS)
 import Foundation
 import XCTest
 @testable import KeylineCore
 
+final class SpotlightFilenameTests: XCTestCase {
+    func testOldContentMatchCannotReappearThroughLearningButExplicitAliasesSurvive() throws {
+        let row = SearchItem(id: "spotlight:legacy", title: "Minutes.txt", detail: "",
+                             url: URL(fileURLWithPath: "/tmp/Minutes.txt"), source: .files, icon: "doc")
+        var usage = SearchUsage()
+        usage.recordOpen(row, query: "some body text", fullText: true)
+        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertNil(restored.learnedID(for: "some body text", source: .files, fullText: true))
+        usage.setPreferred(row, for: "minutes alias", fullText: true)
+        XCTAssertEqual(usage.learnedID(for: "minutes alias", source: .files, fullText: true), row.id)
+        usage.recordOpen(row, query: "min")
+        XCTAssertEqual(usage.learnedID(for: "min", source: .files, fullText: true), row.id)
+        usage.recordOpen(row, query: "minut", fullText: true)
+        XCTAssertEqual(usage.learnedID(for: "minut", source: .files, fullText: true), row.id)
+    }
+
+    func testMatchesTheFilenameOnlyEvenIfTheFolderOrDocumentContainsTheQuery() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("Budget 2026")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let note = root.appendingPathComponent("Minutes.txt")
+        try Data("Budget 2026".utf8).write(to: note)
+        let query = SpotlightFilenameQuery(["budget", "2026"])
+        XCTAssertFalse(query.matches(note))
+        XCTAssertFalse(query.matches(root.appendingPathComponent("Budget notes.txt")))
+        XCTAssertTrue(query.matches(root.appendingPathComponent("2026 BUDGET.txt")))
+        XCTAssertTrue(query.matches(root))
+        XCTAssertFalse(query.matches(try XCTUnwrap(URL(string: "https://example.org/budget2026"))))
+    }
+
+    func testFilenameInitialsAreAnchoredAndSymbolsStayLiteral() {
+        func matches(_ query: String, _ title: String) -> Bool {
+            SpotlightFilenameQuery([query]).matches(URL(fileURLWithPath: "/tmp/" + title))
+        }
+        for title in ["Monthly Report.pdf", "Monthly-Report", "Mónthly_Réport"] {
+            XCTAssertTrue(matches("mr", title))
+        }
+        XCTAssertFalse(matches("mr", "Mirror.jpg"))
+        XCTAssertTrue(matches("résumé", "Resume 2026.pages"))
+        XCTAssertTrue(matches("#budget", "Notes #budget.txt"))
+        XCTAssertFalse(matches("#budget", "Budget.txt"))
+        XCTAssertFalse(matches("a*b", "aXb.txt"))
+        XCTAssertTrue(matches("a*b", "a*b.txt"))
+        XCTAssertTrue(matches(".pdf", "Invoice.PDF"))
+        XCTAssertFalse(matches("", "Anything"))
+    }
+}
+
+#if os(macOS)
 final class SpotlightQueryTests: XCTestCase {
     func testScopeDefaultsToRealHomeAndPersistsChoice() throws {
         let suite = "Keyline-Scope-" + UUID().uuidString
@@ -43,10 +92,10 @@ final class SpotlightQueryTests: XCTestCase {
     @MainActor
     func testDisabledAndComputerSearch() async throws {
         let search = SpotlightFileSearch()
-        let off = try await search.search(String(repeating: "x", count: 1025), fullText: true, scope: .off)
+        let off = try await search.search(String(repeating: "x", count: 1025), scope: .off)
         XCTAssertTrue(off.items.isEmpty)
         XCTAssertFalse(off.partial)
-        let computer = try await search.search("Keyline", fullText: false, scope: .computer)
+        let computer = try await search.search("Keyline", scope: .computer)
         XCTAssertLessThanOrEqual(computer.items.count, 160)
     }
 
@@ -54,13 +103,10 @@ final class SpotlightQueryTests: XCTestCase {
     func testSingleTermsNeverUseSingletonGroups() async {
         for term in ["x", "report", "#maybee", "O'Brien", "100%", "a*b", "a?b", "a\\b", "\""] {
             let title = SpotlightFileSearch.filenamePredicate([term])
-            let content = SpotlightFileSearch.contentPredicate([term])
             XCTAssertFalse(title is NSCompoundPredicate)
-            XCTAssertFalse(content is NSCompoundPredicate)
             let document = [NSMetadataItemFSNameKey: "My \(term).pdf", "kMDItemTextContent": "unrelated"]
             XCTAssertTrue(title.evaluate(with: document), term)
-            XCTAssertFalse(content.evaluate(with: document), term)
-            XCTAssertTrue(content.evaluate(with: ["kMDItemTextContent": "word \(term) here"]), term)
+            XCTAssertFalse(title.evaluate(with: [NSMetadataItemFSNameKey: "note.pdf", "kMDItemTextContent": "word \(term) here"]), term)
         }
         for term in ["a*b", "a?b"] {
             let title = SpotlightFileSearch.filenamePredicate([term])
@@ -70,9 +116,9 @@ final class SpotlightQueryTests: XCTestCase {
         XCTAssertEqual(initials?.compoundPredicateType, .or)
         XCTAssertEqual(initials?.subpredicates.count, 4)
         XCTAssertTrue(initials?.subpredicates.allSatisfy { !($0 is NSCompoundPredicate) } == true)
-        let content = SpotlightFileSearch.contentPredicate(["annual", "report"])
-        XCTAssertTrue(content.evaluate(with: ["kMDItemTextContent": "Report for annual meeting"]))
-        XCTAssertFalse(content.evaluate(with: ["kMDItemTextContent": "Quarterly report"]))
+        let title = SpotlightFileSearch.filenamePredicate(["annual", "report"])
+        XCTAssertTrue(title.evaluate(with: [NSMetadataItemFSNameKey: "Report for annual meeting"]))
+        XCTAssertFalse(title.evaluate(with: [NSMetadataItemFSNameKey: "Quarterly report", "kMDItemTextContent": "annual"]))
     }
 
     // NSMetadataQuery validates predicates differently from evaluate(with:).
@@ -80,13 +126,12 @@ final class SpotlightQueryTests: XCTestCase {
     @MainActor
     func testLiveSpotlightQueries() async throws {
         let search = SpotlightFileSearch()
-        for (query, fullText) in [("x", false), ("mr", false), ("Keyline probe", false),
-                                  ("#maybee", true), ("O'Brien", false), ("a*b?", true),
-                                  ("annual report", true)] {
-            let result = try await search.search(query, fullText: fullText)
+        for query in ["x", "mr", "Keyline probe", "#maybee", "O'Brien", "a*b?", "annual report"] {
+            let result = try await search.search(query)
+            let filename = SpotlightFilenameQuery(query.split(separator: " ").map(String.init))
             XCTAssertLessThanOrEqual(result.items.count, 160)
             XCTAssertTrue(result.items.allSatisfy { item in
-                item.url.map { SpotlightScope.home.includes($0) } == true
+                item.url.map { SpotlightScope.home.includes($0) && filename.matches($0) && item.title == $0.lastPathComponent } == true
             })
             XCTAssertEqual(Set(result.items.map(\.id)).count, result.items.count)
             XCTAssertTrue(result.items.allSatisfy { $0.source == .files && $0.url?.isFileURL == true })
@@ -97,18 +142,18 @@ final class SpotlightQueryTests: XCTestCase {
     func testRapidReplacementAndInputLimits() async throws {
         let search = SpotlightFileSearch()
         for text in ["k", "ke", "key", "keyl", "keyline"] {
-            let old = Task { try await search.search(text, fullText: true) }
+            let old = Task { try await search.search(text) }
             await Task.yield()
             old.cancel()
             do { _ = try await old.value } catch is CancellationError {}
         }
-        _ = try await search.search("fresh", fullText: false)
-        let blank = try await search.search(" \n\t ", fullText: true)
+        _ = try await search.search("fresh")
+        let blank = try await search.search(" \n\t ")
         XCTAssertTrue(blank.items.isEmpty)
         XCTAssertFalse(blank.partial)
         for input in [String(repeating: "x ", count: 25), String(repeating: "é", count: 513)] {
             do {
-                _ = try await search.search(input, fullText: true)
+                _ = try await search.search(input)
                 XCTFail("Oversized query was accepted")
             } catch {
                 XCTAssertTrue(error.localizedDescription.contains("too long"))

@@ -20,6 +20,7 @@ struct LauncherSettings: View {
     @State private var showingImporter = false
     @State private var pairingCode = ""
     @State private var exporting = false
+    @State private var confirmingHistoryReset = false
     @State private var learningDocument: LearningDocument?
     @State private var errorMessage: String?
     @State private var editingApp = false
@@ -35,13 +36,14 @@ struct LauncherSettings: View {
     @State private var importingClient = false
     @State private var clientError: String?
     @State private var selection: Pane?
+    @State private var showingHistory: Bool
     @FocusState private var focused: Entry?
 
     private enum Entry { case client, username, password }
     private enum Pane: String {
-        case files, drive, mail, bookmarks, safari, personal, apps, shortcuts, sync, general
+        case general, sync, files, drive, mail, safari, personal, apps, shortcuts
         #if os(macOS)
-        case spotlight
+        case spotlight, updates
         #endif
 
         init?(source: SearchSource?) {
@@ -49,8 +51,7 @@ struct LauncherSettings: View {
             case .files: self = .files
             case .drive: self = .drive
             case .mail: self = .mail
-            case .bookmark: self = .bookmarks
-            case .safari: self = .safari
+            case .bookmark, .safari: self = .safari
             case .contacts, .calendar, .reminders: self = .personal
             case .apps: self = .apps
             case .shortcuts: self = .shortcuts
@@ -64,15 +65,15 @@ struct LauncherSettings: View {
             case .files: "Folders & Pins"
             case .drive: "Google Drive"
             case .mail: "Mail"
-            case .bookmarks: "Safari Bookmarks"
-            case .safari: "Safari History"
+            case .safari: "Safari"
             case .personal: "Apple Sources"
             case .apps: "Apps"
             case .shortcuts: "Shortcuts"
             case .sync: "Device Sync"
             case .general: "General"
             #if os(macOS)
-            case .spotlight: "Spotlight Scope"
+            case .spotlight: "Spotlight"
+            case .updates: "Updates"
             #endif
             }
         }
@@ -82,7 +83,6 @@ struct LauncherSettings: View {
             case .files: "folder"
             case .drive: "externaldrive"
             case .mail: "envelope"
-            case .bookmarks: "bookmark"
             case .safari: "safari"
             case .personal: "person.crop.circle"
             case .apps: "square.grid.2x2"
@@ -91,6 +91,7 @@ struct LauncherSettings: View {
             case .general: "slider.horizontal.3"
             #if os(macOS)
             case .spotlight: "magnifyingglass"
+            case .updates: "arrow.down.circle"
             #endif
             }
         }
@@ -100,12 +101,14 @@ struct LauncherSettings: View {
     init(model: LauncherModel, launcher: MacLauncherDelegate?, initialSection: SearchSource?) {
         self.model = model
         self.launcher = launcher
-        _selection = State(initialValue: Pane(source: initialSection) ?? .files)
+        _selection = State(initialValue: Pane(source: initialSection) ?? .general)
+        _showingHistory = State(initialValue: initialSection == .safari)
     }
     #else
     init(model: LauncherModel, initialSection: SearchSource?) {
         self.model = model
         _selection = State(initialValue: Pane(source: initialSection))
+        _showingHistory = State(initialValue: initialSection == .safari)
     }
     #endif
 
@@ -159,7 +162,7 @@ struct LauncherSettings: View {
                 .listStyle(.sidebar)
                 .frame(width: 190)
                 Divider()
-                detail(selection ?? .files)
+                detail(selection ?? .general)
             }
             #else
             if let selection {
@@ -205,6 +208,13 @@ struct LauncherSettings: View {
 
     @ViewBuilder
     private var navigation: some View {
+        Section {
+            row(.general)
+            row(.sync)
+            #if os(macOS)
+            if launcher != nil { row(.updates) }
+            #endif
+        }
         Section("Files") {
             row(.files)
             row(.drive)
@@ -214,15 +224,10 @@ struct LauncherSettings: View {
         }
         Section("Sources") {
             row(.mail)
-            row(.bookmarks)
             row(.safari)
             row(.personal)
             row(.apps)
             row(.shortcuts)
-        }
-        Section("Other") {
-            row(.sync)
-            row(.general)
         }
     }
 
@@ -254,17 +259,18 @@ struct LauncherSettings: View {
     #if os(iOS)
     private func summary(_ pane: Pane) -> String {
         switch pane {
-        case .files: model.hasFileGrants ? "\(model.folderCount + model.pinnedFiles.count) entries" : "iCloud Drive and On My iPhone"
+        case .files: model.hasFileGrants ? "\((model.folderCount + model.pinnedFiles.count).formatted()) indexed" : "iCloud Drive and On My iPhone"
         case .drive: model.account == nil ? "Not connected" : driveItemCount
         case .mail: model.mailUsername == nil && model.fastmail.username == nil
             ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
-        case .bookmarks: model.searchableBookmarks > 0 ? "\(model.searchableBookmarks.formatted()) indexed" : "Import bookmarks and Favorites"
-        case .safari: model.searchableHistory > 0 ? "\(model.searchableHistory.formatted()) pages" : "Import browsing history"
+        case .safari: model.searchableBookmarks + model.searchableHistory > 0
+            ? "\(model.searchableBookmarks.formatted()) bookmarks · \(model.searchableHistory.formatted()) pages"
+            : "Bookmarks and browsing history"
         case .personal: "Calendar, Contacts and Reminders"
         case .apps: "App links and custom launchers"
         case .shortcuts: model.shortcutCount > 0 ? "\(model.shortcutCount.formatted()) indexed" : "Search and run Apple Shortcuts"
-        case .sync: model.pairing.connected ? "Paired with Mac" : "Favorites, abbreviations and handoff"
-        case .general: "Device-only sources, learning and examples"
+        case .sync: model.pairing.connected ? "Paired with Mac" : "Pair with your Mac"
+        case .general: "Search, suggestions and learning"
         }
     }
     #endif
@@ -275,8 +281,14 @@ struct LauncherSettings: View {
             case .files: files
             case .drive: drive
             case .mail: mail
-            case .bookmarks: bookmarks
-            case .safari: safari
+            case .safari:
+                Picker("Safari data", selection: $showingHistory) {
+                    Text("Bookmarks").tag(false)
+                    Text("History").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if showingHistory { safariHistory } else { bookmarks }
             case .personal: personal
             case .apps: apps
             case .shortcuts: ShortcutSettings(model: model)
@@ -284,8 +296,10 @@ struct LauncherSettings: View {
                 DeviceSyncSettings(model: model, pairingCode: $pairingCode) {
                     pick(.deviceFolder)
                 }
-            case .general: otherSettings
+            case .general: general
             #if os(macOS)
+            case .updates:
+                if let launcher { UpdateSettings(launcher: launcher) }
             case .spotlight: SpotlightSettings(model: model, addFolder: { pick(.folder) })
             #endif
             }
@@ -312,6 +326,11 @@ struct LauncherSettings: View {
                            denied: people == .denied, restricted: people == .restricted) {
                 await model.enableContacts()
             }
+            #if os(iOS)
+            if #available(iOS 18.0, *), people == .limited, let settings = URL(string: UIApplication.openSettingsURLString) {
+                Link("Manage limited Contacts access", destination: settings)
+            }
+            #endif
             AppleSourceRow(name: "Reminders", icon: "checklist", pane: "Reminders",
                            count: model.remindersAllowed ? model.remindersCount : nil,
                            denied: reminders == .denied, restricted: reminders == .restricted) {
@@ -321,7 +340,10 @@ struct LauncherSettings: View {
     }
 
     @ViewBuilder
-    private var otherSettings: some View {
+    private var general: some View {
+        #if os(macOS)
+        if let launcher { MacShortcutSettings(launcher: launcher) }
+        #endif
         Section("Search") {
             Toggle("Include device-only sources", isOn: Binding(
                 get: { model.platformExtras },
@@ -329,10 +351,10 @@ struct LauncherSettings: View {
             ))
             .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
             #if os(macOS)
-            Text("Adds installed apps, Spotlight, local Drive discovery and Mac app destinations. Also shows settings for local Mail, live Safari and automatic Shortcut indexing.")
+            Text("Adds Spotlight filename search, Mac apps and local Drive folders. Also enables settings for Apple Mail, live Safari and Shortcuts.")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
-            Text("Adds iPhone links for Google Maps and Chrome. Leave off for the same built-in launchers as your Mac.")
+            Text("Adds iPhone links for Google Maps and Chrome. Leave off to keep the same built-in launchers as your Mac.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
             Toggle("Show example files", isOn: Binding(
@@ -340,8 +362,26 @@ struct LauncherSettings: View {
                 set: { enabled in Task { await model.setExamples(enabled) } }
             ))
         }
-        Section("Learned abbreviations") {
-            Button("Device Sync", systemImage: "lock.icloud") { select(.sync) }
+        Section {
+            Toggle("Suggest frequent destinations", isOn: Binding(
+                get: { model.suggestsDestinations }, set: model.setSuggestsDestinations
+            ))
+            .accessibilityIdentifier("tab-suggestions")
+            if model.hasDestinationHistory {
+                Button("Clear destination history…", role: .destructive) { confirmingHistoryReset = true }
+                    .confirmationDialog("Clear destination history on this device?",
+                                        isPresented: $confirmingHistoryReset, titleVisibility: .visible) {
+                        Button("Clear history", role: .destructive) { model.resetDestinationHistory() }
+                    } message: {
+                        Text("Your favorites and learned abbreviations will stay the same.")
+                    }
+            }
+        } header: {
+            Text("Send To")
+        } footer: {
+            Text("Tab or the send arrow shows frequent choices first for each kind of item. History stays on this device.")
+        }
+        Section {
             if cloudAvailable {
                 Toggle("Sync learning with iCloud", isOn: Binding(
                     get: { model.syncLearning },
@@ -356,28 +396,12 @@ struct LauncherSettings: View {
                     errorMessage = error.localizedDescription
                 }
             }
-            Button("Import learning", systemImage: "square.and.arrow.down") {
-                pick(.learning)
-            }
+            Button("Import learning", systemImage: "square.and.arrow.down") { pick(.learning) }
+        } header: {
+            Text("Learning")
+        } footer: {
+            Text("Transfer favorites, recents and abbreviations manually. Use Device Sync to keep shared items up to date.")
         }
-        #if os(macOS)
-        if let launcher {
-            UpdateSettings(launcher: launcher)
-            Section("Mac shortcut") {
-                Picker("Show Keyline", selection: Binding(
-                    get: { launcher.preferredShortcut },
-                    set: launcher.useShortcut
-                )) {
-                    ForEach(MacLauncherShortcut.allCases) { shortcut in
-                        Text(shortcut.label).tag(shortcut)
-                    }
-                }
-                if let error = launcher.hotKeyError {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        #endif
     }
 
     private func pick(_ type: ImportType) {
@@ -397,10 +421,10 @@ struct LauncherSettings: View {
     private var files: some View {
         Section("Folders & Pins") {
             #if os(iOS)
-            Text("Choose a folder in iCloud Drive or On My iPhone. If a provider only offers individual files, pin the ones you use.")
+            Text("Search a folder in iCloud Drive or On My iPhone, or pin individual files.")
                 .font(.footnote).foregroundStyle(.secondary)
             #else
-            Text("Choose a folder in iCloud Drive or on this Mac. Search by filename, or use Full Text for available documents.")
+            Text("Search by filename. Choose Full Text to look inside supported documents in folders you add.")
                 .font(.footnote).foregroundStyle(.secondary)
             #endif
             Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
@@ -428,7 +452,7 @@ struct LauncherSettings: View {
                         .help("Remove access in Keyline. The original stays in place.")
                     }
                 }
-                Text("Removing access leaves the original files in place. Add the same folder as a copy destination to allow writing.")
+                Text("Removing access leaves your files in place. To allow copies, add the folder as a copy destination.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !model.folderRoots.isEmpty {
                     Text("\(model.folderCount.formatted()) folder entries" + (model.showingCachedFiles ? " · Includes cached titles" : ""))
@@ -453,9 +477,6 @@ struct LauncherSettings: View {
             if model.platformExtras {
                 Text("Choosing your home folder or disk discovers Google Drive accounts. Add individual folders to index their contents by name.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button("Spotlight scope · " + model.spotlightScope.label, systemImage: "magnifyingglass") {
-                    select(.spotlight)
-                }
             }
             #endif
             if let warning = model.folderWarning {
@@ -549,7 +570,7 @@ struct LauncherSettings: View {
             }
         }
         if editingMail {
-            Section("Need a password?") {
+            DisclosureGroup("Get an app-specific password") {
                 Link("Open Apple Account", destination: URL(string: "https://account.apple.com/")!)
                 Text("Under Sign-In and Security, choose App-Specific Passwords. Generate one for Keyline and paste it above. Spaces and dashes are fine.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -635,7 +656,8 @@ struct LauncherSettings: View {
         }
         if model.bookmarkCount > 0 || model.bookmarkBusy { bookmarkStatus }
         #if os(iOS)
-        Text("In Settings → Apps → Safari → Export, select only Bookmarks. Save the ZIP to Files, then import it here.")
+        Text("In Settings → Apps → Safari → Export, choose Bookmarks and save the ZIP to Files.")
+            .font(.footnote).foregroundStyle(.secondary)
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             Button("Export from Safari", systemImage: "square.and.arrow.up") {
@@ -654,7 +676,7 @@ struct LauncherSettings: View {
             pick(.bookmarks)
         }
         .disabled(model.bookmarkBusy)
-        Text("Choose a Safari ZIP, Bookmarks.html or Bookmarks.plist. Import again to refresh the copy on this device.")
+        Text("Accepts Safari ZIP, HTML or plist files. Import again to refresh.")
             .font(.footnote).foregroundStyle(.secondary)
         if model.bookmarkCount > 0 {
             Button("Clear imported bookmarks", role: .destructive) {
@@ -664,7 +686,7 @@ struct LauncherSettings: View {
         }
     }
 
-    private var safari: some View {
+    private var safariHistory: some View {
         Section("Safari History") {
             #if os(macOS)
             if model.platformExtras {
@@ -858,9 +880,11 @@ struct LauncherSettings: View {
             }
         }
         if let id = model.googleClientID, !changingClient {
-            Section("Public client ID") {
-                Text(id).font(.footnote.monospaced()).textSelection(.enabled)
-                ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
+            Section {
+                DisclosureGroup("Public client ID") {
+                    Text(id).font(.footnote.monospaced()).textSelection(.enabled)
+                    ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
+                }
                 if model.account == nil {
                     Button("Change client ID") {
                         changingClient = true
@@ -875,7 +899,7 @@ struct LauncherSettings: View {
                 }
             }
         } else {
-            Section("First setup") {
+            DisclosureGroup("Create a Google client ID") {
                 Text("Enable the Drive API. In Google Auth Platform, create an iOS client with this bundle ID for both iPhone and Mac.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Text(Bundle.main.bundleIdentifier ?? "").font(.body.monospaced()).textSelection(.enabled)
@@ -1267,12 +1291,12 @@ private struct SpotlightSettings: View {
                     .textSelection(.enabled)
             }
             Text(model.spotlightScope == .off
-                 ? "Keyline still searches titles and supported document contents in folders and pins."
-                 : "Spotlight adds filenames to All and Files. Turn on Full Text in the launcher to include document contents.")
+                 ? "Keyline still searches folders and files you’ve added."
+                 : "Spotlight matches file and folder names only. Full Text can search inside documents you’ve added to Keyline.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if model.spotlightScope != .off {
-            Section("Test Spotlight") {
+            DisclosureGroup("Test a filename") {
                 HStack {
                     TextField("Part of a filename", text: $filename)
                         .textFieldStyle(.roundedBorder)
@@ -1302,7 +1326,7 @@ private struct SpotlightSettings: View {
             .onDisappear { resetCheck() }
         }
         Section("Missing a folder?") {
-            Text("Choose a synced folder or its Finder alias. Keyline indexes the original folder separately, even if it’s outside the Spotlight scope.")
+            Text("Add a folder or Finder alias to search it independently of Spotlight.")
                 .font(.footnote).foregroundStyle(.secondary)
             Button("Add Folder or Alias…", systemImage: "folder.badge.plus", action: addFolder)
         }
@@ -1390,25 +1414,65 @@ enum MacFolderPicker {
     }
 }
 
-private struct UpdateSettings: View {
+private struct MacShortcutSettings: View {
     @ObservedObject var launcher: MacLauncherDelegate
 
     var body: some View {
-        Section("Keyline " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")) {
+        Section("Keyboard shortcut") {
+            Picker("Show Keyline", selection: Binding(
+                get: { launcher.preferredShortcut }, set: launcher.useShortcut
+            )) {
+                ForEach(MacLauncherShortcut.allCases) { shortcut in
+                    Text(shortcut.label).tag(shortcut)
+                }
+            }
+            if let error = launcher.hotKeyError {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct UpdateSettings: View {
+    @ObservedObject var launcher: MacLauncherDelegate
+    private var installed: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
+        return "\(version) (\(build))"
+    }
+
+    var body: some View {
+        Section("Updates") {
+            LabeledContent("Installed version", value: installed)
             if launcher.canUpdate {
                 Toggle("Install updates automatically", isOn: Binding(
                     get: { launcher.automaticUpdates }, set: { launcher.setAutomaticUpdates($0) }
                 ))
-                HStack {
-                    Button("Check for Updates…") { launcher.checkForUpdate() }
-                    Button("GitHub access…") { launcher.checkForUpdate("account") }
+                Button("Check for Updates…") { launcher.checkForUpdate() }
+                    .disabled(launcher.checkingUpdate)
+                Text(launcher.updateStatus)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                if launcher.automaticUpdates && !launcher.checkingUpdate {
+                    if let next = launcher.nextAutomaticCheck {
+                        LabeledContent("Next check after", value: next.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Text("Keyline checks and restarts while the launcher is hidden.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                .disabled(launcher.checkingUpdate)
-                Text(launcher.updateStatus).font(.footnote).foregroundStyle(.secondary)
-                Link("Download Mac installer", destination: URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
-                    .font(.footnote)
             } else {
                 Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
+            }
+        }
+        if launcher.canUpdate {
+            Section {
+                Button("GitHub access…") { launcher.checkForUpdate("account") }
+                    .disabled(launcher.checkingUpdate)
+                Link("Download Mac installer", destination: URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
+            } header: {
+                Text("Private releases")
+            } footer: {
+                Text("Keyline needs read access to its GitHub releases. For a manual update, quit Keyline and run the installer over your existing copy.")
             }
         }
     }

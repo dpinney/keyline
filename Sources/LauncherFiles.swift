@@ -17,6 +17,57 @@ struct LauncherRequest: Equatable, Sendable {
     }
 }
 
+/// Coalesce the same file reached through different grants. These paths
+/// are only for comparing visible results. They never confer access, enter
+/// the title cache or replace the winning row's bookmark or learned ID.
+struct FileSearchLocations: Sendable {
+    var roots: [UUID: String] = [:]
+    var pins: [String: String] = [:]
+
+    private func path(_ row: SearchItem) -> String? {
+        guard row.source == .files else { return nil }
+        if let url = row.url, url.isFileURL { return url.standardizedFileURL.path }
+        if let pin = pins[row.id] { return pin }
+        guard let (grant, relative) = FolderCatalog.location(row.id), let root = roots[grant] else { return nil }
+        if relative.isEmpty { return root }
+        return (root.hasSuffix("/") ? root : root + "/") + relative
+    }
+
+    func unique(_ rows: [SearchItem], retaining id: String?) -> [SearchItem] {
+        guard rows.count > 1, !pins.isEmpty || roots.count > 1 || rows.contains(where: {
+            $0.source == .files && $0.url?.isFileURL == true
+        }) else { return rows }
+        var seen = Set<String>()
+        if let id, let selected = rows.first(where: { $0.id == id }), let key = path(selected) {
+            seen.insert(key)
+        }
+        return rows.filter { row in
+            guard row.id != id, let key = path(row) else { return true }
+            return seen.insert(key).inserted
+        }
+    }
+
+    // A pin can outrank the same document in a shared folder. Handoff
+    // needs the grant-relative breadcrumb, never the absolute pin path.
+    // Only accept a unique, already indexed document from a current grant.
+    func grantedCopy(of row: SearchItem, in index: SearchIndex) -> SearchItem? {
+        guard !row.isFolder, row.id.hasPrefix("pin:") || row.id.hasPrefix("spotlight:"),
+              let path = path(row) else { return nil }
+        var match: SearchItem?
+        for (grant, root) in roots {
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            guard path.hasPrefix(prefix) else { continue }
+            let relative = path.dropFirst(prefix.count)
+            guard !relative.isEmpty, let file = index.item(withID: "file:\(grant):\(relative)"),
+                  FolderCatalog.cachedLocation(file) != nil, file.title == row.title,
+                  !file.isFolder, file.desktopDrive != true else { continue }
+            guard match == nil else { return nil }
+            match = file
+        }
+        return match
+    }
+}
+
 /// Derived, device-only metadata. Each load intersects the snapshot with the
 /// current grants. All file operations still have to resolve a live bookmark.
 actor FolderTitleCache {

@@ -56,11 +56,15 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         launchSettings(app)
         capture("Keyline-iPhone-Settings")
-        tapButton("settings-bookmarks", in: app)
+        tapButton("settings-safari", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Bookmarks")
+        app.segmentedControls.buttons["History"].tap()
+        XCTAssertTrue(app.buttons["Import Safari history"].waitForExistence(timeout: 8))
+        app.segmentedControls.buttons["Bookmarks"].tap()
+        XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         tapButton("settings-back", in: app)
-        tapButton("settings-personal", in: app)
+        tapButton("settings-personal", in: app, scrollIfNeeded: true)
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
         }
@@ -118,8 +122,6 @@ final class KeylineUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
         capture("Keyline-iPhone-Fastmail")
         tapButton("settings-back", in: app)
-        let sync = app.buttons["settings-sync"]
-        if !sync.exists || !sync.isHittable { app.swipeUp() }
         tapButton("settings-sync", in: app)
         XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
@@ -222,6 +224,13 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
         XCTAssertTrue(renamed.isSelected)
         XCTAssertEqual(field.value as? String, "juniper")
+        app.buttons["Send Juniper Forecast"].tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 10))
+        app.buttons["Send Juniper Forecast"].tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        XCTAssertTrue((copy.value as? String)?.contains("suggested destination") == true, app.debugDescription)
         app.terminate()
 
         // Neither title should be visible to a different account while offline.
@@ -414,10 +423,9 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         defer { app.terminate() }
         launchSettings(app)
-        let general = app.buttons["settings-general"]
-        if !general.exists || !general.isHittable { app.swipeUp() }
         tapButton("settings-general", in: app)
-        tapButton("Export learning", in: app)
+        XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
+        tapButton("Export learning", in: app, scrollIfNeeded: true)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
         let local = app.descendants(matching: .any).matching(
@@ -486,9 +494,13 @@ final class KeylineUITests: XCTestCase {
     }
 
     @MainActor
-    private func tapButton(_ identifier: String, in app: XCUIApplication,
+    private func tapButton(_ identifier: String, in app: XCUIApplication, scrollIfNeeded: Bool = false,
                            file: StaticString = #filePath, line: UInt = #line) {
         let button = app.buttons[identifier]
+        // SwiftUI lists may not expose a row below the compact phone’s fold.
+        if scrollIfNeeded && (!button.waitForExistence(timeout: 2) || !button.isHittable) {
+            app.swipeUp()
+        }
         XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         button.tap()
     }

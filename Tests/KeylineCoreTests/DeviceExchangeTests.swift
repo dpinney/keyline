@@ -1,8 +1,25 @@
-#if os(macOS) || os(iOS)
 import Foundation
 import XCTest
 @testable import KeylineCore
 
+final class DeviceRefreshQueueTests: XCTestCase {
+    func testAutomaticChecksCoalesceAndForcedRefreshWinsInEitherOrder() {
+        var pending = DeviceRefreshQueue()
+        pending.enqueue(immediate: false, force: false)
+        XCTAssertNil(pending.take())
+        for force in [[true, false, false], [false, true, false], [false, false, true]] {
+            for manual in force { pending.enqueue(immediate: true, force: manual) }
+            XCTAssertEqual(pending.take(), .forced)
+            XCTAssertNil(pending.take())
+        }
+        pending.enqueue(immediate: true, force: false)
+        pending.enqueue(immediate: true, force: false)
+        XCTAssertEqual(pending.take(), .immediate)
+        XCTAssertNil(pending.take())
+    }
+}
+
+#if os(macOS) || os(iOS)
 final class DeviceExchangeTests: XCTestCase {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var shared: URL { root.appendingPathComponent("Shared", isDirectory: true) }
@@ -75,6 +92,29 @@ final class DeviceExchangeTests: XCTestCase {
         XCTAssertEqual(offer.resolve(in: index, options: defaults), local)
         XCTAssertNil(offer.resolve(in: SearchIndex(items: [other]), options: defaults))
         XCTAssertNil(offer.resolve(in: SearchIndex(items: [local, file("/Mac/Another/")]), options: defaults))
+    }
+
+    func testManualSyncRepairsDamagedIndexAndBadLearningDoesNotHideHandoff() async throws {
+        let (mac, phone, folder) = try pair()
+        let catalog = try sample()
+        let usage = SearchUsage()
+        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage)
+        let initial = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        XCTAssertNotNil(initial.received)
+        try await mac.sendHandoff(try XCTUnwrap(catalog.bookmarks.first), options: defaults)
+        try folder.write(Data("invalid learning".utf8), named: "learning-mac")
+        let damaged = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        XCTAssertNotNil(damaged.notice)
+        XCTAssertTrue(damaged.checkedHandoff)
+        XCTAssertEqual(damaged.handoff?.source, .bookmark)
+        try folder.write(Data("invalid catalog".utf8), named: "index")
+        let invalid = await phone.refresh(offer: nil, options: defaults, usage: usage, force: true)
+        XCTAssertNotNil(invalid.notice)
+        XCTAssertFalse(invalid.checkedHandoff)
+        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage, force: true)
+        let repaired = await phone.refresh(offer: nil, options: defaults, usage: usage, force: true)
+        XCTAssertNil(repaired.notice)
+        XCTAssertEqual(repaired.handoff, damaged.handoff)
     }
 
     func testFavoriteOnlyChangeRefreshesPairedLearning() async throws {

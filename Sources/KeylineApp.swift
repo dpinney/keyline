@@ -263,6 +263,9 @@ private struct LauncherLifecycle: ViewModifier {
             guard !model.spotlightSearching, model.query == text,
                   model.spotlightStatus?.contains("partial") != false else { return }
         }
+        guard model.searchesFullText else { return }
+        model.reset()
+        guard !model.searchesFullText, !model.fullTextSearching, !model.spotlightSearching else { return }
         FileHandle.standardOutput.write(Data("Keyline Spotlight checks passed\n".utf8))
     }
     #endif

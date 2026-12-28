@@ -30,12 +30,12 @@ final class AppleReminderSource {
     }
 
     func items() async -> [SearchItem] {
+        refreshRevision += 1
+        let revision = refreshRevision
         guard status == .fullAccess else {
             snapshot = ReminderSnapshot()
             return []
         }
-        refreshRevision += 1
-        let revision = refreshRevision
         let updated = await reader.snapshot()
         guard status == .fullAccess else {
             snapshot = ReminderSnapshot()

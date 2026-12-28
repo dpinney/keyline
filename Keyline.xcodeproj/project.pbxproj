@@ -283,6 +283,12 @@
 		E01100000000000000000D01 /* Destinations.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Destinations.swift; sourceTree = "<group>";
 		};
+		E01100000000000000000D09 /* MacUpdateSchedule.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateSchedule.swift; sourceTree = "<group>";
+		};
+		E01100000000000000000D08 /* DestinationHistory.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationHistory.swift; sourceTree = "<group>";
+		};
 		E01100000000000000000D02 /* PlanEditor.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanEditor.swift; sourceTree = "<group>";
 		};
@@ -349,6 +355,12 @@
 		A01100000000000000000D01 /* Destinations.swift in build */ = {
 			isa = PBXBuildFile; fileRef = E01100000000000000000D01 /* Destinations.swift */;
 		};
+		A01100000000000000000D09 /* MacUpdateSchedule.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D09 /* MacUpdateSchedule.swift */;
+		};
+		A01100000000000000000D08 /* DestinationHistory.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D08 /* DestinationHistory.swift */;
+		};
 		A01100000000000000000D02 /* PlanEditor.swift in build */ = {
 			isa = PBXBuildFile; fileRef = E01100000000000000000D02 /* PlanEditor.swift */;
 		};
@@ -407,6 +419,8 @@
 			    B94A5025E5085E41CBC651ED /* GoogleAuth.swift */,
 			    CEC91421B9F1E190F0779B06 /* KeylineApp.swift */,
 			    E01100000000000000000D01 /* Destinations.swift */,
+			    E01100000000000000000D08 /* DestinationHistory.swift */,
+			    E01100000000000000000D09 /* MacUpdateSchedule.swift */,
 			    E01100000000000000000D02 /* PlanEditor.swift */,
 			    E01100000000000000000D03 /* DeviceHandoff.swift */,
 			    00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */,
@@ -481,6 +495,8 @@
 			    6833BCA0D9A195BCACC03E8A /* GoogleAuth.swift in build */,
 			    ED99329732A88BEB909306DF /* KeylineApp.swift in build */,
 			    A01100000000000000000D01 /* Destinations.swift in build */,
+			    A01100000000000000000D08 /* DestinationHistory.swift in build */,
+			    A01100000000000000000D09 /* MacUpdateSchedule.swift in build */,
 			    A01100000000000000000D02 /* PlanEditor.swift in build */,
 			    A01100000000000000000D03 /* DeviceHandoff.swift in build */,
 			    47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */,
@@ -609,7 +625,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "26";
+			    "CURRENT_PROJECT_VERSION" = "27";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -621,7 +637,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.9.0";
+			    "MARKETING_VERSION" = "0.9.1";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -639,7 +655,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "26";
+			    "CURRENT_PROJECT_VERSION" = "27";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -651,7 +667,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.9.0";
+			    "MARKETING_VERSION" = "0.9.1";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

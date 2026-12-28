@@ -119,16 +119,18 @@ enum PlatformHandoff {
 
     static func share(
         _ payload: HandoffPayload,
+        onSuccess: @escaping () -> Void,
         onFailure: @escaping (Error) -> Void = { _ in }
     ) throws {
-        try presentShare(payload.url, access: sharedAccess(for: payload), onFailure: onFailure)
+        try presentShare(payload.url, access: sharedAccess(for: payload), onSuccess: onSuccess, onFailure: onFailure)
     }
 
-    static func shareText(_ text: String, onFailure: @escaping (Error) -> Void) throws {
-        try presentShare(text, access: HandoffAccess(root: nil), onFailure: onFailure)
+    static func shareText(_ text: String, onSuccess: @escaping () -> Void, onFailure: @escaping (Error) -> Void) throws {
+        try presentShare(text, access: HandoffAccess(root: nil), onSuccess: onSuccess, onFailure: onFailure)
     }
 
-    private static func presentShare(_ value: Any, access: HandoffAccess, onFailure: @escaping (Error) -> Void) throws {
+    private static func presentShare(_ value: Any, access: HandoffAccess, onSuccess: @escaping () -> Void,
+                                     onFailure: @escaping (Error) -> Void) throws {
         #if os(macOS)
         guard let view = (NSApp.keyWindow ?? NSApp.mainWindow)?.contentView else {
             throw HandoffError.noWindow
@@ -136,6 +138,7 @@ enum PlatformHandoff {
         guard shareSession == nil else { throw HandoffError.shareInProgress }
         let session = MacShareSession(value: value, access: access) { error in
             shareSession = nil
+            if error == nil { onSuccess() }
             if let error, (error as NSError).code != NSUserCancelledError {
                 onFailure(error)
             }
@@ -150,8 +153,9 @@ enum PlatformHandoff {
             popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
             popover.permittedArrowDirections = []
         }
-        activity.completionWithItemsHandler = { [access] _, _, _, error in
+        activity.completionWithItemsHandler = { [access] _, completed, _, error in
             withExtendedLifetime(access) {}
+            if completed && error == nil { Task { @MainActor in onSuccess() } }
             if let error, (error as NSError).code != NSUserCancelledError {
                 Task { @MainActor in onFailure(error) }
             }
@@ -193,11 +197,14 @@ enum PlatformHandoff {
     private static var mailSession: MailSession?
 
     static func compose(_ input: ActionInput, to recipient: String?, blank: Bool,
-                        attachment: HandoffPayload?, onFailure: @escaping (Error) -> Void) async throws {
+                        attachment: HandoffPayload?, onSuccess: @escaping () -> Void,
+                        onFailure: @escaping (Error) -> Void) async throws {
         guard recipient.map(ActionInput.validAddress) ?? true else { throw DestinationFailure.mail }
         guard let attachment else {
             guard let draft = input.draftURL(to: recipient, blank: blank),
                   await ApplicationSource.openURL(draft) else { throw DestinationFailure.mail }
+            // For an external mail app, opening the editable draft is the handoff.
+            onSuccess()
             return
         }
         guard mailSession == nil, attachment.url.isFileURL else { throw DestinationFailure.mail }
@@ -205,6 +212,7 @@ enum PlatformHandoff {
         let file = attachment.url
         let finish: (Error?) -> Void = { error in
             mailSession = nil
+            if error == nil { onSuccess() }
             if let error, (error as NSError).code != NSUserCancelledError { onFailure(error) }
         }
         #if os(macOS)
@@ -345,7 +353,7 @@ private final class MacShareSession: NSObject, NSSharingServicePickerDelegate, N
     nonisolated func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
         guard service == nil else { return }
         Task { @MainActor [weak self] in
-            self?.complete(nil)
+            self?.complete(CocoaError(.userCancelled))
         }
     }
 
@@ -453,7 +461,13 @@ private final class MailSession: NSObject, MFMailComposeViewControllerDelegate {
     init(finish: @escaping (Error?) -> Void) { self.finish = finish }
     func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult,
                                error: Error?) {
-        let failure: Error? = result == .failed ? (error ?? DestinationFailure.mail) : nil
+        let failure: Error?
+        switch result {
+        case .sent, .saved: failure = nil
+        case .cancelled: failure = CocoaError(.userCancelled)
+        case .failed: failure = error ?? DestinationFailure.mail
+        @unknown default: failure = DestinationFailure.mail
+        }
         controller.dismiss(animated: true) { self.finish(failure) }
     }
 }
