@@ -64,6 +64,27 @@ final class LauncherSpeedTests: XCTestCase {
         }
     }
 
+    func testSparseAndDenseLearningMatchFullSortIncludingNewProviderRows() {
+        let rows = (0..<1_100).map { row("drive:\($0)", "Project \($0)") }
+        let index = SearchIndex(items: rows)
+        let remote = row("spotlight:new", "Project Zebra", .files)
+        var usage = SearchUsage()
+        usage.setFavorite(true, for: rows[987])
+        usage.recordOpen(rows[812], query: "foo")
+        usage.setFavorite(true, for: remote)
+        usage.recordOpen(remote, query: "bar")
+        for _ in 0..<2 {
+            let top = index.search("pro", usage: usage, indexedTitleMatches: [remote])
+            let all = index.search("pro", usage: usage, limit: 2_000, indexedTitleMatches: [remote])
+            XCTAssertEqual(top, Array(all.prefix(top.count)))
+            XCTAssertEqual(Array(top.prefix(3)), [remote, rows[987], rows[812]])
+            // Unavailable IDs should only affect the lookup strategy.
+            for n in 0..<550 {
+                usage.setFavorite(true, for: row("drive:missing:\(n)", "Absent"))
+            }
+        }
+    }
+
     func testRepeatedQueriesRespectLearningRevocationAndIndexReplacement() {
         let first = row("drive:one", "Draft Plan")
         let second = row("drive:two", "Drive Plan")

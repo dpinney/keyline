@@ -2501,9 +2501,12 @@ final class LauncherModel: ObservableObject {
         let currentDrive = driveIndex
         let currentSafari = safariIndex
         let currentFiles = folderIndex
-        let launchers = appItems + shortcutItems
-        let localItems = calendarItems + contactItems + reminderItems + launchers + pinnedFiles
-            + mailItems + (showExamples ? KeylineExamples.items : [])
+        // Capture cheap array snapshots here. Flatten them once on the worker
+        // so a large Contacts or Mail refresh keeps the search field free.
+        let localSources: [[SearchItem]] = [
+            calendarItems, contactItems, reminderItems, appItems, shortcutItems,
+            pinnedFiles, mailItems, showExamples ? KeylineExamples.items : []
+        ]
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
@@ -2517,7 +2520,7 @@ final class LauncherModel: ObservableObject {
         #endif
         guard revision == buildRevision else { return }
         let merge = Task.detached(priority: .userInitiated) { [reusable] in
-            SearchIndex(items: localItems, reusing: reusable)
+            SearchIndex(items: Array(localSources.joined()), reusing: reusable)
         }
         mergingIndexes = merge
         let rebuilt = await merge.value

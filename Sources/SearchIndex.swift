@@ -86,6 +86,23 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
+    // A short query may match thousands of titles. When only a handful
+    // have history, look those IDs up once instead of hashing every matching
+    // string three times. A dense history is cheaper to consult directly.
+    fileprivate func boostedOffsets(in offsets: [String: Int]) -> Set<Int>? {
+        let count = countsByItem.count + (stars?.count ?? 0) + (recentOpens?.count ?? 0)
+        guard offsets.count >= 512, count <= min(512, offsets.count / 10) else { return nil }
+        var result = Set<Int>()
+        result.reserveCapacity(count)
+        func include(_ id: String) {
+            if let offset = offsets[id] { result.insert(offset) }
+        }
+        countsByItem.keys.forEach(include)
+        stars?.keys.forEach(include)
+        recentOpens?.keys.forEach(include)
+        return result
+    }
+
     mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
         rememberSpotlightURL(item)
         if !fullText {
@@ -582,6 +599,7 @@ struct SearchIndex: Sendable {
         let canCorrect = eligible.contains(true)
         let scopedID = usage.preferredID(for: query, source: source, fullText: fullText)
         let globalID = source == nil ? nil : usage.preferredID(for: query, fullText: fullText)
+        let boosted = base == nil && limit <= 128 ? usage.boostedOffsets(in: offsetsByID) : nil
         let scopedOffset = scopedID.flatMap { offsetsByID[$0] }
         let globalOffset = globalID.flatMap { offsetsByID[$0] }
         var results: [RankedEntry] = []
@@ -616,9 +634,12 @@ struct SearchIndex: Sendable {
             guard let match else { return }
             if limit <= 128, results.count == limit, let last = results.last,
                last.tier.rawValue > match.tier.rawValue { return }
-            let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item),
-                                        quality: match.quality, favorite: usage.isFavorite(entry.item.id),
-                                        recent: usage.isRecent(entry.item.id))
+            // Rows arriving from another provider have no main-index offset.
+            let checkUsage = index >= entries.count || (boosted?.contains(index) ?? true)
+            let candidate = RankedEntry(index: index, tier: match.tier,
+                                        opens: checkUsage ? usage.openCount(for: entry.item) : 0,
+                                        quality: match.quality, favorite: checkUsage && usage.isFavorite(entry.item.id),
+                                        recent: checkUsage && usage.isRecent(entry.item.id))
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
