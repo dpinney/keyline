@@ -17,11 +17,19 @@ def verify_upload_sdk(info):
     print(f"Verified device SDK {sdk}.")
 
 
+def verify_export_compliance(info):
+    # The developer confirmed the current use of Apple's system encryption is exempt.
+    # Review this declaration if the app or its dependencies change how they encrypt data.
+    if info.get("ITSAppUsesNonExemptEncryption") is not False:
+        sys.exit("Review the export compliance declaration before uploading Keyline.")
+
+
 def verify(app):
     with (app / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
     if info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"]:
         verify_upload_sdk(info)
+        verify_export_compliance(info)
     if not any("keyline" in entry.get("CFBundleURLSchemes", []) for entry in info.get("CFBundleURLTypes", [])):
         sys.exit("The built app did not register keyline://search.")
 

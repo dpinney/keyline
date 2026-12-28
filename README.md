@@ -47,7 +47,9 @@ TestFlight needs an active [Apple Developer Program membership](https://develope
 
 **First upload from Xcode.** This route keeps Apple credentials off GitHub. In Xcode, sign in under Settings → Accounts. Open `Keyline.xcodeproj`, select the Keyline target and choose your paid team in Signing & Capabilities with automatic signing enabled. Select the Keyline scheme and Any iOS Device (arm64). Choose Product → Archive, then Distribute App → TestFlight Internal Only. Review the details and upload. Xcode can help register the ID and create the app record if needed.
 
-**Install and update.** In [App Store Connect](https://appstoreconnect.apple.com/apps), select Keyline → TestFlight. Complete any export compliance questions. Keyline uses Apple CryptoKit to encrypt device sync data. Under [Internal Testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/), create a group, enable automatic distribution if desired and add yourself. Add the processed build if needed. On the iPhone, install TestFlight, accept the invitation and turn on Automatic Updates for Keyline. Each build expires after 90 days.
+**Install and update.** In [App Store Connect](https://appstoreconnect.apple.com/apps), select Keyline → TestFlight. Under [Internal Testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/), create a group, enable automatic distribution if desired and add yourself. Add the processed build if needed. On the iPhone, install TestFlight, accept the invitation and turn on Automatic Updates for Keyline. Each build expires after 90 days.
+
+**Export compliance.** Keyline uses Apple CryptoKit to encrypt device sync data. The developer confirmed the exemption for the current use of Apple’s system encryption. The archive check verifies that `ITSAppUsesNonExemptEncryption` is set to `false`. Revisit this declaration if Keyline or a dependency changes how it encrypts data, and complete any further questions from Apple.
 
 #### Optional uploads from GitHub-hosted Macs
 

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import testflight
-from verify_iphone import verify_upload_sdk
+from verify_iphone import verify_export_compliance, verify_upload_sdk
 
 
 class TestFlightTests(unittest.TestCase):
@@ -43,6 +43,13 @@ class TestFlightTests(unittest.TestCase):
 
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
+
+    def test_export_compliance_requires_a_boolean_declaration(self):
+        key = "ITSAppUsesNonExemptEncryption"
+        verify_export_compliance({key: False})
+        for info in [{}, {key: "false"}, {key: 0}, {key: True}]:
+            with self.subTest(info=info), self.assertRaisesRegex(SystemExit, "export compliance"):
+                verify_export_compliance(info)
 
     def test_device_sdk_is_independent_of_the_deployment_target(self):
         for sdk in ["iphoneos27.0", "iphoneos27.2.1", "iphoneos28.0"]:
