@@ -187,7 +187,7 @@ final class LauncherModel: ObservableObject {
     @Published private var handoff: DeviceHandoff?
     private var handoffTask: Task<Void, Never>?
     @Published private(set) var incomingItem: SearchItem?
-    private var devicePending = false
+    private var devicePending = DeviceRefreshQueue()
     private var deviceDebounce: Task<Void, Never>?
     private var lastDeviceCheck: ContinuousClock.Instant?
     @Published private(set) var pairing = DeviceSyncStatus()
@@ -2780,9 +2780,10 @@ extension LauncherModel {
         deviceFolder = folder
         deviceExchange = exchange
         pairing.folder = folder.name
-        if let cached = try? await exchange.cachedIndex() {
+        if let cached = try? await exchange.cachedIndex(), deviceExchange === exchange {
             await installIndex(cached)
         }
+        guard deviceExchange === exchange else { return }
         pairing.busy = false
         await refreshPairing(immediate: true)
     }
@@ -2796,7 +2797,7 @@ extension LauncherModel {
         deviceExchange = nil
         pairing.busy = true
         deviceDebounce?.cancel()
-        devicePending = false
+        devicePending = DeviceRefreshQueue()
         do {
             try await exchange.disconnect()
             deviceFolder = nil
@@ -2882,13 +2883,24 @@ extension LauncherModel {
     func refreshPairing(immediate: Bool = false, force: Bool = false) async {
         guard let exchange = deviceExchange else { return }
         if pairing.busy {
-            if immediate || force { devicePending = true }
+            devicePending.enqueue(immediate: immediate, force: force)
             return
         }
         let now = ContinuousClock.now
         if !immediate && !force, let lastDeviceCheck, now - lastDeviceCheck < .seconds(5) { return }
-        lastDeviceCheck = now
         pairing.busy = true
+        var forced = force
+        while true {
+            lastDeviceCheck = .now
+            await synchronize(exchange, force: forced)
+            guard deviceExchange === exchange else { return }
+            guard let pending = devicePending.take() else { break }
+            forced = pending == .forced
+        }
+        pairing.busy = false
+    }
+
+    private func synchronize(_ exchange: DeviceExchange, force: Bool) async {
         let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
             revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
             shortcuts: activeShortcuts.sharedEntries
@@ -2899,7 +2911,7 @@ extension LauncherModel {
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pendingLearning = settings.learning ? update.learning : nil
-            if update.notice == nil && handoff != update.handoff {
+            if update.checkedHandoff && handoff != update.handoff {
                 incomingItem = nil
                 handoff = update.handoff
                 resolveHandoff()
@@ -2911,14 +2923,10 @@ extension LauncherModel {
         }
         if let index = update.received { await installIndex(index) }
         guard deviceExchange === exchange else { return }
+        guard settings == deviceOptions else { return }
         if mergePairedLearning() && isGlobalSearch { rank() }
         pairing.notice = update.notice
         if update.notice == nil { pairing.lastSync = Date() }
-        pairing.busy = false
-        if devicePending {
-            devicePending = false
-            Task { await refreshPairing(immediate: true) }
-        }
     }
 }
 

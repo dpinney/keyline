@@ -1,3 +1,20 @@
+/// A manual sync must re-read the shared index even if an automatic check
+/// is already in flight. Coalesce later changes without weakening that request.
+struct DeviceRefreshQueue: Sendable {
+    enum Request: Sendable { case immediate, forced }
+    private var next: Request?
+
+    mutating func enqueue(immediate: Bool, force: Bool) {
+        if force { next = .forced }
+        else if immediate && next == nil { next = .immediate }
+    }
+
+    mutating func take() -> Request? {
+        defer { next = nil }
+        return next
+    }
+}
+
 #if os(iOS) || os(macOS)
 import Foundation
 import CryptoKit
@@ -153,6 +170,7 @@ actor DeviceExchange {
         var received: ReceivedIndex?
         var learning: SearchUsage?
         var handoff: DeviceHandoff?
+        var checkedHandoff = false
         var notice: String?
     }
 
@@ -259,9 +277,11 @@ actor DeviceExchange {
                     receivedRevision = stamp
                 }
             }
-            update.learning = try exchangeLearning(usage, options: options, force: force)
-            // A missing or damaged one-off offer must not block learning sync.
+            // A damaged learning file must not stall a valid one-off offer,
+            // and a missing or damaged offer must not block learning.
             update.handoff = try? receiveHandoff()
+            update.checkedHandoff = true
+            update.learning = try exchangeLearning(usage, options: options, force: force)
         } catch {
             update.notice = (error as? LocalizedError)?.errorDescription ?? Failure.offline.localizedDescription
         }
