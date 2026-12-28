@@ -148,6 +148,8 @@ Select a result, press **Tab** or tap its arrow. Type a destination directly, or
 | Continue on the other device | Offer a matching local result via [Device Sync](#pair-your-mac-and-iphone). |
 | Shortcut | Choose the title, the link or both for a text shortcut. A web-only or file-only shortcut receives just the corresponding URL as text. |
 
+After you use a destination twice, Tab can show it first with a clock. Keyline suggests up to three compatible choices from the last 12 actions for that kind of item. Typing still searches all available destinations. A person with several addresses still asks you to pick one, and a text Shortcut can still ask which format to use. **Settings → General → Send To** lets you pause suggestions or clear the history. Only destination fingerprints and item categories are kept on this device. This history stays out of Device Sync and learning exports.
+
 Keyline shows destinations according to the item, the device’s capabilities and your permissions. It can ask for Calendar or Reminders access when you first choose a draft. It hides creation actions when the corresponding calendars or lists are all read-only. For named Shortcuts, Apple does not advertise accepted input types. Use **Input from Tab** to declare **Text**, **Web link only** or **File URL only**. **Launch only** removes it from Tab and preserves normal launching. Leave input disabled for shortcuts that cannot accept text.
 
 - **1THT** is a built-in two-line format. Add or index the name `1THT` if you have that shortcut installed. Press Tab on a source result, type `1tht` in the destination field and press Return to supply the title and link on separate lines. A file URL only works when the shortcut can access that path.

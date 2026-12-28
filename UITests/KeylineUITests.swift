@@ -222,6 +222,13 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
         XCTAssertTrue(renamed.isSelected)
         XCTAssertEqual(field.value as? String, "juniper")
+        app.buttons["Send Juniper Forecast"].tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 10))
+        app.buttons["Send Juniper Forecast"].tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        XCTAssertTrue((copy.value as? String)?.contains("suggested destination") == true, app.debugDescription)
         app.terminate()
 
         // Neither title should be visible to a different account while offline.

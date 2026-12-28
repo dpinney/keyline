@@ -20,6 +20,7 @@ struct LauncherSettings: View {
     @State private var showingImporter = false
     @State private var pairingCode = ""
     @State private var exporting = false
+    @State private var confirmingHistoryReset = false
     @State private var learningDocument: LearningDocument?
     @State private var errorMessage: String?
     @State private var editingApp = false
@@ -339,6 +340,25 @@ struct LauncherSettings: View {
                 get: { model.showExamples },
                 set: { enabled in Task { await model.setExamples(enabled) } }
             ))
+        }
+        Section {
+            Toggle("Suggest frequent destinations", isOn: Binding(
+                get: { model.suggestsDestinations }, set: model.setSuggestsDestinations
+            ))
+            .accessibilityIdentifier("tab-suggestions")
+            if model.hasDestinationHistory {
+                Button("Clear destination history…", role: .destructive) { confirmingHistoryReset = true }
+                    .confirmationDialog("Clear destination history on this device?",
+                                        isPresented: $confirmingHistoryReset, titleVisibility: .visible) {
+                        Button("Clear history", role: .destructive) { model.resetDestinationHistory() }
+                    } message: {
+                        Text("Your favorites and learned abbreviations will stay the same.")
+                    }
+            }
+        } header: {
+            Text("Send To")
+        } footer: {
+            Text("Tab or the send arrow shows frequent choices first for each kind of item. History stays on this device.")
         }
         Section("Learned abbreviations") {
             Button("Device Sync", systemImage: "lock.icloud") { select(.sync) }

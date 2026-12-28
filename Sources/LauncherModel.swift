@@ -38,6 +38,9 @@ final class LauncherModel: ObservableObject {
         }
     }
     @Published private(set) var platformExtras = UserDefaults.standard.bool(forKey: "platformExtras")
+    @Published private(set) var suggestsDestinations = !UserDefaults.standard.bool(forKey: "disableTabSuggestions")
+    @Published private var destinationHistory = DestinationHistory.load()
+    private var suggestionRevision = 0
     @Published private(set) var changingSources = false
     @Published private(set) var searchesFullText = false
     @Published private(set) var fullTextSearching = false
@@ -350,6 +353,46 @@ final class LauncherModel: ObservableObject {
 
     var sendTitle: String? { page.send?.origin.title }
     var sendIcon: String? { page.send?.origin.icon }
+    var hasDestinationHistory: Bool { !destinationHistory.isEmpty }
+
+    func isSuggested(_ item: SearchItem) -> Bool {
+        guard !hasQuery, case .send(let send, _, _) = page else { return false }
+        return send.suggestedIDs.contains(item.id)
+    }
+
+    func setSuggestsDestinations(_ enabled: Bool) {
+        guard enabled != suggestsDestinations else { return }
+        clearVisibleSuggestions()
+        suggestsDestinations = enabled
+        UserDefaults.standard.set(!enabled, forKey: "disableTabSuggestions")
+    }
+
+    func resetDestinationHistory() {
+        clearVisibleSuggestions()
+        destinationHistory = DestinationHistory()
+        destinationHistory.save()
+    }
+
+    private func clearVisibleSuggestions() {
+        suggestionRevision += 1
+        if page.send != nil || navigationLoad == .send { _ = cancelSend() }
+    }
+
+    // Capture only the two classification keys. A dismissed share sheet or
+    // canceled draft must not teach Tab or hold on to the original payload.
+    private func completedDestination(_ action: SendChoice.Action, rowID: String,
+                                      origin: SearchItem) -> () -> Void {
+        guard suggestsDestinations, let key = action.suggestedID(rowID: rowID, originID: origin.id)
+        else { return {} }
+        let revision = suggestionRevision
+        let subject = DestinationHistory.subject(origin)
+        return { [weak self] in
+            guard let self, self.suggestsDestinations, revision == self.suggestionRevision else { return }
+            self.destinationHistory.record(key, for: subject, fingerprint: DestinationHistory.fingerprint)
+            self.destinationHistory.save()
+        }
+    }
+
     var destinationTitle: String {
         if isChoosingCopyFolder { return browseTitle }
         return page.send?.step ?? "Send To"
@@ -1542,16 +1585,22 @@ final class LauncherModel: ObservableObject {
                 let policies = shortcutInputs
                 let plans = planningKinds
                 let peer = peerName(for: item)
+                let history = suggestsDestinations ? destinationHistory : DestinationHistory()
                 let page = await Task.detached(priority: .userInitiated) { [roots, destinations] in
                     let catalog = DestinationCatalog(input: input, people: people, shortcuts: names,
                                                      inputs: policies, canCompose: mail, canPlan: plans, peer: peer)
                     let commands = catalog.primary + apps
                     let choices = commands + catalog.contacts + catalog.shortcuts
-                    let send = PendingSend(input: input, payload: payload, query: learningQuery,
+                    var send = PendingSend(input: input, payload: payload, query: learningQuery,
                                            source: learningSource, fullText: learningFullText, choices: choices)
                     let available = (destinations + roots).filter { send.acceptsFolder($0) }
                     let first = commands.map(\.row) + roots.filter { send.acceptsFolder($0) }
-                    return LauncherPage.send(send, first, SearchIndex(items: choices.map(\.row) + available))
+                    let candidates = choices.map(\.row) + available
+                    let suggestions = history.suggestions(for: DestinationHistory.subject(item), candidates: candidates,
+                                                          fingerprint: DestinationHistory.fingerprint)
+                    send.suggestedIDs = Set(suggestions.map(\.id))
+                    return LauncherPage.send(send, DestinationHistory.presenting(suggestions, before: first),
+                                             SearchIndex(items: candidates))
                 }.value
                 let typed = nextFilter ?? ""
                 guard finishNavigationLoad(revision) else { return }
@@ -1710,6 +1759,7 @@ final class LauncherModel: ObservableObject {
         default: break
         }
         let revision = beginNavigationLoad()
+        let recordChoice = completedDestination(action, rowID: row.id, origin: send.origin)
         navigationTask = Task {
             do {
                 try Task.checkCancellation()
@@ -1735,9 +1785,9 @@ final class LauncherModel: ObservableObject {
                     if let payload = send.payload, payload.url.isFileURL || payload.url.isWebLink {
                         let prepared = try await preparedPayload(for: send)
                         try Task.checkCancellation()
-                        try PlatformHandoff.share(prepared, onFailure: failure)
+                        try PlatformHandoff.share(prepared, onSuccess: recordChoice, onFailure: failure)
                     } else {
-                        try PlatformHandoff.shareText(send.input.text, onFailure: failure)
+                        try PlatformHandoff.shareText(send.input.text, onSuccess: recordChoice, onFailure: failure)
                     }
                     finishNavigationLoad(revision)
                     return
@@ -1757,7 +1807,7 @@ final class LauncherModel: ObservableObject {
                     let attachment = send.input.canAttach ? try await preparedPayload(for: send) : nil
                     try Task.checkCancellation()
                     try await PlatformHandoff.compose(send.input, to: recipient, blank: blank,
-                                                      attachment: attachment) { [weak self] error in
+                                                      attachment: attachment, onSuccess: recordChoice) { [weak self] error in
                         self?.actionError = error.localizedDescription
                     }
                     status = nil
@@ -1788,6 +1838,10 @@ final class LauncherModel: ObservableObject {
                     status = nil
                 }
                 guard finishNavigationLoad(revision) else { return }
+                switch action {
+                case .compose, .person, .address: break // Mail reports completion separately.
+                default: recordChoice()
+                }
                 _ = cancelSend()
                 actionStatus = status
                 if case .copy = action { await reloadFolders() }
@@ -1846,6 +1900,10 @@ final class LauncherModel: ObservableObject {
     }
 
     func didCreatePlan(_ kind: PlanningKind) {
+        if let send = page.send, let id = selectedID, let action = send.actions[id],
+           case .plan(let selectedKind) = action, selectedKind == kind {
+            completedDestination(action, rowID: id, origin: send.origin)()
+        }
         planDraft = nil
         _ = cancelSend()
         actionStatus = kind == .event ? "Event created" : "Reminder created"
@@ -2855,6 +2913,7 @@ private struct PendingSend: Sendable {
     let choices: [SendChoice]
     let step: String?
     let actions: [String: SendChoice.Action]
+    var suggestedIDs = Set<String>()
     var origin: SearchItem { input.item }
 
     init(input: ActionInput, payload: HandoffPayload?, query: String, source: SearchSource?,
