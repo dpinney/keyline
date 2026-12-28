@@ -430,6 +430,7 @@ struct LauncherView: View {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 #endif
                 .accessibilityLabel("Full Text")
+                .accessibilityInputLabels([Text("Full Text"), Text("Titles")])
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
                 .accessibilityHint(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts")
                 #if os(macOS)

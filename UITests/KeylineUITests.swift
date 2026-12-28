@@ -56,7 +56,7 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         launchSettings(app)
         capture("Keyline-iPhone-Settings")
-        tapButton("settings-safari", in: app)
+        tapButton("settings-safari", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Bookmarks")
         app.segmentedControls.buttons["History"].tap()
@@ -64,7 +64,7 @@ final class KeylineUITests: XCTestCase {
         app.segmentedControls.buttons["Bookmarks"].tap()
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         tapButton("settings-back", in: app)
-        tapButton("settings-personal", in: app)
+        tapButton("settings-personal", in: app, scrollIfNeeded: true)
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
         }
@@ -425,7 +425,7 @@ final class KeylineUITests: XCTestCase {
         launchSettings(app)
         tapButton("settings-general", in: app)
         XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
-        tapButton("Export learning", in: app)
+        tapButton("Export learning", in: app, scrollIfNeeded: true)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
         let local = app.descendants(matching: .any).matching(
@@ -494,9 +494,13 @@ final class KeylineUITests: XCTestCase {
     }
 
     @MainActor
-    private func tapButton(_ identifier: String, in app: XCUIApplication,
+    private func tapButton(_ identifier: String, in app: XCUIApplication, scrollIfNeeded: Bool = false,
                            file: StaticString = #filePath, line: UInt = #line) {
         let button = app.buttons[identifier]
+        // SwiftUI lists may not expose a row below the compact phone’s fold.
+        if scrollIfNeeded && (!button.waitForExistence(timeout: 2) || !button.isHittable) {
+            app.swipeUp()
+        }
         XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         button.tap()
     }
