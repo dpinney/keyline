@@ -106,6 +106,8 @@ jobs:
           "$RUNNER_TEMP/KeylineReleaseTest"
       - name: Verify the published Mac release through the updater
         if: github.repository == 'dpinney/keyline' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: '"$RUNNER_TEMP/KeylineReleaseTest" --live'
 
       - uses: actions/download-artifact@v8

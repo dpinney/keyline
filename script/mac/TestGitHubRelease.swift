@@ -59,6 +59,47 @@ struct TestGitHubRelease {
     }
 
 #if !REHEARSE_UPDATE
+    // Shared hosted runners can exhaust GitHub's anonymous quota. Only this
+    // test executable can fall back to the workflow's read-only GitHub CLI.
+    static func checkedDownload(to file: URL) async throws -> GitHubRelease {
+        do {
+            guard let live = try await GitHubRelease.check(current: "0.0.0") else {
+                throw GitHubRelease.Failure.release
+            }
+            try await live.download(to: file)
+            return live
+        } catch GitHubRelease.Failure.rateLimit {
+            let env = ProcessInfo.processInfo.environment
+            guard env["GITHUB_ACTIONS"] == "true", env["GH_TOKEN"] != nil else {
+                throw GitHubRelease.Failure.rateLimit
+            }
+            print("Hosted runner rate limited. Rechecking the release with the read-only workflow token.")
+            let fetch: GitHubRelease.Fetch = { path, limit in
+                let process = Process(), pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                let accept = path.hasPrefix("releases/assets/") ? "application/octet-stream" : "application/vnd.github+json"
+                process.arguments = ["gh", "api", "--hostname", "github.com", "-H", "Accept: \(accept)",
+                                     "repos/dpinney/keyline/\(path)"]
+                process.standardOutput = pipe
+                try process.run()
+                defer { if process.isRunning { process.terminate() } }
+                var bytes = Data()
+                while let block = try pipe.fileHandleForReading.read(upToCount: 65536), !block.isEmpty {
+                    guard bytes.count + block.count <= limit else { throw GitHubRelease.Failure.response }
+                    bytes.append(block)
+                }
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { throw GitHubRelease.Failure.response }
+                return bytes
+            }
+            guard let live = try await GitHubRelease.check(current: "0.0.0", fetch: fetch) else {
+                throw GitHubRelease.Failure.release
+            }
+            try await live.download(to: file)
+            return live
+        }
+    }
+
     static func testRetries(_ destination: URL) async throws {
         let metadata = Attempts()
         let check = GitHubRelease.retrying({ path, limit in
@@ -163,10 +204,8 @@ struct TestGitHubRelease {
         print("Public release checks passed.")
         if CommandLine.arguments.contains("--live") {
             #if !REHEARSE_UPDATE
-            guard let live = try await GitHubRelease.check(current: "0.0.0")
-            else { fatalError("An existing release is required.") }
             let previous = dir.appendingPathComponent("Previous.zip")
-            try await live.download(to: previous)
+            let live = try await checkedDownload(to: previous)
             if live.version == "0.9.1", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
                 try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.9.1.zip"))
             }
