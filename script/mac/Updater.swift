@@ -115,8 +115,18 @@ final class Updater: NSObject, NSApplicationDelegate {
                 if installer { try await install() }
                 else if await requestedByLauncher() { try await update() }
             } catch {
-                response("error")
-                if !automatic { alert("Keyline couldn’t finish", error.localizedDescription) }
+                // The launcher gets only an error category. Never broadcast
+                // account details, local paths or signed download URLs.
+                let failure = error as? GitHubRelease.Failure
+                response(failure?.rawValue ?? (error as? InstallError)?.stage.rawValue ?? "error")
+                if !automatic {
+                    let recovery = !installer && mode == "manual" && failure != .pending
+                    let choice = alert("Keyline couldn’t finish", error.localizedDescription,
+                                       buttons: recovery ? ["OK", "Get Mac Installer…"] : ["OK"])
+                    if recovery && choice == 1 {
+                        NSWorkspace.shared.open(URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
+                    }
+                }
             }
             NSApp.terminate(nil)
         }
@@ -240,10 +250,11 @@ final class Updater: NSObject, NSApplicationDelegate {
                         "Keyline will verify the download, sign it on this Mac and reopen. A backup of the current version will be saved.",
                         buttons: ["Install and Restart", "Later"]) == 0 else { response("later"); return }
         }
-        showProgress("Downloading and signing Keyline…")
+        showProgress("Downloading Keyline…")
         let transaction = try Installation()
         try await transaction.prepare(version: release.version, digest: release.sha256, installing: false) {
             try await release.download(to: $0)
+            self.showProgress("Verifying and signing Keyline…")
         }
         showProgress("Restarting Keyline…")
         try await transaction.apply(version: release.version, installing: false, background: automatic) {

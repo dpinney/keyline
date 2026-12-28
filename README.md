@@ -23,7 +23,9 @@ Both ZIPs run on Apple silicon Macs with macOS 14 or later. Each [release](https
 
 ### Automatic Mac updates
 
-After installation, Keyline checks daily while running. It waits for the launcher to be hidden with no open sheet. An update is prepared in the background. If you return to Keyline before it can quit, the restart is deferred. **Keyline → Check for Updates…** checks immediately and asks before restarting. **Settings → Other → General** shows status and lets you disable automatic installation.
+**If an update fails**, open **Settings → Other → General** to check the status. Use **Check for Updates…** for details. For a manual upgrade, quit Keyline, download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip) and run **Install Keyline** over your existing copy. Leave the app, the Keychain signing key and the Updates folder in place. If the original key is missing, restore it before trying again.
+
+After installation, Keyline checks daily while running. It waits for the launcher to be hidden with no open sheet. It retries interrupted downloads up to twice, rechecking the entire ZIP. If GitHub is still publishing the release, it checks again after five minutes. An update is prepared in the background. If you return to Keyline before it can quit, the restart is deferred. **Keyline → Check for Updates…** checks immediately and asks before restarting. **Settings → Other → General** shows status and lets you disable automatic installation.
 
 The launcher stays sandboxed. Its separate update helper verifies the private GitHub release, commit, successful main-branch build, archive length and SHA-256 against the build record. This trusts GitHub and the maintainers of dpinney/keyline. Your signing key stays on the Mac. The helper signs the new copy with the original certificate, verifies both signing requirements and the app sandbox, then swaps the bundles atomically. If the original key is missing it stops. There is no login item or persistent background service.
 

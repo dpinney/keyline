@@ -1405,6 +1405,8 @@ private struct UpdateSettings: View {
                 }
                 .disabled(launcher.checkingUpdate)
                 Text(launcher.updateStatus).font(.footnote).foregroundStyle(.secondary)
+                Link("Download Mac installer", destination: URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
+                    .font(.footnote)
             } else {
                 Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
             }
