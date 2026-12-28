@@ -149,6 +149,7 @@ struct SendChoice: Sendable {
     let row: SearchItem
     let action: Action
 
+    static let moveHere = makeRow("move-here", "Move here", "Review before moving the original", "folder.badge.arrow.forward")
     static let copyHere = makeRow("copy-here", "Copy here", "Copy into the current folder", "doc.on.doc")
 
     static func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: Action) -> Self {

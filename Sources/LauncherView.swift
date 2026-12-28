@@ -141,6 +141,25 @@ struct LauncherView: View {
                     ProgressView("Finding destinations…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { resultList }
+                if !model.markedFiles.isEmpty && model.sendTitle == nil {
+                    HStack {
+                        Button("Clear") { model.clearMarks() }
+                        Spacer()
+                        Menu("\(model.markedFiles.count) selected") {
+                            ForEach(model.markedFiles) { file in
+                                Button("Remove \(file.title)") { model.markFile(file) }
+                            }
+                        }
+                        Spacer()
+                        Button("Send To", systemImage: "arrow.turn.up.right") {
+                            _ = model.beginSend(model.markedFiles.first, batch: model.markedFiles)
+                        }
+                        .keyboardShortcut(.return, modifiers: [.command])
+                        .disabled(model.navigationLoading)
+                    }
+                    .font(.callout)
+                    .frame(minHeight: 44)
+                }
                 controls
             } else {
                 Spacer(minLength: 0)
@@ -239,6 +258,14 @@ struct LauncherView: View {
             if url == nil { finishPreview() }
         }
         #endif
+        .alert("Move original file?", isPresented: Binding(
+            get: { model.moveRequest != nil }, set: { if !$0 { model.moveRequest = nil } }
+        ), presenting: model.moveRequest) { request in
+            Button("Move", role: .destructive) { model.confirmMove(request) }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text("Move “\(request.item.title)” to “\(request.folder.title)”? The file will leave its current folder.")
+        }
         .alert("Assign abbreviation", isPresented: Binding(
             get: { abbreviationItem != nil },
             set: { if !$0 { abbreviationItem = nil } }
@@ -900,6 +927,12 @@ struct LauncherView: View {
         }
         .contextMenu {
             if model.sendTitle == nil {
+                if item.source == .files && !item.isFolder {
+                    let marked = model.markedFiles.contains { $0.id == item.id }
+                    Button(marked ? "Deselect file" : "Select for sharing", systemImage: marked ? "minus.circle" : "checkmark.circle") {
+                        model.markFile(item)
+                    }
+                }
                 Button("Quick Look", systemImage: "eye") { _ = preview(item) }
                 if item.id.hasPrefix("fastmail:"), let url = item.mailMessageURL, MailMessageLink.isValid(url) {
                     Link("Open in Apple Mail", destination: url)

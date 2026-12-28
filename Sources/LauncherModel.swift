@@ -152,6 +152,40 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var showExamples = UserDefaults.standard.bool(forKey: "showExamples")
     @Published private(set) var focusRequest = 0
     @Published var actionError: String?
+    @Published private(set) var markedFiles: [SearchItem] = []
+    func markFile(_ item: SearchItem) {
+        guard item.source == .files, !item.isFolder else { return }
+        if let i = markedFiles.firstIndex(where: { $0.id == item.id }) { markedFiles.remove(at: i) }
+        else if markedFiles.count < 12 { markedFiles.append(item) }
+        else { actionError = "Choose up to 12 files at a time." }
+    }
+    func clearMarks() { markedFiles.removeAll() }
+
+    struct MoveRequest: Identifiable {
+        let id = UUID()
+        let item: SearchItem
+        let folder: SearchItem
+    }
+    @Published var moveRequest: MoveRequest?
+
+    func confirmMove(_ request: MoveRequest) {
+        guard !navigationLoading, case .folders(let folder, _, _, let send, true) = page,
+              folder?.id == request.folder.id, send?.origin.id == request.item.id else { return }
+        let revision = beginNavigationLoad()
+        navigationTask = Task {
+            do {
+                let moved = try await folders.moveFile(request.item.id, into: request.folder.id)
+                if finishNavigationLoad(revision) {
+                    _ = cancelSend()
+                    actionStatus = "Moved " + moved.lastPathComponent
+                }
+                await reloadFolders()
+            } catch {
+                if finishNavigationLoad(revision) { actionError = error.localizedDescription }
+            }
+        }
+    }
+
     @Published var planDraft: PlanDraft?
     @Published private(set) var actionStatus: String?
     private enum NavigationLoad { case folder, send, action }
@@ -353,7 +387,10 @@ final class LauncherModel: ObservableObject {
         return false
     }
 
-    var sendTitle: String? { page.send?.origin.title }
+    var sendTitle: String? {
+        guard let send = page.send else { return nil }
+        return send.batch.isEmpty ? send.origin.title : "\(send.batch.count) files"
+    }
     var sendIcon: String? { page.send?.origin.icon }
     var hasDestinationHistory: Bool { !destinationHistory.isEmpty }
 
@@ -539,6 +576,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func reset(refocusSearch: Bool = true, query: String = "") {
+        clearMarks()
         // Full Text applies only to the active search. A new launch or a
         // successful open must never opt the next query into content search.
         if searchesFullText {
@@ -1578,7 +1616,7 @@ final class LauncherModel: ObservableObject {
     }
 
     @discardableResult
-    func beginSend(_ item: SearchItem? = nil) -> Bool {
+    func beginSend(_ item: SearchItem? = nil, batch: [SearchItem] = []) -> Bool {
         guard let item = item ?? selected, canSend(item) else { return false }
         guard !navigationLoading else { return true }
         let revision = beginNavigationLoad(.send)
@@ -1599,31 +1637,49 @@ final class LauncherModel: ObservableObject {
                 var destinations: [SearchItem] = []
                 if item.source == .files {
                     file = try await self.file(item)
-                    roots = await folders.roots(writableOnly: true)
-                    destinations = await folders.writableFolders(knownFolders)
+                    if batch.isEmpty {
+                        roots = await folders.roots(writableOnly: true)
+                        destinations = await folders.writableFolders(knownFolders)
+                    }
                 }
                 guard revision == navigationRevision else { return }
                 let input = ActionInput(item, file: file?.fileURL, recordURL: recordURL(for: item))
                 let payload = input.link.map { HandoffPayload(url: $0, rootURL: file?.rootURL) }
                 let apps: [SendChoice]
-                if platformExtras, let payload {
+                if batch.isEmpty, platformExtras, let payload {
                     apps = PlatformHandoff.applications(for: payload).map(SendChoice.application)
                 } else { apps = [] }
-                let mail = await PlatformHandoff.canCompose(input, file: file)
+                var mail = await PlatformHandoff.canCompose(input, file: file)
+                if mail, !batch.isEmpty {
+                    var total = 0
+                    for item in batch {
+                        let resolved = try await self.file(item)
+                        guard let bytes = await PlatformHandoff.attachmentSize(resolved),
+                              bytes <= ActionInput.attachmentLimit - total else { mail = false; break }
+                        total += bytes
+                    }
+                }
                 guard revision == navigationRevision else { return }
                 let people = mail ? contacts.emailDestinations : []
-                let names = textDestinations
+                let names = batch.isEmpty ? textDestinations : []
                 let policies = shortcutInputs
-                let plans = planningKinds
-                let peer = peerName(for: item)
+                let plans = batch.isEmpty ? planningKinds : []
+                let peer = batch.isEmpty ? peerName(for: item) : nil
                 let history = suggestsDestinations ? destinationHistory : DestinationHistory()
-                let page = await Task.detached(priority: .userInitiated) { [roots, destinations] in
+                let movable = item.source == .files && !item.isFolder && batch.isEmpty
+                let canMove = movable ? await folders.canCopy(to: item.id) : false
+                guard revision == navigationRevision else { return }
+                let page = await Task.detached(priority: .userInitiated) { [roots, destinations, mail] in
                     let catalog = DestinationCatalog(input: input, people: people, shortcuts: names,
                                                      inputs: policies, canCompose: mail, canPlan: plans, peer: peer)
-                    let commands = catalog.primary + apps
+                    let commands = (batch.isEmpty ? catalog.primary : catalog.primary.filter { choice in
+                        if case .reference = choice.action { return false }
+                        return true
+                    }) + apps
                     let choices = commands + catalog.contacts + catalog.shortcuts
                     var send = PendingSend(input: input, payload: payload, query: learningQuery,
-                                           source: learningSource, fullText: learningFullText, choices: choices)
+                                           source: learningSource, fullText: learningFullText, choices: choices, batch: batch)
+                    send.canMove = canMove
                     let available = (destinations + roots).filter { send.acceptsFolder($0) }
                     let first = commands.map(\.row) + roots.filter { send.acceptsFolder($0) }
                     let candidates = choices.map(\.row) + available
@@ -1675,7 +1731,7 @@ final class LauncherModel: ObservableObject {
         navigationTask = Task {
             let next = await Task.detached(priority: .userInitiated) {
                 let sub = PendingSend(input: send.input, payload: send.payload, query: send.query,
-                                      source: send.source, fullText: send.fullText, choices: children, step: title)
+                                      source: send.source, fullText: send.fullText, choices: children, step: title, batch: send.batch)
                 let rows = children.map(\.row)
                 return LauncherPage.send(sub, rows, SearchIndex(items: rows))
             }.value
@@ -1771,6 +1827,10 @@ final class LauncherModel: ObservableObject {
         if canEnterFolder(row) { return enterFolder(row) }
         guard !navigationLoading else { return true }
 
+        if case .folders(let folder?, _, _, _, true) = page, send.canMove, row.id == SendChoice.moveHere.id {
+            moveRequest = MoveRequest(item: send.origin, folder: folder)
+            return true
+        }
         let action: SendChoice.Action
         if case .folders(let destination, _, _, _, true) = page,
            row.id == SendChoice.copyHere.id, let destination {
@@ -1813,7 +1873,10 @@ final class LauncherModel: ObservableObject {
                     status = "Link copied"
                 case .share:
                     let failure: (Error) -> Void = { [weak self] error in self?.actionError = error.localizedDescription }
-                    if let payload = send.payload, payload.url.isFileURL || payload.url.isWebLink {
+                    if !send.batch.isEmpty {
+                        let files = try await attachments(for: send)
+                        try PlatformHandoff.shareFiles(files, onSuccess: recordChoice, onFailure: failure)
+                    } else if let payload = send.payload, payload.url.isFileURL || payload.url.isWebLink {
                         let prepared = try await preparedPayload(for: send)
                         try Task.checkCancellation()
                         try PlatformHandoff.share(prepared, onSuccess: recordChoice, onFailure: failure)
@@ -1835,10 +1898,10 @@ final class LauncherModel: ObservableObject {
                         blank = person.id == send.origin.id
                     default: recipient = nil
                     }
-                    let attachment = send.input.canAttach ? try await preparedPayload(for: send) : nil
+                    let files = send.input.canAttach ? try await attachments(for: send) : []
                     try Task.checkCancellation()
                     try await PlatformHandoff.compose(send.input, to: recipient, blank: blank,
-                                                      attachment: attachment, onSuccess: recordChoice) { [weak self] error in
+                                                      attachments: files, onSuccess: recordChoice) { [weak self] error in
                         self?.actionError = error.localizedDescription
                     }
                     status = nil
@@ -1881,6 +1944,16 @@ final class LauncherModel: ObservableObject {
             }
         }
         return true
+    }
+
+    private func attachments(for send: PendingSend) async throws -> [HandoffPayload] {
+        var files: [HandoffPayload] = []
+        for item in send.batch.isEmpty ? [send.origin] : send.batch {
+            let file = try await self.file(item).preparedForAccess()
+            try Task.checkCancellation()
+            files.append(HandoffPayload(url: file.fileURL, rootURL: file.rootURL))
+        }
+        return files
     }
 
     private func preparedPayload(for send: PendingSend) async throws -> HandoffPayload {
@@ -2589,9 +2662,10 @@ final class LauncherModel: ObservableObject {
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
             if rows != results { results = rows }
-        case .folders(_, let contents, let browserIndex, _, let canCopy):
+        case .folders(_, let contents, let browserIndex, let send, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
-            results = canCopy && !hasQuery ? [SendChoice.copyHere] + matches : matches
+            let operations = send?.canMove == true ? [SendChoice.copyHere, SendChoice.moveHere] : [SendChoice.copyHere]
+            results = canCopy && !hasQuery ? operations + matches : matches
         case .send(let send, let shortcuts, let sendIndex):
             var rows = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : shortcuts
             if hasQuery, send.step == nil, let date = PlanTime.parse(query) {
@@ -3005,8 +3079,10 @@ private struct PendingSend: Sendable {
     let source: SearchSource?
     let fullText: Bool
     let choices: [SendChoice]
+    let batch: [SearchItem]
     let step: String?
     let actions: [String: SendChoice.Action]
+    var canMove = false
     var suggestedIDs = Set<String>()
     var origin: SearchItem { input.item }
     var includesContacts: Bool {
@@ -3019,7 +3095,8 @@ private struct PendingSend: Sendable {
     }
 
     init(input: ActionInput, payload: HandoffPayload?, query: String, source: SearchSource?,
-         fullText: Bool, choices: [SendChoice], step: String? = nil) {
+         fullText: Bool, choices: [SendChoice], step: String? = nil, batch: [SearchItem] = []) {
+        self.batch = batch
         self.input = input
         self.payload = payload
         self.query = query

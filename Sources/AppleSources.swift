@@ -605,6 +605,50 @@ actor AppleFolderSource {
         return try result.get()
     }
 
+    // Only explicit writable grants can be sources. Move a regular file
+    // on one volume with no replacement or copy-and-delete fallback.
+    func moveFile(_ id: String, into folderID: String) throws -> URL {
+        let (path, grant) = try findLocation(id)
+        let (target, destinationGrant) = try findLocation(folderID)
+        guard !path.isEmpty, grant.allowsWrites == true, destinationGrant.allowsWrites == true
+        else { throw FolderAccessError.outsideGrant }
+        let source = try resolve(path, in: grant)
+        let destination = try resolve(target, in: destinationGrant)
+        let a = source.rootURL.startAccessingSecurityScopedResource()
+        let b = destination.rootURL.startAccessingSecurityScopedResource()
+        defer {
+            if a { source.rootURL.stopAccessingSecurityScopedResource() }
+            if b { destination.rootURL.stopAccessingSecurityScopedResource() }
+        }
+        try validateCopy(from: source.fileURL, into: destination.fileURL)
+        let targetURL = destination.fileURL.appendingPathComponent(source.fileURL.lastPathComponent)
+        let coordinator = NSFileCoordinator()
+        var error: NSError?
+        var result: Result<URL, Error>?
+        coordinator.coordinate(writingItemAt: source.fileURL, options: .forMoving,
+                               writingItemAt: targetURL, options: [], error: &error) { from, to in
+            result = Result {
+                try Task.checkCancellation()
+                let values = try from.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .volumeURLKey])
+                let parent = to.deletingLastPathComponent()
+                guard values.isRegularFile == true, values.isSymbolicLink != true,
+                      canonicalPath(from).hasPrefix(pathPrefix(canonicalPath(source.rootURL))),
+                      canonicalPath(parent) == canonicalPath(destination.fileURL),
+                      let volume = values.volume, volume == (try parent.resourceValues(forKeys: [.volumeURLKey])).volume,
+                      !FileManager.default.fileExists(atPath: to.path) else {
+                    throw FolderAccessError.unavailable("Choose an empty destination on the same volume, or use Copy here.")
+                }
+                coordinator.item(at: from, willMoveTo: to)
+                try FileManager.default.moveItem(at: from, to: to)
+                coordinator.item(at: from, didMoveTo: to)
+                return to
+            }
+        }
+        if let error { throw error }
+        guard let result else { throw FolderAccessError.outsideGrant }
+        return try result.get()
+    }
+
     func copy(_ source: AppleFolderFile, to destinationID: String) throws -> URL {
         let (relativePath, folder) = try findLocation(destinationID)
         guard folder.allowsWrites == true else {

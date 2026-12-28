@@ -122,14 +122,21 @@ enum PlatformHandoff {
         onSuccess: @escaping () -> Void,
         onFailure: @escaping (Error) -> Void = { _ in }
     ) throws {
-        try presentShare(payload.url, access: sharedAccess(for: payload), onSuccess: onSuccess, onFailure: onFailure)
+        try presentShare([payload.url], access: [sharedAccess(for: payload)], onSuccess: onSuccess, onFailure: onFailure)
     }
 
     static func shareText(_ text: String, onSuccess: @escaping () -> Void, onFailure: @escaping (Error) -> Void) throws {
-        try presentShare(text, access: HandoffAccess(root: nil), onSuccess: onSuccess, onFailure: onFailure)
+        try presentShare([text], access: [], onSuccess: onSuccess, onFailure: onFailure)
     }
 
-    private static func presentShare(_ value: Any, access: HandoffAccess, onSuccess: @escaping () -> Void,
+    static func shareFiles(_ files: [HandoffPayload], onSuccess: @escaping () -> Void,
+                           onFailure: @escaping (Error) -> Void) throws {
+        guard !files.isEmpty else { throw HandoffError.unavailableItem }
+        try presentShare(files.map(\.url), access: files.map { try sharedAccess(for: $0) },
+                         onSuccess: onSuccess, onFailure: onFailure)
+    }
+
+    private static func presentShare(_ value: [Any], access: [HandoffAccess], onSuccess: @escaping () -> Void,
                                      onFailure: @escaping (Error) -> Void) throws {
         #if os(macOS)
         guard let view = (NSApp.keyWindow ?? NSApp.mainWindow)?.contentView else {
@@ -147,7 +154,7 @@ enum PlatformHandoff {
         session.show(in: view)
         #else
         let (presenter, view) = try presentationContext()
-        let activity = UIActivityViewController(activityItems: [value], applicationActivities: nil)
+        let activity = UIActivityViewController(activityItems: value, applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
             popover.sourceView = view
             popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
@@ -162,6 +169,14 @@ enum PlatformHandoff {
         }
         presenter.present(activity, animated: true)
         #endif
+    }
+
+    nonisolated static func attachmentSize(_ file: AppleFolderFile) async -> Int? {
+        let access = HandoffAccess(root: file.rootURL)
+        defer { withExtendedLifetime(access) {} }
+        guard let info = try? file.fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true else { return nil }
+        return info.fileSize
     }
 
     static func canCompose(_ input: ActionInput, file: AppleFolderFile?) async -> Bool {
@@ -197,19 +212,19 @@ enum PlatformHandoff {
     private static var mailSession: MailSession?
 
     static func compose(_ input: ActionInput, to recipient: String?, blank: Bool,
-                        attachment: HandoffPayload?, onSuccess: @escaping () -> Void,
+                        attachments: [HandoffPayload], onSuccess: @escaping () -> Void,
                         onFailure: @escaping (Error) -> Void) async throws {
         guard recipient.map(ActionInput.validAddress) ?? true else { throw DestinationFailure.mail }
-        guard let attachment else {
+        guard !attachments.isEmpty else {
             guard let draft = input.draftURL(to: recipient, blank: blank),
                   await ApplicationSource.openURL(draft) else { throw DestinationFailure.mail }
             // For an external mail app, opening the editable draft is the handoff.
             onSuccess()
             return
         }
-        guard mailSession == nil, attachment.url.isFileURL else { throw DestinationFailure.mail }
-        let access = try sharedAccess(for: attachment)
-        let file = attachment.url
+        guard mailSession == nil, attachments.allSatisfy({ $0.url.isFileURL }) else { throw DestinationFailure.mail }
+        let access = try attachments.map { try sharedAccess(for: $0) }
+        let files = attachments.map(\.url)
         let finish: (Error?) -> Void = { error in
             mailSession = nil
             if error == nil { onSuccess() }
@@ -217,27 +232,31 @@ enum PlatformHandoff {
         }
         #if os(macOS)
         guard let service = NSSharingService(named: .composeEmail),
-              service.canPerform(withItems: [file]) else { throw DestinationFailure.mail }
+              service.canPerform(withItems: files) else { throw DestinationFailure.mail }
         let session = MailSession(service: service, access: access, finish: finish)
         mailSession = session
-        service.subject = input.title
+        service.subject = files.count == 1 ? input.title : "\(files.count) files"
         if let recipient { service.recipients = [recipient] }
         service.delegate = session
-        service.perform(withItems: [file])
+        service.perform(withItems: files)
         #else
         guard MFMailComposeViewController.canSendMail() else { throw DestinationFailure.mail }
         defer { withExtendedLifetime(access) {} }
         let data = try await Task.detached(priority: .userInitiated) {
-            let limit = ActionInput.attachmentLimit
-            let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard info.isRegularFile == true, let size = info.fileSize, size <= limit else {
-                throw DestinationFailure.attachment
+            var remaining = ActionInput.attachmentLimit
+            return try files.map { file -> Data in
+                try Task.checkCancellation()
+                let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard info.isRegularFile == true, let size = info.fileSize, size <= remaining else {
+                    throw DestinationFailure.attachment
+                }
+                let handle = try FileHandle(forReadingFrom: file)
+                defer { try? handle.close() }
+                let bytes = try handle.read(upToCount: size + 1) ?? Data()
+                guard bytes.count == size else { throw DestinationFailure.attachment }
+                remaining -= size
+                return bytes
             }
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
-            let bytes = try handle.read(upToCount: limit + 1) ?? Data()
-            guard bytes.count == size else { throw DestinationFailure.attachment }
-            return bytes
         }.value
         try Task.checkCancellation()
         let (presenter, _) = try presentationContext()
@@ -246,10 +265,12 @@ enum PlatformHandoff {
         let session = MailSession(finish: finish)
         mailSession = session
         controller.mailComposeDelegate = session
-        controller.setSubject(input.title)
+        controller.setSubject(files.count == 1 ? input.title : "\(files.count) files")
         if let recipient { controller.setToRecipients([recipient]) }
-        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        controller.addAttachmentData(data, mimeType: mime, fileName: file.lastPathComponent)
+        for (file, bytes) in zip(files, data) {
+            let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            controller.addAttachmentData(bytes, mimeType: mime, fileName: file.lastPathComponent)
+        }
         presenter.present(controller, animated: true)
         #endif
     }
@@ -332,14 +353,14 @@ private final class HandoffAccess {
 #if os(macOS)
 @MainActor
 private final class MacShareSession: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
-    private let access: HandoffAccess
+    private let access: [HandoffAccess]
     private let picker: NSSharingServicePicker
     private var finish: ((Error?) -> Void)?
 
-    init(value: Any, access: HandoffAccess, finish: @escaping (Error?) -> Void) {
+    init(value: [Any], access: [HandoffAccess], finish: @escaping (Error?) -> Void) {
         self.access = access
         self.finish = finish
-        picker = NSSharingServicePicker(items: [value])
+        picker = NSSharingServicePicker(items: value)
         super.init()
         picker.delegate = self
     }
@@ -440,10 +461,10 @@ private final class DocumentOpenSession: NSObject, UIDocumentInteractionControll
 @MainActor
 private final class MailSession: NSObject, NSSharingServiceDelegate {
     private let service: NSSharingService
-    private let access: HandoffAccess
+    private let access: [HandoffAccess]
     private let finish: (Error?) -> Void
 
-    init(service: NSSharingService, access: HandoffAccess, finish: @escaping (Error?) -> Void) {
+    init(service: NSSharingService, access: [HandoffAccess], finish: @escaping (Error?) -> Void) {
         self.service = service
         self.access = access
         self.finish = finish
