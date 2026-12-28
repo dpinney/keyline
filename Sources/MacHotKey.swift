@@ -174,13 +174,17 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         case "blocked":
             finishCheck(id, "An update failed to start. Check manually to retry.", success: true)
         case "pending":
-            finishCheck(id, "GitHub is finishing the release. Keyline will check again shortly.", retryAfter: 300)
+            finishCheck(id, automaticUpdates
+                ? "GitHub is finishing the release. Keyline will check again shortly."
+                : "GitHub is finishing the release. Check again in a few minutes.", retryAfter: 300)
         case "interrupted", "response":
             finishCheck(id, "GitHub download interrupted. Check your connection or try the Mac installer.", retryAfter: 900)
         case "release", "build", "archive":
             finishCheck(id, "Couldn’t verify the release or its download. The installed app is unchanged.", success: false)
         case "rateLimit":
-            finishCheck(id, "GitHub’s request limit was reached. Keyline will try again later.", success: false)
+            finishCheck(id, "GitHub’s request limit was reached. Try again later.", success: false)
+        case "storage":
+            finishCheck(id, "Couldn’t save the verified update. Check free space and write access to Applications.", success: false)
         case "signing":
             finishCheck(id, "Couldn’t verify or sign Keyline. Unlock your login Keychain and check manually for details.", success: false)
         case "permissions":

@@ -120,7 +120,7 @@ final class Updater: NSObject, NSApplicationDelegate {
                 let failure = error as? GitHubRelease.Failure
                 response(failure?.rawValue ?? (error as? InstallError)?.stage.rawValue ?? "error")
                 if !automatic {
-                    let recovery = !installer && mode == "manual" && failure != .pending
+                    let recovery = !installer && mode == "manual" && failure != .pending && failure != .storage
                     let choice = alert("Keyline couldn’t finish", error.localizedDescription,
                                        buttons: recovery ? ["OK", "Get Mac Installer…"] : ["OK"])
                     if recovery && choice == 1 {

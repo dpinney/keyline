@@ -51,11 +51,18 @@ jobs:
           name: Keyline-macOS-arm64.zip
           path: incoming
           skip-decompress: true
+          digest-mismatch: error
+      - uses: actions/download-artifact@v8
+        with:
+          name: Keyline-Mac-Installer.zip
+          path: installer
+          skip-decompress: true
+          digest-mismatch: error
       - name: Rehearse signed Mac update
         run: |
           archive="$(find "$PWD/incoming" -type f | head -1)"
           test "$(shasum -a 256 "$archive" | cut -d' ' -f1)" = "${{ needs.macos.outputs.archive }}"
-          bash script/mac/test-install.sh "$archive"
+          bash script/mac/test-install.sh "$archive" "$(find "$PWD/installer" -type f | head -1)"
 
   macos:
     if: ${{ !inputs.iphone_only && !inputs.testflight }}

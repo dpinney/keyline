@@ -104,6 +104,25 @@ if bash "$resources/sign.sh" update "$root/bad" "$(digest "$archive")" "$next" "
     cmp "$root/bad/entitlements.plist" "$root/stage/entitlements.plist"
 else cat "$root/unexpected"; exit 1; fi
 echo "Signed both versions with the same designated requirement and sandbox. Invalid hash rejected."
+# A failed check on an older Mac must leave a working route through the actual
+# installer. Stage that upgrade against the signed app without replacing it.
+ditto -x -k "$2" "$root/installer"
+installer="$root/installer/Install Keyline.app"
+verify "$installer" org.pinney.keyline.installer KeylineUpdater
+[[ "$(version "$installer")" == "$next" ]]
+payload="$installer/Contents/Resources/Keyline.zip"
+cmp "$archive" "$payload"
+mkdir "$root/manual"
+cp "$payload" "$root/manual/update.zip"
+bash "$installer/Contents/Resources/sign.sh" install "$root/manual" \
+    "$(plutil -extract KeylineSHA256 raw -o - "$installer/Contents/Info.plist")" \
+    "$next" "$old" "$test_keychain" "$state" "$target"
+cmp "$root/manual/entitlements.plist" "$root/stage/entitlements.plist"
+cmp "$root/manual/signature" "$root/identity"
+cmp "$state/identity" "$root/identity"
+[[ "$(version "$root/manual/new/Keyline.app")" == "$next" && "$(version "$target")" == "$old" ]]
+echo "The Mac installer prepared the same upgrade using the original signing key."
+
 open -gj "$target" --args --keyline-background --keyline-ready "$(uuidgen)"
 for ((i=0;i<220;i++)); do
     if [[ -f "$root/trace" ]] && grep -q 'Verified update and relaunch' "$root/trace"; then

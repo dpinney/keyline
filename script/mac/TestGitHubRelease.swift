@@ -66,7 +66,18 @@ struct TestGitHubRelease {
         await attempts.expect(3)
         let bytes = try Data(contentsOf: destination)
         precondition(bytes == Data("archive".utf8))
-        for failure in [GitHubRelease.Failure.login, .rateLimit, .response, .archive, .build, .interrupted] {
+        // A verified download must never overwrite an existing file, even if
+        // another update created it after the check started.
+        let existing = Data("untouched".utf8)
+        try existing.write(to: destination)
+        do {
+            try await update.download(to: destination)
+            fatalError("Replaced an existing download")
+        } catch GitHubRelease.Failure.storage {}
+        let intact = try Data(contentsOf: destination)
+        precondition(intact == existing)
+        await attempts.expect(4)
+        for failure in [GitHubRelease.Failure.login, .rateLimit, .response, .archive, .storage, .build, .interrupted] {
             let calls = Attempts()
             let alwaysFails = GitHubRelease.retrying({ _, _ in
                 _ = await calls.record()
@@ -86,7 +97,7 @@ struct TestGitHubRelease {
                 with: #""status":"in_progress","conclusion":null"#))
             fatalError("Accepted a release while still publishing")
         } catch GitHubRelease.Failure.pending {}
-        print("Interrupted and truncated downloads recovered. Rejected unfinished builds and permanent failures.")
+        print("Interrupted and truncated downloads recovered. Preserved existing files and rejected unfinished builds.")
     }
 
     static func main() async throws {

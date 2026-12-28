@@ -5,7 +5,7 @@ import Foundation
 /// main-branch workflow identify the bytes we're prepared to sign.
 struct GitHubRelease: Sendable {
     enum Failure: String, LocalizedError {
-        case login, release, build, archive, response, rateLimit, interrupted, pending
+        case login, release, build, archive, response, rateLimit, interrupted, pending, storage
         var errorDescription: String? {
             switch self {
             case .login: return "Sign in with GitHub CLI or provide a token with read access to Contents and Actions for dpinney/keyline."
@@ -16,6 +16,7 @@ struct GitHubRelease: Sendable {
             case .rateLimit: return "GitHub’s request limit was reached. Try again later."
             case .interrupted: return "GitHub’s response was interrupted. Check your connection and try again."
             case .pending: return "GitHub is still finishing this release. Try again in a few minutes."
+            case .storage: return "The download was verified but couldn’t be saved. Check free space and write access to Applications."
             }
         }
     }
@@ -167,7 +168,8 @@ struct GitHubRelease: Sendable {
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256
         else { throw Failure.archive }
         try Task.checkCancellation()
-        try data.write(to: destination, options: .withoutOverwriting)
+        do { try data.write(to: destination, options: .withoutOverwriting) }
+        catch { throw Failure.storage }
     }
 
     final class Client: NSObject, URLSessionTaskDelegate {
