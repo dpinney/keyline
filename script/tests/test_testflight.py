@@ -109,6 +109,27 @@ class TestFlightTests(unittest.TestCase):
             testflight.upload(self.archive)
         self.assertEqual(list(self.root.rglob("*.p8")), [])
 
+    def test_verify_embedded_google_configuration_before_signing(self):
+        app = self.archive / "Products/Applications/Keyline.app"
+        app.mkdir(parents=True)
+        props = {"ApplicationPath": "Applications/Keyline.app"}
+        (self.archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": props}))
+        info = {"CFBundleIdentifier": "org.pinney.keyline", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "CFBundleShortVersionString": "0.9.0", "CFBundleVersion": "26"}
+        for client in ("", "10-abc.apps.googleusercontent.com"):
+            with self.subTest(client=client), patch.object(testflight, "verify") as verify:
+                os.environ["KEYLINE_GOOGLE_CLIENT_ID"] = client
+                info["GIDClientID"] = "11-other.apps.googleusercontent.com"
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                with self.assertRaisesRegex(SystemExit, "Google Drive"):
+                    testflight.check_archive(self.archive)
+                verify.assert_not_called()
+                info["GIDClientID"] = client or "unconfigured.apps.googleusercontent.com"
+                (app / "Info.plist").write_bytes(plistlib.dumps(info))
+                testflight.check_archive(self.archive)
+                verify.assert_called_once_with(app)
+        self.run_xcode.assert_not_called()
+
     def test_rejects_a_simulator_or_different_app(self):
         app = self.archive / "Products/Applications/Keyline.app"
         app.mkdir(parents=True)

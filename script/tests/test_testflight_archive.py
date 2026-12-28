@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from testflight_archive import ARCHIVE, REPO_ID, select, verify_download
+from testflight_archive import REPO_ID, archive_name, select, verify_download
 
 
 class TestedArchive(unittest.TestCase):
@@ -33,7 +33,7 @@ class TestedArchive(unittest.TestCase):
                 "steps": [{"name": step, "conclusion": "success"} for step in steps],
             })
         self.artifact = {
-            "name": ARCHIVE, "expired": False, "size_in_bytes": 1, "digest": "sha256:" + self.digest,
+            "name": archive_name(""), "expired": False, "size_in_bytes": 1, "digest": "sha256:" + self.digest,
             "workflow_run": {"id": 123, "head_sha": self.sha, "head_branch": "main",
                              "repository_id": REPO_ID, "head_repository_id": REPO_ID},
         }
@@ -60,6 +60,17 @@ class TestedArchive(unittest.TestCase):
 
     def test_exact_successful_push(self):
         self.assertEqual(select(self.sha, self.read), (123, self.digest))
+
+    def test_configuration_change_requires_a_fresh_build_even_on_the_same_commit(self):
+        client = "10-abc.apps.googleusercontent.com"
+        self.assertIsNone(select(self.sha, self.read, client_id=client))
+        self.artifact["name"] = archive_name(client)
+        self.assertNotIn(client, self.artifact["name"])
+        self.assertEqual(select(self.sha, self.read, client_id=client), (123, self.digest))
+        self.assertIsNone(select(self.sha, self.read, client_id="11-def.apps.googleusercontent.com"))
+        self.assertIsNone(select(self.sha, self.read))
+        self.artifact["name"] = "TestFlight-Keyline.xcarchive.zip"
+        self.assertIsNone(select(self.sha, self.read))
 
     def test_wrong_repo_commit_branch_workflow_and_pending_or_failed_build(self):
         self.reject_changes(self.run, {
@@ -105,7 +116,7 @@ class TestedArchive(unittest.TestCase):
 
     def test_download_verified_before_extraction(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / ARCHIVE
+            path = Path(directory) / archive_name("")
             payload = b"fixture" * 150_000
             path.write_bytes(payload)
             digest = hashlib.sha256(payload).hexdigest()

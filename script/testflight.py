@@ -21,6 +21,10 @@ def check_archive(archive):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != "org.pinney.keyline" or info["CFBundleSupportedPlatforms"] != ["iPhoneOS"]:
         raise SystemExit("Expected the org.pinney.keyline iPhoneOS app.")
+    if "KEYLINE_GOOGLE_CLIENT_ID" in os.environ:
+        expected = os.environ["KEYLINE_GOOGLE_CLIENT_ID"] or "unconfigured.apps.googleusercontent.com"
+        if info.get("GIDClientID") != expected:
+            raise SystemExit("The archive uses a different Google Drive client. Rebuild before uploading.")
     verify(app)
     print(f"Checked {info['CFBundleIdentifier']} {info['CFBundleShortVersionString']} ({info['CFBundleVersion']}).")
 

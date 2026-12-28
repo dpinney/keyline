@@ -13,7 +13,6 @@ from testflight import require_dispatch
 
 REPOSITORY = "dpinney/keyline"
 REPO_ID = 1491847781
-ARCHIVE = "TestFlight-Keyline.xcarchive.zip"
 REQUIRED = {
     "iPhone installer for Mac": {"Build, verify and launch the Mac installer for iPhone"},
     "iPhone UI tests (compact)": {"Test on an iPhone simulator"},
@@ -23,6 +22,13 @@ REQUIRED = {
 }
 
 
+def archive_name(client_id):
+    # The public Google client is set outside Git. A variable change must
+    # invalidate an archive even when the commit itself is unchanged.
+    config = hashlib.sha256(client_id.encode()).hexdigest()
+    return f"TestFlight-Keyline-{config}.xcarchive.zip"
+
+
 def github(path):
     # Read only this repository. No user-provided run, artifact or URL.
     data = subprocess.check_output(["gh", "api", "--method", "GET", f"repos/{REPOSITORY}/actions/{path}"],
@@ -30,7 +36,7 @@ def github(path):
     return json.loads(data)
 
 
-def select(sha, read=github):
+def select(sha, read=github, *, client_id=""):
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise SystemExit("Expected the full main commit.")
     runs = read(f"workflows/build.yml/runs?branch=main&event=push&head_sha={sha}&per_page=1")["workflow_runs"]
@@ -64,7 +70,8 @@ def select(sha, read=github):
             return None
 
     artifacts = read(f"runs/{run_id}/artifacts?per_page=100")["artifacts"]
-    matches = [item for item in artifacts if item["name"] == ARCHIVE]
+    expected_name = archive_name(client_id)
+    matches = [item for item in artifacts if item["name"] == expected_name]
     if not matches:
         return None
     if len(matches) != 1:
@@ -99,9 +106,13 @@ def verify_download(directory, run_id, expected):
 
 
 if __name__ == "__main__":
+    client_id = os.environ.get("KEYLINE_GOOGLE_CLIENT_ID", "")
+    if sys.argv[1:] == ["--name"]:
+        print(f"filename={archive_name(client_id)}")
+        sys.exit(0)
     require_dispatch()
     if sys.argv[1:] == ["--select"]:
-        result = select(os.environ["GITHUB_SHA"])
+        result = select(os.environ["GITHUB_SHA"], client_id=client_id)
         if result:
             run_id, digest = result
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -112,4 +123,4 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--verify"]:
         print(verify_download("incoming", os.environ["SOURCE_RUN"], os.environ["EXPECTED_SHA256"]))
     else:
-        raise SystemExit("Choose --select or --verify.")
+        raise SystemExit("Choose --name, --select or --verify.")
