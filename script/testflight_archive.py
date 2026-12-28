@@ -15,7 +15,8 @@ REPOSITORY = "dpinney/keyline"
 REPO_ID = 1491847781
 REQUIRED = {
     "iPhone installer for Mac": {"Build, verify and launch the Mac installer for iPhone"},
-    "iPhone UI tests (compact)": {"Test on an iPhone simulator"},
+    "iPhone UI tests (compact-debug)": {"Test on an iPhone simulator"},
+    "iPhone UI tests (compact-release)": {"Test on an iPhone simulator"},
     "iPhone UI tests (large)": {"Test on an iPhone simulator", "Verify the iPhone archive",
                                 "Prepare the Xcode archive for internal testing",
                                 "Retain the unsigned Xcode archive with symbols"},

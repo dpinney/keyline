@@ -21,7 +21,7 @@ class TestedArchive(unittest.TestCase):
             "conclusion": "success", "repository": {"id": REPO_ID}, "head_repository": {"id": REPO_ID},
         }
         self.jobs = []
-        for profile in ["compact", "large", None]:
+        for profile in ["compact-debug", "compact-release", "large", None]:
             steps = ["Test on an iPhone simulator"] if profile else ["Build, verify and launch the Mac installer for iPhone"]
             if profile == "large":
                 steps += ["Verify the iPhone archive", "Prepare the Xcode archive for internal testing",

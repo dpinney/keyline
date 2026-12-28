@@ -139,7 +139,7 @@ def publish(output, version, build, sha):
 
 {summary}Download one of these ZIP files on an Apple silicon Mac running macOS 14 or later.
 
-- **{MAC_INSTALLER}** is the recommended Mac download. Open **Install Keyline** once. Keyline signs updates on your Mac and restarts when hidden. It uses your existing GitHub CLI login or a read-only token for this private repository.
+- **{MAC_INSTALLER}** is the recommended Mac download. Open **Install Keyline** once. Keyline signs updates on your Mac and restarts when hidden. The updater verifies public GitHub releases without a login.
 - **{MAC}** is the standalone Mac build. Use the installer above to enable updates and keep your signing identity.
 - **{INSTALLER}** installs Keyline on a paired iPhone. Sign in to Xcode, unlock the phone, then click **Install on iPhone**.
 

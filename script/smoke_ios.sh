@@ -7,7 +7,7 @@ mkdir -p "$derived" "$output"
 profiles=$(python3 script/iphone_simulators.py)
 requested=${KEYLINE_PHONE_PROFILE:-both}
 case "$requested" in
-    both|large|compact) ;;
+    both|large|compact|compact-debug|compact-release) ;;
     *) echo "Unknown iPhone test profile: $requested" >&2; exit 1 ;;
 esac
 
@@ -150,11 +150,13 @@ run_phone() (
 )
 
 while read -r profile runtime model; do
-    if [[ "$requested" == both || "$requested" == "$profile" ]]; then
-        run_phone "$profile" "$runtime" "$model" Debug </dev/null
-        if [[ "$profile" == compact ]]; then
-            # Release must start without Debug's saved documents or grants.
-            run_phone "$profile" "$runtime" "$model" Release </dev/null
-        fi
+    case "$requested" in
+        both|"$profile"|"$profile-debug") run_phone "$profile" "$runtime" "$model" Debug </dev/null ;;
+    esac
+    if [[ "$profile" == compact ]]; then
+        # Release starts without Debug's saved documents or grants.
+        case "$requested" in
+            both|compact|compact-release) run_phone "$profile" "$runtime" "$model" Release </dev/null ;;
+        esac
     fi
 done <<< "$profiles"
