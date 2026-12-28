@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import testflight
+from verify_iphone import verify_upload_sdk
 
 
 class TestFlightTests(unittest.TestCase):
@@ -41,6 +42,14 @@ class TestFlightTests(unittest.TestCase):
 
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
+
+    def test_device_sdk_is_independent_of_the_deployment_target(self):
+        for sdk in ["iphoneos27.0", "iphoneos27.2.1", "iphoneos28.0"]:
+            verify_upload_sdk({"DTSDKName": sdk, "MinimumOSVersion": "17.0"})
+        for sdk in ["iphoneos26.5", "iphonesimulator27.1", "iphoneos27beta", "", None]:
+            with self.subTest(sdk=sdk), self.assertRaisesRegex(SystemExit, "iOS 27 SDK"):
+                verify_upload_sdk({"DTSDKName": sdk, "MinimumOSVersion": "27.0"})
+        self.run_xcode.assert_not_called()
 
     def test_upload_requires_an_explicit_main_dispatch(self):
         for event, ref in [("push", "heads/main"), ("pull_request", "pull/3/merge"),
