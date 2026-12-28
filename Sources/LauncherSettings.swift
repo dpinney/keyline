@@ -1453,6 +1453,13 @@ private struct UpdateSettings: View {
                 Text(launcher.updateStatus)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                if launcher.automaticUpdates && !launcher.checkingUpdate {
+                    if let next = launcher.nextAutomaticCheck {
+                        LabeledContent("Next check after", value: next.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Text("Keyline checks and restarts while the launcher is hidden.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             } else {
                 Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
             }

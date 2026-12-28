@@ -22,6 +22,9 @@ enum UpdateAccess {
         var value: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &value)
         if status == errSecItemNotFound { return nil }
+        if silent && (status == errSecInteractionNotAllowed || status == errSecNotAvailable) {
+            throw InstallError("Unlock your login Keychain to check for updates.", .locked)
+        }
         guard status == errSecSuccess, let data = value as? Data,
               let token = String(data: data, encoding: .utf8) else { throw GitHubRelease.Failure.login }
         return token

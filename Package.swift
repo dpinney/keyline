@@ -28,6 +28,7 @@ let package = Package(
                 "DeviceHandoff.swift",
                 "Destinations.swift",
                 "DestinationHistory.swift",
+                "MacUpdateSchedule.swift",
                 "FolderCatalog.swift", "LauncherFiles.swift", "GoogleClient.swift", "GoogleOAuth.swift", "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift", "ShortcutCatalog.swift",
                 "FastmailSource.swift", "RecordHandoff.swift", "SyncFolder.swift", "DeviceExchange.swift",
                 "IMAPProtocol.swift", "AppleMailSource.swift", "AppleMailMessage.swift",

@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 
 struct InstallError: LocalizedError {
-    enum Stage: String { case install, permissions, signing, backup, restart }
+    enum Stage: String { case install, permissions, signing, backup, restart, locked }
     let message: String
     let stage: Stage
     init(_ text: String, _ stage: Stage = .install) {

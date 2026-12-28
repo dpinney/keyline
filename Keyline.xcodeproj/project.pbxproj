@@ -283,6 +283,9 @@
 		E01100000000000000000D01 /* Destinations.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Destinations.swift; sourceTree = "<group>";
 		};
+		E01100000000000000000D09 /* MacUpdateSchedule.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateSchedule.swift; sourceTree = "<group>";
+		};
 		E01100000000000000000D08 /* DestinationHistory.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationHistory.swift; sourceTree = "<group>";
 		};
@@ -352,6 +355,9 @@
 		A01100000000000000000D01 /* Destinations.swift in build */ = {
 			isa = PBXBuildFile; fileRef = E01100000000000000000D01 /* Destinations.swift */;
 		};
+		A01100000000000000000D09 /* MacUpdateSchedule.swift in build */ = {
+			isa = PBXBuildFile; fileRef = E01100000000000000000D09 /* MacUpdateSchedule.swift */;
+		};
 		A01100000000000000000D08 /* DestinationHistory.swift in build */ = {
 			isa = PBXBuildFile; fileRef = E01100000000000000000D08 /* DestinationHistory.swift */;
 		};
@@ -414,6 +420,7 @@
 			    CEC91421B9F1E190F0779B06 /* KeylineApp.swift */,
 			    E01100000000000000000D01 /* Destinations.swift */,
 			    E01100000000000000000D08 /* DestinationHistory.swift */,
+			    E01100000000000000000D09 /* MacUpdateSchedule.swift */,
 			    E01100000000000000000D02 /* PlanEditor.swift */,
 			    E01100000000000000000D03 /* DeviceHandoff.swift */,
 			    00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */,
@@ -489,6 +496,7 @@
 			    ED99329732A88BEB909306DF /* KeylineApp.swift in build */,
 			    A01100000000000000000D01 /* Destinations.swift in build */,
 			    A01100000000000000000D08 /* DestinationHistory.swift in build */,
+			    A01100000000000000000D09 /* MacUpdateSchedule.swift in build */,
 			    A01100000000000000000D02 /* PlanEditor.swift in build */,
 			    A01100000000000000000D03 /* DeviceHandoff.swift in build */,
 			    47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */,

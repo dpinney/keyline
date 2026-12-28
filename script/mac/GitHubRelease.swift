@@ -39,6 +39,7 @@ struct GitHubRelease: Sendable {
                 try Task.checkCancellation()
                 do {
                     let data = try await fetch(path, limit)
+                    if data.isEmpty { throw Failure.interrupted }
                     if path.hasPrefix("releases/assets/"), data.count < limit { throw Failure.interrupted }
                     return data
                 } catch Failure.interrupted where attempt < 3 {
@@ -208,7 +209,9 @@ struct GitHubRelease: Sendable {
                 let (bytes, response) = try await session.bytes(for: request)
                 guard let http = response as? HTTPURLResponse,
                       http.url == url || redirect(from: url, to: http.url) != nil else { throw Failure.response }
-                if http.statusCode == 429 || (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+                if http.statusCode == 429 || (http.statusCode == 403 &&
+                    (http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" ||
+                     http.value(forHTTPHeaderField: "Retry-After") != nil)) {
                     throw Failure.rateLimit
                 }
                 if [401, 403, 404].contains(http.statusCode), http.url == url { throw Failure.login }
@@ -230,6 +233,20 @@ struct GitHubRelease: Sendable {
                 throw Failure.interrupted
             }
               catch { throw Failure.response } // Never surface a signed download URL.
+        }
+
+        // GitHub can return a 403 for throttling. Asking for a replacement
+        // token in that case would interrupt a working login.
+        static func cliFailure(_ exit: Int32, body: Data) -> Failure {
+            let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+            let status = (fields?["status"] as? String) ?? (fields?["status"] as? NSNumber)?.stringValue
+            let message = (fields?["message"] as? String)?.lowercased()
+            if status == "429" || (status == "403" && message?.contains("rate limit") == true) { return .rateLimit }
+            if exit == 4 || ["401", "403", "404"].contains(status ?? "") { return .login }
+            if exit == 1 && (status == nil || ["408", "500", "502", "503", "504"].contains(status ?? "")) {
+                return .interrupted
+            }
+            return .response
         }
 
         // Let gh use its own login. Never ask it for the credential or inherit
@@ -265,16 +282,8 @@ struct GitHubRelease: Sendable {
                         }
                         process.waitUntilExit()
                         guard process.terminationStatus == 0 else {
-                            let status = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["status"] as? String
-                            if process.terminationStatus == 4 || ["401", "403", "404"].contains(status ?? "") {
-                                throw Failure.login
-                            }
-                            if status == "429" { throw Failure.rateLimit }
-                            if process.terminationStatus == 1 &&
-                                (status == nil || ["408", "500", "502", "503", "504"].contains(status ?? "")) {
-                                throw Failure.interrupted
-                            }
-                            throw Failure.response
+                            if process.terminationReason == .uncaughtSignal { throw Failure.interrupted }
+                            throw cliFailure(process.terminationStatus, body: data)
                         }
                         return data
                     })

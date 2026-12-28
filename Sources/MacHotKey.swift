@@ -66,6 +66,8 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     var checkingUpdate: Bool { request != nil }
     var updateStatus: String { checkingUpdate ? "Checking GitHub…" : lastUpdateStatus }
     private var mode = ""
+    @Published private var updateSchedule = MacUpdateSchedule()
+    var nextAutomaticCheck: Date? { updateSchedule.upcoming() }
     private var hiddenSince: ContinuousClock.Instant?
     private var timer: Timer?
     private let channel = Notification.Name("org.pinney.keyline.update.reply")
@@ -74,7 +76,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         automaticUpdates = enabled
         hiddenSince = nil
         UserDefaults.standard.set(enabled, forKey: "automaticUpdates")
-        if enabled { UserDefaults.standard.removeObject(forKey: "macLastCheck") }
+        if enabled { updateSchedule.schedule(after: 0) }
     }
 
     private func startUpdates() {
@@ -115,9 +117,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     private func checkWhenIdle() {
         guard automaticUpdates, inactive else { hiddenSince = nil; return }
         guard let since = hiddenSince else { hiddenSince = .now; return }
-        let last = UserDefaults.standard.object(forKey: "macLastCheck") as? Date ?? .distantPast
-        let elapsed = Date.now.timeIntervalSince(last)
-        if ContinuousClock.now - since >= .seconds(30), elapsed < 0 || elapsed >= 86400 {
+        if ContinuousClock.now - since >= .seconds(30), nextAutomaticCheck == nil {
             checkForUpdate("auto")
         }
     }
@@ -156,12 +156,15 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             if mode == "manual" || mode == "setup" || (mode == "auto" && automaticUpdates && inactive && hiddenSince != nil) {
                 NSApp.terminate(nil)
             } else {
-                finishCheck(id, "Update deferred until the launcher is hidden.", success: false)
+                finishCheck(id, "Update deferred until the launcher is hidden.", retryAfter: MacUpdateSchedule.publishing)
             }
         case "ok":
             finishCheck(id, "Up to date. Checked " + Date.now.formatted(date: .abbreviated, time: .shortened) + ".", success: true)
         case "login":
             finishCheck(id, "Connect GitHub access to check this private repository.", success: true)
+        case "locked":
+            finishCheck(id, "The login Keychain was unavailable. Unlock it before the next check.",
+                        retryAfter: MacUpdateSchedule.interrupted)
         case "cancelled":
             // Dismissing account settings changes neither access nor the check schedule.
             request = nil
@@ -176,9 +179,10 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         case "pending":
             finishCheck(id, automaticUpdates
                 ? "GitHub is finishing the release. Keyline will check again shortly."
-                : "GitHub is finishing the release. Check again in a few minutes.", retryAfter: 300)
+                : "GitHub is finishing the release. Check again in a few minutes.", retryAfter: MacUpdateSchedule.publishing)
         case "interrupted", "response":
-            finishCheck(id, "GitHub download interrupted. Check your connection or try the Mac installer.", retryAfter: 900)
+            finishCheck(id, "GitHub download interrupted. Check your connection or try the Mac installer.",
+                        retryAfter: MacUpdateSchedule.interrupted)
         case "release", "build", "archive":
             finishCheck(id, "Couldn’t verify the release or its download. The installed app is unchanged.", success: false)
         case "rateLimit":
@@ -199,7 +203,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     }
 
     private func finishCheck(_ id: String, _ message: String, success: Bool) {
-        finishCheck(id, message, retryAfter: success ? 86400 : 3600)
+        finishCheck(id, message, retryAfter: success ? MacUpdateSchedule.daily : MacUpdateSchedule.failed)
     }
 
     private func finishCheck(_ id: String, _ message: String, retryAfter: TimeInterval) {
@@ -207,7 +211,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         request = nil
         lastUpdateStatus = message
         UserDefaults.standard.set(message, forKey: "macUpdateStatus")
-        UserDefaults.standard.set(Date().addingTimeInterval(retryAfter - 86400), forKey: "macLastCheck")
+        updateSchedule.schedule(after: retryAfter)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
