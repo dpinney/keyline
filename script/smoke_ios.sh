@@ -37,6 +37,15 @@ run_tests() {
         2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"
+        # When XCTest restarts a runner, its screen recording may be incomplete
+        # and the log tail can describe only the empty replacement test suite.
+        # Keep the original failure details beside the screenshots.
+        if [[ $status -ne 0 ]]; then
+            local summary
+            if summary=$(xcrun xcresulttool get test-results summary --path "$result"); then
+                printf '%s\n' "$summary" > "$output/$profile/$phase-summary.json"
+            fi
+        fi
         xcrun xcresulttool export attachments --path "$result" --output-path "$screens" || true
     fi
     # Keep one copy per screenshot and preserve Xcode's attachment references,
