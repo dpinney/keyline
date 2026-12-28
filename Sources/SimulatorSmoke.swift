@@ -130,6 +130,7 @@ enum SimulatorSmoke {
             await model.addFolder(root)
             if let error = model.actionError ?? model.folderWarning { throw Failure(message: error) }
             model.source = .files
+            let listTime = try await model.measureEdits(["a", "as", "ast", "aste", "aster", "a", "ar"])
             model.query = "quartzindigo"
             guard model.results.isEmpty else { throw Failure(message: "Title mode searched a body") }
             model.toggleFullText()
@@ -229,7 +230,7 @@ enum SimulatorSmoke {
             _ = try await SearchKeyline().perform()
             try await waitUntil { model.launchRequest > previousLaunch && readyMilliseconds != nil }
             model.smokeTiming = String(format: "app init %.1f ms, warm App Intent %.1f ms",
-                                       SimulatorFocus.launchMilliseconds ?? -1, readyMilliseconds ?? -1)
+                                       SimulatorFocus.launchMilliseconds ?? -1, readyMilliseconds ?? -1) + ", " + listTime
             guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
                   !model.searchesFullText, !model.fullTextSearching else {
                 throw Failure(message: "Open Keyline Search left the previous scope active")
@@ -311,11 +312,11 @@ enum SimulatorSmoke {
         var learning = SearchUsage()
         learning.setPreferred(bookmarks[0], for: "geog")
         learning.setFavorite(true, for: bookmarks[0])
-        let published = await desktop.refresh(offer: offer, options: .init(), usage: learning)
+        let published = await desktop.refresh(offer: offer, options: .init(), usage: learning, sources: [.drive, .people])
         guard published.notice == nil else { throw Failure(message: "Publishing shared index") }
         try await desktop.sendHandoff(bookmarks[0], options: .init())
         await model.pairDevices(folder: root, code: key)
-        guard model.pairing.bookmarks == 1, model.pairing.shortcuts == 1,
+        guard model.pairing.peerSources == [.drive, .people], model.pairing.bookmarks == 1, model.pairing.shortcuts == 1,
               let restored = try SyncFolder.restore(), try restored.readCache("index") != nil
         else { throw Failure(message: model.pairing.notice ?? "Pairing device") }
         try await waitUntil { model.incomingItem?.id == bookmarks[0].id }
@@ -354,7 +355,7 @@ enum SimulatorSmoke {
         model.prefer(bookmarks[0], abbreviation: "myatlas")
         await model.refreshPairing(immediate: true)
         try await waitUntil { !model.pairing.busy }
-        let synced = await desktop.refresh(offer: offer, options: .init(), usage: learning)
+        let synced = await desktop.refresh(offer: offer, options: .init(), usage: learning, sources: [.drive, .people])
         let desktopIndex = SearchIndex(items: bookmarks)
         guard synced.handoff?.resolve(in: desktopIndex, options: .init())?.id == bookmarks[0].id,
               synced.learning?.preferredID(for: "myatlas") == bookmarks[0].id else {
@@ -462,6 +463,26 @@ enum SimulatorSmoke {
             guard model.isGlobalSearch, model.query == "aster", model.selected == row else {
                 throw Failure(message: "Nested copy lost original search")
             }
+        }
+        try await waitUntil { model.results.contains { $0.id != row.id && $0.title == row.title } }
+        guard let copy = model.results.first(where: { $0.id != row.id && $0.title == row.title }),
+              model.beginSend(row, batch: [row, copy]) else { throw Failure(message: "Select two files") }
+        try await waitUntil { !model.navigationLoading }
+        guard model.sendTitle == "2 files", model.results.contains(where: { $0.id == "send:share" }),
+              !model.results.contains(where: { $0.id == "send:clipboard" }), model.cancelSend(),
+              model.beginSend(copy) else { throw Failure(message: "Multi-file destinations") }
+        try await waitUntil { !model.navigationLoading }
+        guard model.enterFolder(grant) else { throw Failure(message: "Move folder") }
+        try await waitUntil { !model.navigationLoading }
+        guard let move = model.results.first(where: { $0.id == SendChoice.moveHere.id }),
+              model.activateNavigationItem(move), let request = model.moveRequest,
+              FileManager.default.fileExists(atPath: output.path) else { throw Failure(message: "Move confirmation") }
+        model.moveRequest = nil
+        model.confirmMove(request)
+        try await waitUntil { !model.navigationLoading && !model.folderBusy }
+        let moved = target.appendingPathComponent(row.title)
+        guard try Data(contentsOf: moved) == bytes, !FileManager.default.fileExists(atPath: output.path) else {
+            throw Failure(message: "Move contents")
         }
         await model.forget(grant)
         try FileManager.default.removeItem(at: target)

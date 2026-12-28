@@ -187,6 +187,7 @@ jobs:
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
             if grep -q "Keyline Spotlight checks passed" "$log" && grep -q "Keyline local Drive checks passed" "$log"; then
+              grep "Keyline input to list" "$log"
               echo "Keyline local Drive and Spotlight checks passed in the unpacked Mac app."
               exit 0
             fi

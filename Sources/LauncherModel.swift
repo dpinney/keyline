@@ -863,7 +863,7 @@ final class LauncherModel: ObservableObject {
                 let items = try await Self.searchMail(appleMail, text: text, fullText: fullText)
                 guard !Task.isCancelled, let self else { return }
                 appleMailMatches.append(contentsOf: items)
-                rank()
+                rank(retaining: selectedID)
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 let issue = error as? AppleMailSource.Failure ?? .unreadable
@@ -2651,6 +2651,33 @@ final class LauncherModel: ObservableObject {
         return rows
     }
 
+    #if os(macOS) || targetEnvironment(simulator)
+    // Activated only by the built-in, disposable-runner checks. Measure
+    // input binding → SwiftUI result-list update, never log user data.
+    private var measuring: (query: String, start: TimeInterval)?
+    private var elapsed: Double?
+    func listUpdated(for text: String) {
+        guard let probe = measuring, probe.query == text, !results.isEmpty else { return }
+        elapsed = (ProcessInfo.processInfo.systemUptime - probe.start) * 1000
+        measuring = nil
+    }
+
+    func measureEdits(_ edits: [String]) async throws -> String {
+        var values = [Double]()
+        defer { measuring = nil }
+        for edit in edits {
+            elapsed = nil
+            measuring = (edit, ProcessInfo.processInfo.systemUptime)
+            editorText = edit
+            for _ in 0..<200 where elapsed == nil { try await Task.sleep(for: .milliseconds(5)) }
+            guard let value = elapsed else { throw CocoaError(.fileReadUnknown) }
+            values.append(value)
+        }
+        let ordered = values.sorted()
+        return String(format: "input to list median %.1f ms, max %.1f ms", ordered[ordered.count / 2], ordered.last ?? 0)
+    }
+    #endif
+
     private var proposedStart: Date?
 
     private func rank(retaining previous: String? = nil) {
@@ -3015,7 +3042,7 @@ extension LauncherModel {
         pairing.busy = false
     }
 
-    var availableSources: Set<SharedSource> {
+    var enabledSharedSources: Set<SharedSource> {
         var result: Set<SharedSource> = []
         if hasFileGrants { result.insert(.files) }
         if account != nil { result.insert(.drive) }
@@ -3034,7 +3061,7 @@ extension LauncherModel {
         ) : nil
         let settings = deviceOptions
         let shared = usage.translatingShortcuts(shortcutAliases)
-        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force, sources: availableSources)
+        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force, sources: enabledSharedSources)
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pairing.peerSources = settings.learning ? update.peerSources : nil

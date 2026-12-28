@@ -112,7 +112,8 @@ private struct LauncherLifecycle: ViewModifier {
             throw CocoaError(.fileReadNoSuchFile)
         }
         model.toggleFullText()
-        model.query = "hf"
+        let timing = try await model.measureEdits(["h", "ha", "haz", "haze", "hazel", "h", "hf"])
+        FileHandle.standardOutput.write(Data("Keyline \(timing)\n".utf8))
         guard let file = model.selected, file.title == title,
               await model.addShortcutNames("Juniper Review") == 1,
               let shortcut = model.shortcutCatalog.saved.first(where: { $0.name == "Juniper Review" }),

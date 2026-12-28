@@ -129,6 +129,48 @@ struct LauncherView: View {
         colorScheme == .dark ? Color(red: 0.52, green: 0.85, blue: 0.80) : launcherTeal
     }
 
+    @ViewBuilder
+    private var selectionBar: some View {
+        if !model.markedFiles.isEmpty && model.sendTitle == nil {
+            HStack {
+                Button("Clear") { model.clearMarks() }
+                Spacer()
+                Menu("\(model.markedFiles.count) selected") {
+                    ForEach(model.markedFiles) { file in
+                        Button("Remove \(file.title)") { model.markFile(file) }
+                    }
+                }
+                Spacer()
+                Button("Send To", systemImage: "arrow.turn.up.right") {
+                    _ = model.beginSend(model.markedFiles.first, batch: model.markedFiles)
+                }
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .disabled(model.navigationLoading)
+            }
+            .font(.callout)
+            .frame(minHeight: 44)
+        }
+    }
+
+    @ViewBuilder
+    private var shareBanner: some View {
+        #if os(iOS)
+        if let sharedText, model.isGlobalSearch, !model.preparingDestinations {
+            HStack {
+                Button {
+                    if model.sendText(sharedText) { self.sharedText = nil }
+                } label: {
+                    Label(sharedText, systemImage: "arrow.turn.up.right").lineLimit(1)
+                }
+                Spacer()
+                Button("Dismiss", systemImage: "xmark") { self.sharedText = nil }
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }
+            .font(.callout)
+        }
+        #endif
+    }
+
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
             if model.sendTitle != nil || model.preparingDestinations { navigationBar }
@@ -137,46 +179,14 @@ struct LauncherView: View {
             // Mount the native field first. Tabs, menus and scrolling results
             // can be laid out when source restoration starts on the next pass.
             if model.ready {
-                #if os(iOS)
-                if let sharedText, model.isGlobalSearch, !model.preparingDestinations {
-                    HStack {
-                        Button {
-                            if model.sendText(sharedText) { self.sharedText = nil }
-                        } label: {
-                            Label(sharedText, systemImage: "arrow.turn.up.right").lineLimit(1)
-                        }
-                        Spacer()
-                        Button("Dismiss", systemImage: "xmark") { self.sharedText = nil }
-                            .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                    }
-                    .font(.callout)
-                }
-                #endif
+                shareBanner
                 if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
                 else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
                 if model.preparingDestinations {
                     ProgressView("Finding destinations…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { resultList }
-                if !model.markedFiles.isEmpty && model.sendTitle == nil {
-                    HStack {
-                        Button("Clear") { model.clearMarks() }
-                        Spacer()
-                        Menu("\(model.markedFiles.count) selected") {
-                            ForEach(model.markedFiles) { file in
-                                Button("Remove \(file.title)") { model.markFile(file) }
-                            }
-                        }
-                        Spacer()
-                        Button("Send To", systemImage: "arrow.turn.up.right") {
-                            _ = model.beginSend(model.markedFiles.first, batch: model.markedFiles)
-                        }
-                        .keyboardShortcut(.return, modifiers: [.command])
-                        .disabled(model.navigationLoading)
-                    }
-                    .font(.callout)
-                    .frame(minHeight: 44)
-                }
+                selectionBar
                 controls
             } else {
                 Spacer(minLength: 0)
@@ -818,6 +828,11 @@ struct LauncherView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            #if os(macOS) || targetEnvironment(simulator)
+            .onChange(of: model.query) { _, text in
+                DispatchQueue.main.async { model.listUpdated(for: text) }
+            }
+            #endif
             #if os(iOS)
             .refreshable { await model.refreshFileSources() }
             #endif

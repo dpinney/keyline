@@ -20,6 +20,21 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
     }
 
+    func testLateResultsAndIncomingText() throws {
+        let a = item("a", "Alpha"), b = item("b", "Beta"), c = item("c", "Charlie")
+        XCTAssertEqual(LauncherRanking.stabilize([c, a, b], keeping: "b", old: [a, b], learned: nil), [c, b, a])
+        XCTAssertEqual(LauncherRanking.stabilize([c, a, b], keeping: "b", old: [a, b], learned: "c"), [c, a, b])
+        XCTAssertEqual(LauncherRanking.stabilize([c], keeping: "b", old: [a, b], learned: nil), [c])
+        let text = ActionInput(item("incoming:1", "Line one\nLine two", .bookmark))
+        XCTAssertEqual(text.reference, "Line one\nLine two")
+        XCTAssertEqual(text.title, "Line one Line two")
+        XCTAssertNil(text.link)
+        XCTAssertFalse(SearchUsage.portable(text.item.id))
+        let url = try XCTUnwrap(text.draftURL(to: "test@example.com"))
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "body" }?.value, text.reference)
+    }
+
     func testTimedDestinationsAndShortWordSwaps() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))

@@ -146,7 +146,7 @@ struct DeviceSyncSettings: View {
 
         Section {
             if status.connected, model.deviceOptions.learning, let peer = status.peerSources {
-                let local = model.availableSources
+                let local = model.enabledSharedSources
                 let here = SharedSource.allCases.filter { peer.contains($0) && !local.contains($0) }
                 let there = SharedSource.allCases.filter { local.contains($0) && !peer.contains($0) }
                 if here.isEmpty && there.isEmpty {

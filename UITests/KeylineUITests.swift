@@ -350,7 +350,7 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Alpine Wren"].isSelected)
         tab.tap()
         XCTAssertTrue(app.buttons["Copy title"].waitForExistence(timeout: 8), app.debugDescription)
-        field.typeText("event")
+        field.typeText("friday at noon")
         let event = app.buttons["New event"]
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.tap()
@@ -359,7 +359,7 @@ final class KeylineUITests: XCTestCase {
         capture("Keyline-iPhone-Event")
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
-        XCTAssertEqual(field.value as? String, "event")
+        XCTAssertEqual(field.value as? String, "friday at noon")
         XCTAssertTrue(event.isSelected)
         event.tap()
         XCTAssertTrue(create.waitForExistence(timeout: 8), app.debugDescription)
@@ -375,7 +375,7 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 10), app.debugDescription)
         tab.tap()
         XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 10), app.debugDescription)
-        field.typeText("reminder")
+        field.typeText("tomorrow at 9")
         let reminder = app.buttons["New reminder"]
         XCTAssertTrue(reminder.waitForExistence(timeout: 5))
         reminder.tap()
