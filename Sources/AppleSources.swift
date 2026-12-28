@@ -18,6 +18,7 @@ struct CalendarEventDetail: Identifiable, Sendable {
 @MainActor
 final class AppleCalendarSource {
     private let reader = CalendarEventReader()
+    private var revision = 0
     private var details: [String: CalendarEventDetail] = [:]
     private(set) var hasWritableCalendar: Bool?
 
@@ -31,6 +32,8 @@ final class AppleCalendarSource {
     }
 
     func items() async -> [SearchItem] {
+        revision += 1
+        let request = revision
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil
@@ -38,7 +41,7 @@ final class AppleCalendarSource {
         }
 
         let snapshot = await reader.snapshot()
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled, revision == request else { return [] }
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil

@@ -28,18 +28,31 @@ final class ContactSource {
     private let reader = ContactReader()
     private var details: [String: ContactDetail] = [:]
     private var recipients: [DestinationPerson] = []
+    private var revision = 0
+    private var loadedAccess: CNAuthorizationStatus?
     var emailDestinations: [DestinationPerson] { canRead ? recipients : [] }
 
     var status: CNAuthorizationStatus {
         CNContactStore.authorizationStatus(for: .contacts)
     }
 
-    var canRead: Bool {
-        if status == .authorized { return true }
+    var limited: Bool {
         #if os(iOS)
         if #available(iOS 18.0, *) { return status == .limited }
         #endif
         return false
+    }
+
+    var canRead: Bool { status == .authorized || limited }
+    // iOS can swap allowed contacts without changing either the status or
+    // the count. Never rely on a file refresh or a notification to notice it.
+    var refreshOnActivation: Bool { limited || (loadedAccess != nil && loadedAccess != status) }
+
+    func discard() {
+        revision += 1
+        details.removeAll()
+        recipients.removeAll()
+        loadedAccess = nil
     }
 
     func requestAccess() async throws -> Bool {
@@ -50,9 +63,12 @@ final class ContactSource {
     }
 
     func items() async throws -> [SearchItem] {
+        revision += 1
+        let request = revision
+        let authorization = status
         guard canRead else {
-            details.removeAll()
-            recipients.removeAll()
+            discard()
+            loadedAccess = authorization
             return []
         }
 
@@ -62,17 +78,18 @@ final class ContactSource {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            details.removeAll()
-            recipients.removeAll()
+            guard revision == request else { throw CancellationError() }
+            discard()
             throw error
         }
         try Task.checkCancellation()
-        guard canRead else {
-            details.removeAll()
-            recipients.removeAll()
+        guard revision == request else { throw CancellationError() }
+        guard authorization == status, canRead else {
+            discard()
             return []
         }
 
+        loadedAccess = authorization
         details = snapshot.details
         recipients = snapshot.recipients
         return snapshot.items
@@ -82,6 +99,8 @@ final class ContactSource {
         guard canRead else { return nil }
         return details[id]
     }
+
+    func contains(_ id: String) -> Bool { details[id] != nil }
 }
 
 private actor ContactReader {

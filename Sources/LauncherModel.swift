@@ -503,9 +503,10 @@ final class LauncherModel: ObservableObject {
     func foregrounded() async {
         guard ready else { return }
         Task { await refreshPairing() }
-        // Permission changes must take effect even while a file provider is busy.
-        if !calendarBusy && calendarAccess != calendar.status { await reloadCalendar() }
-        guard !initialLoad else { return }
+        guard !initialLoad else {
+            await refreshAppleSources(scanFolders: false)
+            return
+        }
         async let updateDrive: Void = refreshDrive()
         async let updateMail: Void = refreshMail()
         async let updateFastmail: Void = refreshFastmail()
@@ -519,11 +520,8 @@ final class LauncherModel: ObservableObject {
         await reloadShortcutNames()
         let interval: TimeInterval = 60
         #endif
-        if !folderBusy && (folderRefreshedAt.map { Date().timeIntervalSince($0) > interval } ?? true) {
-            await refreshAppleSources()
-        } else if contactsAllowed != contacts.canRead || remindersAllowed != (reminders.status == .fullAccess) {
-            await refreshPersonalSources()
-        }
+        let due = !folderBusy && (folderRefreshedAt.map { Date().timeIntervalSince($0) > interval } ?? true)
+        await refreshAppleSources(scanFolders: due)
         await updateDrive
         await updateMail
         await updateFastmail
@@ -1146,6 +1144,7 @@ final class LauncherModel: ObservableObject {
         calendarBusy = true
         defer { if revision == calendarRevision { calendarBusy = false } }
         calendarAccess = calendar.status
+        if calendarAccess != .fullAccess { retirePersonalSource(.calendar) }
         let items = await calendar.items()
         guard revision == calendarRevision, !Task.isCancelled else { return }
         calendarAccess = calendar.status
@@ -1183,6 +1182,14 @@ final class LauncherModel: ObservableObject {
     }
 
     func reloadContacts(reindex: Bool = true, reportErrors: Bool = false) async {
+        let previous = contactItems
+        if !previous.isEmpty && (contacts.limited || !contacts.canRead) {
+            contacts.discard()
+            contactItems = []
+            contactsCount = 0
+            invalidateContactDestinations()
+            if isGlobalSearch { rank() }
+        }
         do {
             let items = try await contacts.items()
             guard !Task.isCancelled else { return }
@@ -1193,21 +1200,39 @@ final class LauncherModel: ObservableObject {
             contactItems = []
             if reportErrors { actionError = error.localizedDescription }
         }
-        let lostAccess = contactsAllowed && !contacts.canRead
-        if lostAccess || contactsCount > contactItems.count {
-            // A retained navigation page may hold names and addresses, even
-            // if the current page only shows the chosen recipient's addresses.
-            if page.send?.origin.source == .contacts { planDraft = nil }
-            if planDraft == nil && (page.send != nil || navigationLoad == .send) {
-                _ = cancelSend()
-            }
-        }
+        if !previous.isEmpty && previous != contactItems { invalidateContactDestinations() }
         contactsAllowed = contacts.canRead
         contactsCount = contactItems.count
         if reindex { await rebuild() }
     }
 
+    private func invalidateContactDestinations() {
+        // The parent menu can hold old recipients even when an address picker
+        // or a folder is currently visible. Keep unrelated planning drafts.
+        if page.send?.origin.source == .contacts { planDraft = nil }
+        if navigationLoad == .send || page.send?.includesContacts == true ||
+            history.contains(where: { $0.page.send?.includesContacts == true }) {
+            _ = cancelSend()
+        }
+    }
+
+    private func retirePersonalSource(_ source: SearchSource) {
+        if page.send?.origin.source == source {
+            planDraft = nil
+            _ = cancelSend()
+        } else if navigationLoad == .send && selected?.source == source {
+            cancelNavigationLoad()
+        }
+        // A simultaneous folder scan or network refresh can delay the new
+        // combined index. Don't leave a revoked result selected in the interim.
+        if isGlobalSearch && results.contains(where: { $0.source == source }) { rank() }
+    }
+
     func reloadReminders(reindex: Bool = true) async {
+        if reminders.status != .fullAccess {
+            remindersAllowed = false
+            retirePersonalSource(.reminders)
+        }
         let items = await reminders.items()
         guard !Task.isCancelled else { return }
         remindersAllowed = reminders.status == .fullAccess
@@ -2010,21 +2035,23 @@ final class LauncherModel: ObservableObject {
         navigationLoad = nil
     }
 
-    private func refreshAppleSources(restoreCache: Bool = false) async {
-        async let refreshFiles: Void = reloadFolders(restoreCache: restoreCache)
-        await refreshPersonalSources()
-        await refreshFiles
-    }
-
-    private func refreshPersonalSources() async {
-        async let events: Void = reloadCalendar(reindex: false)
-        async let people: Void = reloadContacts(reindex: false)
-        async let todos: Void = reloadReminders(reindex: false)
-        await reloadApplications(reindex: false)
+    private func refreshAppleSources(restoreCache: Bool = false, scanFolders: Bool = true) async {
+        // Refresh permission changes immediately, independently of the file
+        // provider's scan interval. Combine concurrent reads in one rebuild.
+        let readEvents = scanFolders || calendarAccess != calendar.status
+        let readPeople = scanFolders || contactsAllowed != contacts.canRead || contacts.refreshOnActivation
+        let readTodos = scanFolders || remindersAllowed != (reminders.status == .fullAccess)
+        guard readEvents || readPeople || readTodos else { return }
+        async let files: Void = scanFolders ? reloadFolders(restoreCache: restoreCache) : ()
+        async let events: Void = readEvents ? reloadCalendar(reindex: false) : ()
+        async let people: Void = readPeople ? reloadContacts(reindex: false) : ()
+        async let todos: Void = readTodos ? reloadReminders(reindex: false) : ()
+        if scanFolders { await reloadApplications(reindex: false) }
         await events
         await people
         await todos
         await rebuild()
+        await files
     }
 
     func refreshFileSources() async {
@@ -2514,6 +2541,16 @@ final class LauncherModel: ObservableObject {
         if source == nil || source == .files || source == .drive {
             rows = fileLocations.unique(rows, retaining: chosenID)
         }
+        if source == nil || source == .contacts || source == .calendar || source == .reminders {
+            rows.removeAll { row in
+                switch row.source {
+                case .contacts: !contacts.contains(row.id)
+                case .calendar: calendarAccess != .fullAccess
+                case .reminders: !remindersAllowed
+                default: false
+                }
+            }
+        }
         if source == nil || source == .bookmark || source == .safari {
             rows = SafariBookmarkSource.uniquePages(in: rows, retaining: chosenID)
             if source == nil { rows = rows.uniqueWebDestinations(retaining: chosenID) }
@@ -2937,6 +2974,14 @@ private struct PendingSend: Sendable {
     let actions: [String: SendChoice.Action]
     var suggestedIDs = Set<String>()
     var origin: SearchItem { input.item }
+    var includesContacts: Bool {
+        origin.source == .contacts || choices.contains { choice in
+            switch choice.action {
+            case .address, .person: true
+            default: false
+            }
+        }
+    }
 
     init(input: ActionInput, payload: HandoffPayload?, query: String, source: SearchSource?,
          fullText: Bool, choices: [SendChoice], step: String? = nil) {

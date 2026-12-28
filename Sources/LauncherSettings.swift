@@ -326,6 +326,11 @@ struct LauncherSettings: View {
                            denied: people == .denied, restricted: people == .restricted) {
                 await model.enableContacts()
             }
+            #if os(iOS)
+            if #available(iOS 18.0, *), people == .limited, let settings = URL(string: UIApplication.openSettingsURLString) {
+                Link("Manage limited Contacts access", destination: settings)
+            }
+            #endif
             AppleSourceRow(name: "Reminders", icon: "checklist", pane: "Reminders",
                            count: model.remindersAllowed ? model.remindersCount : nil,
                            denied: reminders == .denied, restricted: reminders == .restricted) {
