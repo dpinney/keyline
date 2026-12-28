@@ -7,7 +7,18 @@ import Foundation
 enum TestFlightStatus {
     private static let app = "6852861393"
     private static let route = "/v1/builds"
-    private static let scope = ["GET " + route]
+    // Apple matches the filter, includes and fields against the token scope.
+    // Only limit, cursor and sort are ignored when it checks the query.
+    private static let selection: [(name: String, value: String)] = [
+        ("filter[app]", app),
+        ("include", "preReleaseVersion,buildBetaDetail"),
+        ("fields[builds]", "version,processingState,expired,usesNonExemptEncryption,preReleaseVersion,buildBetaDetail"),
+        ("fields[preReleaseVersions]", "version,platform"),
+        ("fields[buildBetaDetails]", "internalBuildState")
+    ]
+    private static let scope = [
+        "GET \(route)?" + selection.map { "\($0.name)=\($0.value)" }.joined(separator: "&")
+    ]
     private typealias JSON = [String: Any]
 
     private enum Failure: Error {
@@ -42,14 +53,9 @@ enum TestFlightStatus {
         url.scheme = "https"
         url.host = "api.appstoreconnect.apple.com"
         url.path = route
-        url.queryItems = [
-            URLQueryItem(name: "filter[app]", value: app),
+        url.queryItems = selection.map { URLQueryItem(name: $0.name, value: $0.value) } + [
             URLQueryItem(name: "limit", value: "5"),
-            URLQueryItem(name: "sort", value: "-uploadedDate"),
-            URLQueryItem(name: "include", value: "preReleaseVersion,buildBetaDetail"),
-            URLQueryItem(name: "fields[builds]", value: "version,processingState,expired,usesNonExemptEncryption,preReleaseVersion,buildBetaDetail"),
-            URLQueryItem(name: "fields[preReleaseVersions]", value: "version,platform"),
-            URLQueryItem(name: "fields[buildBetaDetails]", value: "internalBuildState")
+            URLQueryItem(name: "sort", value: "-uploadedDate")
         ]
         guard let result = url.url else { throw Failure.configuration }
         return result
@@ -126,7 +132,13 @@ enum TestFlightStatus {
     private static func test() throws {
         let url = try endpoint()
         precondition(url.host == "api.appstoreconnect.apple.com" && url.path == "/v1/builds")
-        precondition(scope == ["GET /v1/builds"] && url.absoluteString.contains(app))
+        guard var request = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = request.queryItems else { throw Failure.configuration }
+        precondition(items.filter { $0.name == "filter[app]" }.map(\.value) == ["6852861393"])
+        request.queryItems = items.filter { !["limit", "cursor", "sort"].contains($0.name) }
+        guard let query = request.query else { throw Failure.configuration }
+        precondition(query.contains("include=preReleaseVersion,buildBetaDetail"))
+        precondition(query.contains("fields[buildBetaDetails]=internalBuildState"))
         precondition(statusOnly(["testflight_status": "true", "iphone_only": "false", "testflight": "false"]))
         precondition(!statusOnly(["testflight_status": true, "testflight": true]))
         precondition(!statusOnly(["testflight_status": true, "iphone_only": "true"]))
@@ -143,7 +155,13 @@ enum TestFlightStatus {
         precondition(field("VALID\nunsafe") == "UNKNOWN")
         let signer = P256.Signing.PrivateKey()
         let jwt = try authorization(issuer: UUID().uuidString, id: "TEST123456", key: signer)
-        precondition(jwt.split(separator: ".").count == 3)
+        let parts = jwt.split(separator: ".")
+        precondition(parts.count == 3)
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while !payload.count.isMultiple(of: 4) { payload.append("=") }
+        guard let bytes = Data(base64Encoded: payload),
+              let claims = try JSONSerialization.jsonObject(with: bytes) as? JSON else { throw Failure.configuration }
+        precondition(claims["scope"] as? [String] == ["GET /v1/builds?\(query)"])
         print("Offline TestFlight status checks passed.")
     }
 
