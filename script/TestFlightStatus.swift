@@ -16,7 +16,7 @@ enum TestFlightStatus {
     }
 
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSession,
+        func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(nil)
@@ -86,12 +86,20 @@ enum TestFlightStatus {
         }
     }
 
+    private static func statusOnly(_ inputs: JSON) -> Bool {
+        func off(_ key: String) -> Bool {
+            inputs[key] == nil || inputs[key] as? String == "false" || inputs[key] as? Bool == false
+        }
+        let status = inputs["testflight_status"]
+        return (status as? String == "true" || status as? Bool == true) && off("testflight") && off("iphone_only")
+    }
+
     private static func read() async throws -> [String] {
         let env = ProcessInfo.processInfo.environment
         guard env["GITHUB_REPOSITORY"] == "dpinney/keyline", env["GITHUB_REF"] == "refs/heads/main",
               env["GITHUB_EVENT_NAME"] == "workflow_dispatch", let event = env["GITHUB_EVENT_PATH"],
               let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: event))) as? JSON,
-              let input = payload["inputs"] as? JSON, input["testflight_status"] as? String == "true" || input["testflight_status"] as? Bool == true,
+              let input = payload["inputs"] as? JSON, statusOnly(input),
               let issuer = env["ASC_ISSUER_ID"], UUID(uuidString: issuer) != nil,
               let id = env["ASC_KEY_ID"], id.count == 10, let pem = env["ASC_PRIVATE_KEY"]
         else { throw Failure.configuration }
@@ -119,6 +127,10 @@ enum TestFlightStatus {
         let url = try endpoint()
         precondition(url.host == "api.appstoreconnect.apple.com" && url.path == "/v1/builds")
         precondition(scope == ["GET /v1/builds"] && url.absoluteString.contains(app))
+        precondition(statusOnly(["testflight_status": "true", "iphone_only": "false", "testflight": "false"]))
+        precondition(!statusOnly(["testflight_status": true, "testflight": true]))
+        precondition(!statusOnly(["testflight_status": true, "iphone_only": "true"]))
+        precondition(!statusOnly([:]))
         let fixture = """
         {"data":[{"attributes":{"version":"5","processingState":"VALID","usesNonExemptEncryption":null},
          "relationships":{"preReleaseVersion":{"data":{"type":"preReleaseVersions","id":"1"}},

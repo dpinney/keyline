@@ -27,6 +27,7 @@ class TestFlightTests(unittest.TestCase):
         env = patch.dict(os.environ, {
             "RUNNER_TEMP": str(self.root),
             "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": "dpinney/keyline",
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_EVENT_PATH": str(self.event),
             "APPLE_TEAM_ID": "A123456789",
@@ -57,7 +58,10 @@ class TestFlightTests(unittest.TestCase):
             with self.subTest(event=event, ref=ref), patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF="refs/" + ref):
                 with self.assertRaises(SystemExit):
                     testflight.upload(self.archive)
-        for inputs in [{}, {"testflight": "false"}, {"testflight": "true", "iphone_only": "true"}]:
+        with patch.dict(os.environ, GITHUB_REPOSITORY="someone/keyline"), self.assertRaises(SystemExit):
+            testflight.upload(self.archive)
+        for inputs in [{}, {"testflight": "false"}, {"testflight": "true", "iphone_only": "true"},
+                       {"testflight": "true", "testflight_status": "true"}]:
             self.write_inputs(**inputs)
             with self.assertRaises(SystemExit):
                 testflight.upload(self.archive)

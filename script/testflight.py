@@ -26,10 +26,13 @@ def check_archive(archive):
 
 
 def require_dispatch():
-    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.environ.get("GITHUB_REF") != "refs/heads/main":
+    if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or os.environ.get("GITHUB_REPOSITORY") != "dpinney/keyline"
+            or os.environ.get("GITHUB_REF") != "refs/heads/main"):
         raise SystemExit("TestFlight requires a manual run on main.")
     inputs = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("inputs", {})
-    if inputs.get("testflight") not in ("true", True) or inputs.get("iphone_only") not in ("false", False, None):
+    if inputs.get("testflight") not in ("true", True) or any(
+            inputs.get(name) not in ("false", False, None) for name in ("iphone_only", "testflight_status")):
         raise SystemExit("Select the TestFlight option only.")
 
 
