@@ -229,7 +229,8 @@ jobs:
       matrix:
         profile: [large, compact]
     runs-on: xcode-27
-    timeout-minutes: 20
+    # Compact boots separate Debug and Release simulators on the same runner.
+    timeout-minutes: ${{ matrix.profile == 'compact' && 24 || 20 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -310,7 +311,7 @@ jobs:
           test -n "$runner"
           lipo "$runner" -verify_arch arm64
       - name: Test on an iPhone simulator
-        timeout-minutes: 16
+        timeout-minutes: ${{ matrix.profile == 'compact' && 20 || 16 }}
         env:
           KEYLINE_PHONE_PROFILE: ${{ matrix.profile }}
         run: |
