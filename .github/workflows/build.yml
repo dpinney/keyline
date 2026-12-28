@@ -34,12 +34,13 @@ concurrency:
 jobs:
   checks:
     name: Check build options and iPhone fixtures
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     permissions:
       contents: read
       actions: read
     outputs:
+      native: ${{ steps.scope.outputs.native }}
       run_id: ${{ steps.archive.outputs.run_id }}
       digest: ${{ steps.archive.outputs.digest }}
       filename: ${{ steps.config.outputs.filename }}
@@ -55,9 +56,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-          sparse-checkout: script
+          fetch-depth: 0 # Include release tags when deciding whether main needs Macs.
       - name: Test simulator selection, archive provenance and internal-only export
         run: python3 -B -m unittest discover -s script/tests
+      - name: Decide whether to start Apple runners
+        id: scope
+        run: python3 -B script/ci_scope.py >> "$GITHUB_OUTPUT"
+      - name: Run portable checks only
+        if: steps.scope.outputs.native == 'false'
+        run: |
+          # Use only the Swift package. The Xcode workspace also pins Apple-only packages.
+          package="$(mktemp -d "$RUNNER_TEMP/KeylineCore.XXXXXX")"
+          cp -R Package.swift Sources System Tests "$package/"
+          swift test --package-path "$package" -j 2
+          swiftc -frontend -parse -target arm64-apple-macosx14.0 Sources/*.swift
+          swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*.swift UITests/*.swift
+          swiftc -frontend -parse -target arm64-apple-ios17.0-simulator -D DEBUG Sources/*.swift UITests/*.swift
+          echo 'Portable checks passed. Run this workflow on a feature branch for full Apple tests.' >> "$GITHUB_STEP_SUMMARY"
       - name: Identify the iPhone archive for this Google Drive configuration
         id: config
         env:
@@ -115,7 +130,7 @@ jobs:
 
   macos:
     needs: checks
-    if: ${{ !inputs.iphone_only && !inputs.testflight && !inputs.testflight_status }}
+    if: needs.checks.outputs.native == 'true' && !inputs.iphone_only && !inputs.testflight && !inputs.testflight_status
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
@@ -197,7 +212,7 @@ jobs:
   installer:
     name: iPhone installer for Mac
     needs: checks
-    if: ${{ !needs.checks.outputs.run_id && (!inputs.testflight_status || github.ref != 'refs/heads/main') }}
+    if: needs.checks.outputs.native == 'true' && !needs.checks.outputs.run_id && (!inputs.testflight_status || github.ref != 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 12
     steps:
@@ -223,7 +238,7 @@ jobs:
   ios:
     name: iPhone UI tests (${{ matrix.profile }})
     needs: checks
-    if: ${{ !inputs.testflight_status && !needs.checks.outputs.run_id }}
+    if: needs.checks.outputs.native == 'true' && !inputs.testflight_status && !needs.checks.outputs.run_id
     strategy:
       fail-fast: false
       matrix:

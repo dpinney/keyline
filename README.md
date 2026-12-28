@@ -269,9 +269,25 @@ Drive search covers metadata. Google opens the file through its system URL, usin
 
 ## Development
 
+### Keep Mac and iPhone builds fast and inexpensive
+
+1. **Start on Linux.** Pull requests and pushes to `main` with a version already tagged on another commit run the release-script tests, portable Swift tests and Apple source syntax checks. A green Linux check does not verify Apple frameworks or UI. Feature branch pushes without an open PR use no runners.
+2. **Check the app only when needed.** Run [Quick Mac and iPhone check](.github/workflows/quick-apple.yml) on the feature branch. One GitHub-hosted Mac builds Debug, runs the Mac launcher with Drive and Spotlight, and tests launch, typing and search links on one iPhone simulator. Screenshots and the Mac icon are retained for two days. The job stops after seven minutes and never publishes. Add `-f installers=true` only for installer or icon work.
+
+   ```sh
+   gh workflow run quick-apple.yml --ref "$(git branch --show-current)"
+   ```
+
+3. **Batch changes for release.** Bump both version settings once when ready to ship. A push to `main` with an untagged version runs the full Mac, signed update, installer and two-profile iPhone suite before publishing. Tag pushes and release events also request full checks. For a full pre-merge rehearsal, explicitly run `build.yml` on a feature branch with all options unchecked. That costs another full run.
+4. **Reuse the tested archive.** Once the release passes, request internal TestFlight on the same `main` commit before another merge. Verify the upload summary identifies the original run. An upload after Linux-only checks or an expired archive requires a fresh native build. See the TestFlight section for the other checks.
+
+Check the failed job and logs before retrying. Avoid rerunning a passing suite. A rerun with multiple attempts invalidates automatic archive reuse. Keep budgets intact and report expected runner costs before expensive retries.
+
+### Search and release checks
+
 The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) measures refreshes from seven prepared indexes and times uncached ranking for initials, longer queries and typos on 50,000 titles. It also measures repeated lookups, merging 64 late results and cycling through more queries than the cache can hold. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also checks shared document search, nested Tab destinations and cancellation, changes Spotlight scopes mid-query, checks the filename probe and runs live Spotlight queries before release.
 
-To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Put optional release notes in `release-notes/X.Y.Z.md`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate builds, use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
+To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both target configurations in `Keyline.xcodeproj/project.pbxproj`. Put optional release notes in `release-notes/X.Y.Z.md`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate downloads, explicitly run the full workflow on a feature branch and use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
 
 `swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The Mac tests cover local Mail with synthetic SQLite databases, Fastmail with mocked JMAP sessions and encrypted folder exchange between isolated peers.
 

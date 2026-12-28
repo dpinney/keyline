@@ -61,6 +61,15 @@ class TestedArchive(unittest.TestCase):
     def test_exact_successful_push(self):
         self.assertEqual(select(self.sha, self.read), (123, self.digest))
 
+    def test_portable_only_push_forces_fresh_tests_and_never_reuses_an_archive(self):
+        marker = {"name": "Run portable checks only", "conclusion": "skipped"}
+        self.jobs.append({"name": "Check build options and iPhone fixtures", "steps": [marker]})
+        self.assertEqual(select(self.sha, self.read), (123, self.digest))
+        marker["conclusion"] = "success"
+        self.assertIsNone(select(self.sha, self.read))
+        self.jobs = self.jobs[-1:]
+        self.assertIsNone(select(self.sha, self.read))
+
     def test_configuration_change_requires_a_fresh_build_even_on_the_same_commit(self):
         client = "10-abc.apps.googleusercontent.com"
         self.assertIsNone(select(self.sha, self.read, client_id=client))

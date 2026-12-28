@@ -57,6 +57,11 @@ def select(sha, read=github, *, client_id=""):
     if run["run_attempt"] != 1:
         return None
     jobs = read(f"runs/{run_id}/attempts/1/jobs?per_page=100")["jobs"]
+    # A same-version push may have deliberately run only on Linux. An explicit
+    # upload still needs a fresh installer, both simulators and a new archive.
+    if any(step["name"] == "Run portable checks only" and step["conclusion"] == "success"
+           for job in jobs for step in job.get("steps", [])):
+        return None
     for name, steps in REQUIRED.items():
         matches = [job for job in jobs if job["name"] == name]
         if len(matches) != 1:
