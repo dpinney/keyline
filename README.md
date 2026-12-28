@@ -60,6 +60,8 @@ Use this route to sign and upload without Xcode on your Mac. The app record must
 
 The upload uses the unsigned Xcode archive from that run after both simulator profiles and the installer pass. Xcode manages the build number on upload. This manual action skips the Mac release and restricts the build to internal testers. The `TestFlight-Keyline.xcarchive.zip` artifact includes debug symbols and is retained for seven days. It cannot be installed directly on the phone.
 
+**Check distribution.** A successful upload can still be waiting for Apple processing or export compliance. On `main`, select only **Only check Keyline’s internal TestFlight status** in the same workflow. The read-only job lists recent Keyline versions, build numbers, processing and internal testing states. It cannot assign testers, declare compliance or upload an app. A non-main run of this option tests the reader with fixtures and skips Apple access.
+
 For an existing [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) setup, Apple also supports a [TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight). Check which builds are assigned to your group in App Store Connect.
 
 ## Pair your Mac and iPhone
