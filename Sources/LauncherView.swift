@@ -413,7 +413,7 @@ struct LauncherView: View {
                             Image(systemName: model.searchesFullText ? "doc.text.fill" : "doc.text")
                         } else {
                             if model.searchesFullText { Image(systemName: "checkmark") }
-                            Text("Full Text")
+                            Text(model.searchesFullText ? "Full Text" : "Titles")
                         }
                     }
                     .font(.caption.weight(.semibold))
@@ -431,7 +431,10 @@ struct LauncherView: View {
                 #endif
                 .accessibilityLabel("Full Text")
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
-                .help("Include document text and other searchable fields. Drive and Mail search their connected accounts.")
+                .accessibilityHint(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts")
+                #if os(macOS)
+                .help(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts. Spotlight always matches names only.")
+                #endif
             }
             if compact && model.ready {
                 Menu {

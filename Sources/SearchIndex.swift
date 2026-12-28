@@ -140,8 +140,16 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
         guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
-        if fullText, preferences[Self.fullTextKeyPrefix + key]?.hasTarget == true {
-            return Self.fullTextKeyPrefix + key
+        // Before filename-only Spotlight, opening a body hit could train a
+        // shortcut that restored it indefinitely. Keep deliberate aliases.
+        if fullText, let saved = preferences[Self.fullTextKeyPrefix + key], saved.hasTarget {
+            if saved.explicit || !saved.itemID.hasPrefix("spotlight:") {
+                return Self.fullTextKeyPrefix + key
+            }
+            if let url = spotlightURL(for: saved.itemID),
+               SpotlightFilenameQuery(query.split(whereSeparator: \.isWhitespace).map(String.init)).matches(url) {
+                return Self.fullTextKeyPrefix + key
+            }
         }
         return preferences[key]?.hasTarget == true ? key : nil
     }

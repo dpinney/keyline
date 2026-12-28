@@ -490,12 +490,6 @@ final class LauncherModel: ObservableObject {
     }
 
     func launchSearch(_ text: String = "") {
-        // Clear the old scope before assigning the incoming query. External
-        // launchers can never start a network text search on the user's behalf.
-        if searchesFullText {
-            searchesFullText = false
-            Task { await localText.clear() }
-        }
         planDraft = nil
         reset(refocusSearch: false, query: text)
         launchRequest += 1
@@ -503,6 +497,12 @@ final class LauncherModel: ObservableObject {
     }
 
     func reset(refocusSearch: Bool = true, query: String = "") {
+        // Full Text applies only to the active search. A new launch or a
+        // successful open must never opt the next query into content search.
+        if searchesFullText {
+            searchesFullText = false
+            Task { await localText.clear() }
+        }
         cancelNavigationLoad()
         page = .search
         history = []
@@ -2234,7 +2234,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func checkSpotlight(_ filename: String) async throws -> SpotlightFileSearch.Result {
-        try await folders.spotlightResults(spotlight, query: filename, fullText: false, scope: spotlightScope)
+        try await folders.spotlightResults(spotlight, query: filename, scope: spotlightScope)
     }
 
     private func cancelSpotlight() {
@@ -2283,13 +2283,13 @@ final class LauncherModel: ObservableObject {
         spotlightTask = Task { [weak self] in
             // Give very broad one-key queries a little longer to coalesce.
             do { try await Task.sleep(for: .milliseconds(text.utf8.count == 1 ? 70 : 35)) } catch { return }
-            await self?.searchSpotlight(text, fullText: fullText, scope: scope)
+            await self?.searchSpotlight(text, scope: scope)
         }
     }
 
-    private func searchSpotlight(_ text: String, fullText: Bool, scope: SpotlightScope) async {
+    private func searchSpotlight(_ text: String, scope: SpotlightScope) async {
         do {
-            let found = try await folders.spotlightResults(spotlight, query: text, fullText: fullText, scope: scope)
+            let found = try await folders.spotlightResults(spotlight, query: text, scope: scope)
             guard !Task.isCancelled, scope == spotlightScope else { return }
             spotlightItems = found.items
             if found.partial { spotlightStatus = "Spotlight results are partial. Try a narrower search." }
@@ -2455,12 +2455,13 @@ final class LauncherModel: ObservableObject {
                 guard !learnedURLs.isEmpty, let url = item.url else { return true }
                 return !learnedURLs.contains(url.standardizedFileURL)
             }
-            let external = matches + appleMailMatches + fastmailStore.matches
+            let mail = appleMailMatches + fastmailStore.matches
             #else
-            let external = fastmailStore.matches
+            let matches: [SearchItem] = []
+            let mail = fastmailStore.matches
             #endif
-            let titleMatches = searchesFullText ? [] : external
-            let contents = searchesFullText ? contentMatches + external : []
+            let titleMatches = searchesFullText ? matches : matches + mail
+            let contents = searchesFullText ? contentMatches + mail : []
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
@@ -2472,6 +2473,12 @@ final class LauncherModel: ObservableObject {
             results = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : shortcuts
         }
         var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
+        #if os(macOS)
+        if let id = target, id.hasPrefix("spotlight:"),
+           usage.spotlightURL(for: id).map({ spotlightScope.includes($0) }) != true {
+            target = nil
+        }
+        #endif
         // A hidden provider should not block Return in shared search. Retain
         // the assignment so it works again if its owner opts back in.
         if !platformExtras, let id = target {

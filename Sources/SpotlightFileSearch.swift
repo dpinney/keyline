@@ -53,7 +53,6 @@ final class SpotlightFileSearch {
 
     private struct FileHit: Sendable {
         let url: URL
-        let title: String
         let isFolder: Bool
     }
 
@@ -62,7 +61,7 @@ final class SpotlightFileSearch {
         let partial: Bool
     }
 
-    func search(_ query: String, fullText: Bool, scope: SpotlightScope = .home) async throws -> Result {
+    func search(_ query: String, scope: SpotlightScope = .home) async throws -> Result {
         try Task.checkCancellation()
         guard scope != .off else { return Result(items: [], partial: false) }
         guard query.utf8.count <= 1_024 else { throw SearchError.queryTooLong }
@@ -70,27 +69,9 @@ final class SpotlightFileSearch {
         guard !terms.isEmpty else { return Result(items: [], partial: false) }
         guard terms.count <= 24 else { throw SearchError.queryTooLong }
 
-        // Give titles their own quota. A common word in document bodies must never
-        // consume all the available filename candidates, even in Full Text mode.
-        async let titles = gather(terms, body: false, scope: scope)
-        var contents = Batch(hits: [], partial: false)
-        if fullText && query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-            do {
-                contents = try await gather(terms, body: true, scope: scope)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                contents = Batch(hits: [], partial: true)
-            }
+        guard let request = Request(predicate: Self.filenamePredicate(terms), scope: scope) else {
+            return Result(items: [], partial: false)
         }
-        let names = try await titles
-        return try await Self.rank(query, names: names, contents: contents, scope: scope)
-    }
-
-    private func gather(_ terms: [String], body: Bool, scope: SpotlightScope) async throws -> Batch {
-        try Task.checkCancellation()
-        let predicate = body ? Self.contentPredicate(terms) : Self.filenamePredicate(terms)
-        guard let request = Request(predicate: predicate, scope: scope) else { return Batch(hits: [], partial: false) }
         let results = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { request.start($0) }
@@ -98,29 +79,24 @@ final class SpotlightFileSearch {
             Task { @MainActor in request.cancel() }
         }
         try Task.checkCancellation()
-        return results
+        return try await Self.rank(query, terms: terms, names: results, scope: scope)
     }
 
     // Only NSMetadataQuery and its metadata objects belong on the main actor.
     // Normalize URLs, hash paths and rank the full candidate set off the UI thread.
-    private nonisolated static func rank(_ query: String, names: Batch, contents: Batch, scope: SpotlightScope) async throws -> Result {
+    private nonisolated static func rank(_ query: String, terms: [String], names: Batch, scope: SpotlightScope) async throws -> Result {
+        let filename = SpotlightFilenameQuery(terms)
         var seen = Set<String>()
-        func items(_ batch: Batch) throws -> [SearchItem] {
-            try batch.hits.compactMap { hit -> SearchItem? in
-                try Task.checkCancellation()
-                guard scope.includes(hit.url) else { return nil }
-                let row = Self.item(for: hit.url, isFolder: hit.isFolder, title: hit.title)
-                return seen.insert(row.id).inserted ? row : nil
-            }
+        let titles = try names.hits.compactMap { hit -> SearchItem? in
+            try Task.checkCancellation()
+            let url = hit.url.standardizedFileURL
+            guard scope.includes(url), filename.matches(url) else { return nil }
+            let row = Self.item(for: url, isFolder: hit.isFolder)
+            return seen.insert(row.id).inserted ? row : nil
         }
-        let titles = try items(names)
-        let bodies = try items(contents)
-        let ranked = SearchIndex(items: []).search(
-            query, limit: 160, fullText: !bodies.isEmpty,
-            contentMatches: bodies, indexedTitleMatches: titles
-        )
+        let ranked = SearchIndex(items: []).search(query, limit: 160, indexedTitleMatches: titles)
         try Task.checkCancellation()
-        return Result(items: ranked, partial: names.partial || contents.partial || seen.count > ranked.count)
+        return Result(items: ranked, partial: names.partial || titles.count > ranked.count)
     }
 
     nonisolated static func id(for url: URL) -> String {
@@ -135,11 +111,11 @@ final class SpotlightFileSearch {
         return "spotlight:" + String(decoding: hex, as: UTF8.self)
     }
 
-    nonisolated static func item(for url: URL, isFolder: Bool, title: String? = nil) -> SearchItem {
+    nonisolated static func item(for url: URL, isFolder: Bool) -> SearchItem {
         let normalized = url.standardizedFileURL
         return SearchItem(
             id: id(for: normalized),
-            title: title ?? normalized.lastPathComponent,
+            title: normalized.lastPathComponent,
             detail: (normalized.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath,
             url: url,
             source: .files,
@@ -148,9 +124,11 @@ final class SpotlightFileSearch {
     }
 
     static func filenamePredicate(_ terms: [String]) -> NSPredicate {
-        let literal = predicate(matching: terms, attribute: NSMetadataItemFSNameKey)
-        guard terms.count == 1, let key = terms.first, (2...4).contains(key.count),
-              key.allSatisfy({ $0.isLetter }) else { return literal }
+        let clauses = terms.map { NSPredicate(format: "%K CONTAINS[cd] %@", NSMetadataItemFSNameKey, $0) }
+        guard let literal = clauses.first else { return NSPredicate(value: false) }
+        // NSMetadataQuery raises an Objective-C exception for a one-child AND.
+        if clauses.count > 1 { return NSCompoundPredicate(andPredicateWithSubpredicates: clauses) }
+        guard let key = SpotlightFilenameQuery.initials(in: terms) else { return literal }
         // "mr" should also find "Monthly Report" and "Monthly-Report". Keep
         // the wildcard anchored to a word boundary so it doesn't match "mirror".
         let initials = [" ", "-", "_"].map { separator -> NSPredicate in
@@ -158,19 +136,6 @@ final class SpotlightFileSearch {
             return NSPredicate(format: "%K LIKE[cd] %@", NSMetadataItemFSNameKey, pattern)
         }
         return NSCompoundPredicate(orPredicateWithSubpredicates: [literal] + initials)
-    }
-
-    static func contentPredicate(_ terms: [String]) -> NSPredicate {
-        predicate(matching: terms, attribute: "kMDItemTextContent")
-    }
-
-    private static func predicate(matching terms: [String], attribute: String) -> NSPredicate {
-        let clauses = terms.map { NSPredicate(format: "%K CONTAINS[cd] %@", attribute, $0) }
-        // NSMetadataQuery raises an Objective-C exception for a one-child AND,
-        // even nested inside the initials OR. In-memory NSPredicate accepts it.
-        guard let first = clauses.first else { return NSPredicate(value: false) }
-        if clauses.count == 1 { return first }
-        return NSCompoundPredicate(andPredicateWithSubpredicates: clauses)
     }
 
     private enum SearchError: LocalizedError {
@@ -268,11 +233,10 @@ final class SpotlightFileSearch {
                 return nil
             }
             guard url.isFileURL else { return nil }
-            let title = (metadata.value(forAttribute: NSMetadataItemFSNameKey) as? String) ?? url.lastPathComponent
-            guard !title.isEmpty else { return nil }
+            guard !url.lastPathComponent.isEmpty else { return nil }
             let types = metadata.value(forAttribute: NSMetadataItemContentTypeTreeKey) as? [String] ?? []
             let isFolder = types.contains("public.folder") && !types.contains("com.apple.package")
-            return FileHit(url: url, title: title, isFolder: isFolder)
+            return FileHit(url: url, isFolder: isFolder)
         }
     }
 }

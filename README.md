@@ -158,10 +158,10 @@ Keyline shows destinations according to the item, the device’s capabilities an
 
 Keyline starts in title-only mode. Search filenames, email subjects, contact names, event titles and Safari page titles. Try initials, ordered word prefixes or a few letters in sequence. Learned matches come first. A mistyped letter or adjacent swap in one longer word can still find the intended result, even in a phrase such as `proejct sche`. Exact titles and ordinary title matches rank above corrections. The same title and web destination appear once in All.
 
-Turn on **Full Text** beside the search field or press **⇧⌘F** on Mac. Keyline adds matches from indexed fields and searches the following contents after you type at least two characters.
+Select **Titles** beside the search field to switch to **Full Text**, or press **⇧⌘F** on Mac. Select **Full Text** to return to titles. Opening a result from search or starting a new search through a launch link switches back to titles. Full Text adds matches from indexed fields and searches the following contents after you type at least two characters.
 
 - **Google Drive** searches text Google has indexed in your connected Drive.
-- **Files** includes names from granted folders, pins and any connected Google Drive catalog. On both devices Full Text reads available local text, CSV, code, Word (.docx) and PDFs with a text layer. Large files and cloud placeholders may be skipped. Use **Drive** or **All** to query Google’s text index. Mac users can also opt into Spotlight.
+- **Files** includes names from granted folders, pins and any connected Google Drive catalog. On both devices Full Text reads available local text, CSV, code, Word (.docx) and PDFs with a text layer. Large files and cloud placeholders may be skipped. Use **Drive** or **All** to query Google’s text index. **Spotlight always searches file and folder names only**, including when Full Text is on. An explicit abbreviation can still point to a file with an unrelated name.
 - **iCloud Mail** searches headers and message bodies in Inbox, Sent and Archive.
 - **Fastmail** searches subjects across folders in Mail and also searches message content with Full Text enabled.
 - **Local Apple Mail** on Mac can add senders and available message preview snippets when explicitly enabled.

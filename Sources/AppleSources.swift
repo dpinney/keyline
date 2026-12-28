@@ -502,13 +502,13 @@ actor AppleFolderSource {
     }
 
     func spotlightResults(_ search: SpotlightFileSearch, query: String,
-                          fullText: Bool, scope: SpotlightScope) async throws -> SpotlightFileSearch.Result {
+                          scope: SpotlightScope) async throws -> SpotlightFileSearch.Result {
         try Task.checkCancellation()
         guard scope != .off else { return .init(items: [], partial: false) }
         let roots = spotlightRoots(scope)
         let active = roots.map { $0.1 }.filter { $0.startAccessingSecurityScopedResource() }
         defer { for root in active { root.stopAccessingSecurityScopedResource() } }
-        let result = try await search.search(query, fullText: fullText, scope: scope)
+        let result = try await search.search(query, scope: scope)
         try Task.checkCancellation()
         return .init(items: matchSpotlightItems(result.items, roots: roots), partial: result.partial)
     }

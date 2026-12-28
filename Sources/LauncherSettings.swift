@@ -1267,8 +1267,8 @@ private struct SpotlightSettings: View {
                     .textSelection(.enabled)
             }
             Text(model.spotlightScope == .off
-                 ? "Keyline still searches titles and supported document contents in folders and pins."
-                 : "Spotlight adds filenames to All and Files. Turn on Full Text in the launcher to include document contents.")
+                 ? "Keyline still searches folders and files you’ve added."
+                 : "Spotlight matches file and folder names only. Full Text can search inside documents you’ve added to Keyline.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if model.spotlightScope != .off {
