@@ -3,12 +3,25 @@
 import json
 from pathlib import Path
 import plistlib
+import re
 import sys
+
+
+def verify_upload_sdk(info):
+    # Apple's ITMS-90725 concerns the SDK used to build the submitted app.
+    # MinimumOSVersion is independent and remains iOS 17.
+    sdk = info.get("DTSDKName", "")
+    version = re.fullmatch(r"iphoneos(\d+)(?:\.\d+)*", sdk) if isinstance(sdk, str) else None
+    if not version or int(version[1]) < 27:
+        sys.exit("App Store Connect requires the iOS 27 SDK or later from April 2027. Check the Xcode runner.")
+    print(f"Verified device SDK {sdk}.")
 
 
 def verify(app):
     with (app / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
+    if info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"]:
+        verify_upload_sdk(info)
     if not any("keyline" in entry.get("CFBundleURLSchemes", []) for entry in info.get("CFBundleURLTypes", [])):
         sys.exit("The built app did not register keyline://search.")
 

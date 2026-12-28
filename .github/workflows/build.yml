@@ -178,12 +178,16 @@ jobs:
       fail-fast: false
       matrix:
         profile: [large, compact]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Report the iPhone toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Configure Google sign-in when a public iOS client is available
         env:
           KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
@@ -273,7 +277,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.testflight && !inputs.iphone_only
     environment: testflight
     concurrency: keyline-testflight
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     permissions:
       contents: read

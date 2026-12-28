@@ -271,6 +271,8 @@ To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSIO
 
 ### Test iPhone changes on GitHub
 
+Apple requires the iOS 27 SDK or later for uploads starting in April 2027 (ITMS-90725). Use GitHub’s [Xcode 27 image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md) for the iPhone archive, simulator tests and TestFlight export. The workflow checks the SDK recorded in the archive before signing. Keyline still supports iOS 17 and later.
+
 In [GitHub Actions](https://github.com/dpinney/keyline/actions/workflows/build.yml), choose **Run workflow**, select the branch and enable **Test the iPhone app and installer without publishing**. From a pushed branch, you can also run the workflow with the GitHub CLI.
 
 ```sh
