@@ -462,25 +462,41 @@ struct SearchIndex: Sendable {
             self = sources[0]
             return
         }
-        var sorted = sources.first?.entries ?? []
-        for (position, source) in sources.enumerated().dropFirst() {
-            let incoming = source.entries.filter { entry in
-                !sources[..<position].contains { $0.offsetsByID[entry.item.id] != nil }
-            }
-            sorted = Self.merge(sorted, incoming)
-        }
+        // Give each ID to the first source before changing merge order. The
+        // first index already has an ID map, so don't build it a second time.
+        let first = sources.first
+        var batches = first.map { [$0.entries] } ?? []
         var seen = Set<String>()
-        seen.reserveCapacity(items.count)
+        seen.reserveCapacity(sources.dropFirst().reduce(items.count) { $0 + $1.count })
+        func include(_ id: String) -> Bool {
+            first?.offsetsByID[id] == nil && seen.insert(id).inserted
+        }
+        for source in sources.dropFirst() {
+            let incoming = source.entries.filter { include($0.item.id) }
+            if !incoming.isEmpty { batches.append(incoming) }
+        }
         let added = items.compactMap { item -> Entry? in
-            guard seen.insert(item.id).inserted,
-                  !sources.contains(where: { $0.offsetsByID[item.id] != nil }) else { return nil }
+            guard include(item.id) else { return nil }
             return Entry(item)
         }.sorted { $0.precedes($1) }
-        sorted = Self.merge(sorted, added)
+        if !added.isEmpty { batches.append(added) }
+        // Merge small sources together first. A large Drive or Files index
+        // should only have to be copied once when several accounts refresh.
+        while batches.count > 1 {
+            batches.sort { $0.count > $1.count }
+            let left = batches.removeLast()
+            let right = batches.removeLast()
+            batches.append(Self.merge(left, right))
+        }
+        let sorted = batches.first ?? []
         entries = sorted
         var offsets: [String: Int] = [:]
         offsets.reserveCapacity(sorted.count)
         var starts: [UInt64: [Int]] = [:]
+        @inline(__always)
+        func appendOnce(_ offset: Int, to offsets: inout [Int]) {
+            if offsets.last != offset { offsets.append(offset) }
+        }
         var filters: [Filter] = []
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
@@ -492,16 +508,16 @@ struct SearchIndex: Sendable {
                 // extension (e.g. .pdf) otherwise puts every row in the P bucket.
                 for (position, start) in entry.wordOffsets.enumerated() {
                     let first = UInt64(entry.compact[start])
-                    if starts[first]?.last != offset { starts[first, default: []].append(offset) }
+                    appendOnce(offset, to: &starts[first, default: []])
                     let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
                     if start + 1 < end {
                         let pair = first << 32 | UInt64(entry.compact[start + 1])
-                        if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
+                        appendOnce(offset, to: &starts[pair, default: []])
                     }
                 }
                 if entry.initials.count >= 2 {
                     let pair = UInt64(entry.initials[0]) << 32 | UInt64(entry.initials[1])
-                    if starts[pair]?.last != offset { starts[pair, default: []].append(offset) }
+                    appendOnce(offset, to: &starts[pair, default: []])
                 }
             }
         }

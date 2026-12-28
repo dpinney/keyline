@@ -22,6 +22,25 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(SearchIndex(items: [], reusing: [merged]).search(""), fresh.search(""))
     }
 
+    func testUnevenIndexesRespectSourcePriorityIndependentOfMergeOrder() {
+        let batches = [1_100, 4, 90, 32, 0, 5, 600, 22].enumerated().map { source, count in
+            (0..<count).map { n in
+                row(n < 12 ? "shared:\(n)" : "unique:\(source):\(n)",
+                    n < 12 ? "Source \(source) Report \(n)" : "Plan \(n % 11).pdf",
+                    source.isMultiple(of: 2) ? .files : .drive)
+            }
+        }
+        let reusable = batches.dropLast().map { SearchIndex(items: $0) }
+        let merged = SearchIndex(items: batches.last!, reusing: reusable)
+        let fresh = SearchIndex(items: batches.flatMap { $0 })
+        XCTAssertEqual(merged.item(withID: "shared:1")?.title, "Source 0 Report 1")
+        XCTAssertEqual(merged.count, fresh.count)
+        for query in ["", "pr", "source", "sr", "plan 3", "p", "p1", "pdf", "report"] {
+            XCTAssertEqual(merged.search(query), fresh.search(query), query)
+            XCTAssertEqual(merged.search(query, limit: merged.count), fresh.search(query, limit: fresh.count), query)
+        }
+    }
+
     func testShortcutsMatchUnboundedRankingWithRenamesAndLateArrivals() {
         let reports = (0..<700).map { row("report-\($0)", "Monthly Report March \($0)") }
         let renamed = row("favorite", "Quarterly totals")

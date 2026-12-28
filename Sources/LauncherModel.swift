@@ -266,6 +266,7 @@ final class LauncherModel: ObservableObject {
     private var chosenID: String?
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
+    private var mergingIndexes: Task<SearchIndex, Never>?
     private var refreshedAt: Date?
     private var folderRefreshedAt: Date?
     private var cloudObserver: NSObjectProtocol?
@@ -2464,6 +2465,12 @@ final class LauncherModel: ObservableObject {
     private func rebuild() async {
         buildRevision += 1
         let revision = buildRevision
+        // A burst of provider callbacks needs one new snapshot. Let them
+        // settle before allocating arrays, and never run two large merges
+        // side by side. The latest callback includes all completed sources.
+        if let mergingIndexes { _ = await mergingIndexes.value }
+        else { await Task.yield() }
+        guard revision == buildRevision else { return }
         let currentDrive = driveIndex
         let currentSafari = safariIndex
         let currentFiles = folderIndex
@@ -2482,10 +2489,13 @@ final class LauncherModel: ObservableObject {
         if let appleMailIndex { reusable.append(appleMailIndex) }
         #endif
         guard revision == buildRevision else { return }
-        let rebuilt = await Task.detached(priority: .userInitiated) { [reusable] in
+        let merge = Task.detached(priority: .userInitiated) { [reusable] in
             SearchIndex(items: localItems, reusing: reusable)
-        }.value
+        }
+        mergingIndexes = merge
+        let rebuilt = await merge.value
         guard revision == buildRevision else { return }
+        mergingIndexes = nil
         ranking.index = rebuilt
         resolveHandoff()
         // The Drive and mail indexes may finish after the first pairing
