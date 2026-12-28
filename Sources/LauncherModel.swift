@@ -2694,14 +2694,22 @@ extension LauncherModel {
     }
 
     private func peerName(for item: SearchItem) -> String? {
-        guard pairing.connected, let options = sharedOptions, DeviceHandoff.supports(item, options: options)
-        else { return nil }
-        return peerLabel
+        handoffRecord(for: item) == nil ? nil : peerLabel
+    }
+
+    private func handoffRecord(for item: SearchItem) -> SearchItem? {
+        guard pairing.connected, let options = sharedOptions else { return nil }
+        if DeviceHandoff.supports(item, options: options) { return item }
+        guard let file = fileLocations.grantedCopy(of: item, in: ranking.index),
+              DeviceHandoff.supports(file, options: options) else { return nil }
+        return file
     }
 
     private func offerToPeer(_ item: SearchItem) async throws {
-        guard let exchange = deviceExchange, peerName(for: item) != nil else { throw DestinationFailure.unavailable }
-        try await exchange.sendHandoff(item, options: deviceOptions)
+        guard let exchange = deviceExchange, let record = handoffRecord(for: item) else {
+            throw DestinationFailure.unavailable
+        }
+        try await exchange.sendHandoff(record, options: deviceOptions)
         guard deviceExchange === exchange else { throw CancellationError() }
     }
 

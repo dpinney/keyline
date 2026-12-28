@@ -46,6 +46,26 @@ struct FileSearchLocations: Sendable {
             return seen.insert(key).inserted
         }
     }
+
+    // A pin can outrank the same document in a shared folder. Handoff
+    // needs the grant-relative breadcrumb, never the absolute pin path.
+    // Only accept a unique, already indexed document from a current grant.
+    func grantedCopy(of row: SearchItem, in index: SearchIndex) -> SearchItem? {
+        guard !row.isFolder, row.id.hasPrefix("pin:") || row.id.hasPrefix("spotlight:"),
+              let path = path(row) else { return nil }
+        var match: SearchItem?
+        for (grant, root) in roots {
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            guard path.hasPrefix(prefix) else { continue }
+            let relative = path.dropFirst(prefix.count)
+            guard !relative.isEmpty, let file = index.item(withID: "file:\(grant):\(relative)"),
+                  FolderCatalog.cachedLocation(file) != nil, file.title == row.title,
+                  !file.isFolder, file.desktopDrive != true else { continue }
+            guard match == nil else { return nil }
+            match = file
+        }
+        return match
+    }
 }
 
 /// Derived, device-only metadata. Each load intersects the snapshot with the

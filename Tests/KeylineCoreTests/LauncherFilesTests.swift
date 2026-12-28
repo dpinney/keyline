@@ -26,6 +26,26 @@ final class LauncherFilesTests: XCTestCase {
         XCTAssertNil(file.url)
     }
 
+    func testPinKeepsHandoffOnlyThroughOneIndexedGrantAtTheSameLocation() {
+        let root = UUID(), nested = UUID()
+        let path = "/Docs/Plan/Notes #1.pdf"
+        let pin = row("pin:sample")
+        let spot = row("spotlight:sample", path: path)
+        let file = row("file:\(root):Plan/Notes #1.pdf")
+        let other = row("file:\(nested):Notes #1.pdf")
+        let index = SearchIndex(items: [pin, file, other])
+        var locations = FileSearchLocations(roots: [root: "/Docs"], pins: [pin.id: path])
+        XCTAssertEqual(locations.grantedCopy(of: pin, in: index), file)
+        XCTAssertEqual(locations.grantedCopy(of: spot, in: index), file)
+        XCTAssertNil(locations.grantedCopy(of: pin, in: SearchIndex(items: [pin, other])))
+        locations.roots[nested] = "/Docs/Plan"
+        XCTAssertNil(locations.grantedCopy(of: pin, in: index))
+        locations.roots = [root: "/Doc"]
+        XCTAssertNil(locations.grantedCopy(of: pin, in: index))
+        locations.roots.removeAll()
+        XCTAssertNil(locations.grantedCopy(of: spot, in: index))
+    }
+
     func testUntitledGrantsAndIdenticalNamesNeverImplySharedIdentity() {
         let root = UUID(), missing = UUID()
         let pin = row("pin:A")
