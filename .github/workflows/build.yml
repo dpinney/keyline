@@ -18,6 +18,10 @@ on:
         description: "Upload to internal TestFlight after iPhone tests (main only)"
         type: boolean
         default: false
+      testflight_status:
+        description: "Only check Keyline’s internal TestFlight status (main only, no upload)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,7 +69,7 @@ jobs:
           bash script/mac/test-install.sh "$archive" "$(find "$PWD/installer" -type f | head -1)"
 
   macos:
-    if: ${{ !inputs.iphone_only && !inputs.testflight }}
+    if: ${{ !inputs.iphone_only && !inputs.testflight && !inputs.testflight_status }}
     outputs:
       archive: ${{ steps.package.outputs.archive }}
     runs-on: macos-26
@@ -146,6 +150,7 @@ jobs:
 
   installer:
     name: iPhone installer for Mac
+    if: ${{ !inputs.testflight_status || github.ref != 'refs/heads/main' }}
     runs-on: macos-26
     timeout-minutes: 12
     steps:
@@ -159,6 +164,8 @@ jobs:
         run: |
           python3 -B script/tests/test_iphone_simulators.py
           python3 -B script/tests/test_testflight.py
+          swiftc -parse-as-library script/TestFlightStatus.swift -o "$RUNNER_TEMP/KeylineStatus"
+          "$RUNNER_TEMP/KeylineStatus" --test
           bash script/tests/install_iphone.sh
       - name: Build, verify and launch the Mac installer for iPhone
         env:
@@ -173,7 +180,7 @@ jobs:
 
   ios:
     name: iPhone UI tests (${{ matrix.profile }})
-    if: ${{ !inputs.testflight || (github.ref == 'refs/heads/main' && !inputs.iphone_only) }}
+    if: ${{ !inputs.testflight_status && (!inputs.testflight || (github.ref == 'refs/heads/main' && !inputs.iphone_only)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -271,10 +278,34 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
+  testflight_status:
+    name: Read Keyline's internal TestFlight status
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.testflight_status
+    environment: testflight
+    runs-on: macos-26
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: script
+      - name: Check the status reader offline
+        run: |
+          swiftc -parse-as-library script/TestFlightStatus.swift -o "$RUNNER_TEMP/KeylineStatus"
+          "$RUNNER_TEMP/KeylineStatus" --test
+      - name: Read recent builds without uploading or changing distribution
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: '"$RUNNER_TEMP/KeylineStatus" --read'
+
   testflight:
     name: Upload to TestFlight Internal Only
     needs: [installer, ios]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.testflight && !inputs.iphone_only
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.testflight && !inputs.iphone_only && !inputs.testflight_status
     environment: testflight
     concurrency: keyline-testflight
     runs-on: xcode-27
