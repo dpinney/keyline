@@ -56,9 +56,13 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         launchSettings(app)
         capture("Keyline-iPhone-Settings")
-        tapButton("settings-bookmarks", in: app)
+        tapButton("settings-safari", in: app)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Bookmarks")
+        app.segmentedControls.buttons["History"].tap()
+        XCTAssertTrue(app.buttons["Import Safari history"].waitForExistence(timeout: 8))
+        app.segmentedControls.buttons["Bookmarks"].tap()
+        XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         tapButton("settings-back", in: app)
         tapButton("settings-personal", in: app)
         for name in ["Calendar", "Contacts", "Reminders"] {
@@ -118,8 +122,6 @@ final class KeylineUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
         capture("Keyline-iPhone-Fastmail")
         tapButton("settings-back", in: app)
-        let sync = app.buttons["settings-sync"]
-        if !sync.exists || !sync.isHittable { app.swipeUp() }
         tapButton("settings-sync", in: app)
         XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
@@ -421,9 +423,8 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         defer { app.terminate() }
         launchSettings(app)
-        let general = app.buttons["settings-general"]
-        if !general.exists || !general.isHittable { app.swipeUp() }
         tapButton("settings-general", in: app)
+        XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
         tapButton("Export learning", in: app)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
