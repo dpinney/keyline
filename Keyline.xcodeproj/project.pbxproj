@@ -4,6 +4,74 @@
 	classes = {};
 	objectVersion = 60;
 	objects = {
+		4F2BA3E31B17D4EA10000001 = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Share/ShareViewController.swift; sourceTree = "<group>";
+		};
+		4F2BA3E31B17D4EA10000002 = {
+			isa = PBXBuildFile; fileRef = 4F2BA3E31B17D4EA10000001;
+		};
+		4F2BA3E31B17D4EA10000003 = {
+			isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeylineShare.appex; sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		4F2BA3E31B17D4EA10000004 = {
+			isa = PBXBuildFile; fileRef = 4F2BA3E31B17D4EA10000003; platformFilter = ios; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); };
+		};
+		4F2BA3E31B17D4EA10000005 = {
+			isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (4F2BA3E31B17D4EA10000004,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;
+		};
+		4F2BA3E31B17D4EA10000006 = {
+			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (4F2BA3E31B17D4EA10000002,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		4F2BA3E31B17D4EA10000007 = {
+			isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		4F2BA3E31B17D4EA10000008 = {
+			isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Share/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4F2BA3E31B17D4EA10000009 = {
+			isa = XCConfigurationList; buildConfigurations = (4F2BA3E31B17D4EA10000007, 4F2BA3E31B17D4EA10000008,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		4F2BA3E31B17D4EA10000010 = {
+			isa = PBXNativeTarget; buildConfigurationList = 4F2BA3E31B17D4EA10000009;
+			buildPhases = (4F2BA3E31B17D4EA10000006,);
+			buildRules = (); dependencies = ();
+			name = KeylineShare; productName = KeylineShare; productReference = 4F2BA3E31B17D4EA10000003;
+			productType = "com.apple.product-type.app-extension";
+		};
+		4F2BA3E31B17D4EA10000011 = {
+			isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB; proxyType = 1; remoteGlobalIDString = 4F2BA3E31B17D4EA10000010; remoteInfo = KeylineShare;
+		};
+		4F2BA3E31B17D4EA10000012 = {
+			isa = PBXTargetDependency; platformFilter = ios; target = 4F2BA3E31B17D4EA10000010; targetProxy = 4F2BA3E31B17D4EA10000011;
+		};
 		AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
 			path = UITests/KeylineUITests.swift; sourceTree = "<group>";
@@ -470,12 +538,14 @@
 		47B331779BE968B4A381EB77 /* Products */ = {
 			isa = PBXGroup; children = (
 			    8B11219311B9AE4A79753C8F /* Keyline.app */,
+			    4F2BA3E31B17D4EA10000003,
 			    AFE00BC0E694F4BCF5040303 /* KeylineUITests.xctest */,
 			); name = Products; sourceTree = "<group>";
 		};
 		4F28EB15EC036DDEF7F85D7D /* Main Group */ = {
 			isa = PBXGroup; children = (
 			    7A2FBC2C936CD794338F3F7D /* Sources */,
+			    4F2BA3E31B17D4EA10000001,
 			    AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */,
 			    112EEFA065273C133590EA39 /* Configuration */,
 			    47B331779BE968B4A381EB77 /* Products */,
@@ -550,9 +620,10 @@
 			    34BE96574FA9A86AED8120FE /* PBXSourcesBuildPhase */,
 			    F9DA45997977D1A523DBC9C1 /* PBXFrameworksBuildPhase */,
 			    939A4ABB3870083A75FCBB4A /* PBXResourcesBuildPhase */,
+			    4F2BA3E31B17D4EA10000005,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (4F2BA3E31B17D4EA10000012,);
 			name = Keyline;
 			packageProductDependencies = (
 			    ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */,
@@ -583,6 +654,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+			    4F2BA3E31B17D4EA10000010,
 			    05A7BE811559F86FFBDFD323 /* Keyline */,
 			    AFE00BC0E694F4BCF5040311 /* KeylineUITests */,
 			);
@@ -625,7 +697,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "27";
+			    "CURRENT_PROJECT_VERSION" = "28";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -637,7 +709,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.9.1";
+			    "MARKETING_VERSION" = "0.10.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -655,7 +727,7 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "27";
+			    "CURRENT_PROJECT_VERSION" = "28";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -667,7 +739,7 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.9.1";
+			    "MARKETING_VERSION" = "0.10.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

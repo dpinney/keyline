@@ -954,6 +954,18 @@ private enum SearchText {
 /// Cache only the first window of local matches, never remote responses
 /// or a second copy of the full catalog.
 struct LauncherRanking {
+    /// Preserve the highlighted row under a finger when a provider finishes.
+    /// A new keystroke or a resolved abbreviation always gets fresh ranking.
+    static func stabilize(_ rows: [SearchItem], keeping id: String?, old: [SearchItem],
+                          learned: String?) -> [SearchItem] {
+        guard let id, learned == nil, let before = old.firstIndex(where: { $0.id == id }),
+              let after = rows.firstIndex(where: { $0.id == id }), before != after else { return rows }
+        var result = rows
+        let row = result.remove(at: after)
+        result.insert(row, at: min(before, result.count))
+        return result
+    }
+
     private struct Key: Hashable {
         let text: String
         let source: SearchSource?

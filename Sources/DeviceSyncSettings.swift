@@ -15,6 +15,7 @@ struct DeviceSyncStatus {
     var history = 0
     var shortcuts = 0
     var macLearning: Bool?
+    var peerSources: Set<SharedSource>?
     var notice: String?
 }
 
@@ -144,12 +145,25 @@ struct DeviceSyncSettings: View {
         #endif
 
         Section {
+            if status.connected, model.deviceOptions.learning, let peer = status.peerSources {
+                let local = model.availableSources
+                let here = SharedSource.allCases.filter { peer.contains($0) && !local.contains($0) }
+                let there = SharedSource.allCases.filter { local.contains($0) && !peer.contains($0) }
+                if here.isEmpty && there.isEmpty {
+                    Label("Same sources enabled", systemImage: "checkmark.circle")
+                } else {
+                    if !here.isEmpty { Text("Set up here: " + here.map(\.rawValue).joined(separator: ", ")) }
+                    if !there.isEmpty { Text("Set up on \(model.peerLabel): " + there.map(\.rawValue).joined(separator: ", ")) }
+                    Text("Check permissions in Sources. Choose matching folders and accounts on both devices.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             Toggle("Sync favorites, recents and abbreviations", isOn: option(\.learning))
             if status.macLearning == false {
                 Text("Enable learning sync on your Mac, too.").foregroundStyle(.secondary)
             }
         } footer: {
-            Text("Sync only covers matching items. It excludes file paths, contact details, mail contents, Full Text queries and destination history.")
+            Text("Sync shares enabled source names and ranking for matching items. Paths, contact details, mail contents, Full Text queries and destination history stay local.")
         }
 
         if status.connected {
@@ -207,6 +221,9 @@ struct DeviceSyncSettings: View {
                     PasteButton(payloadType: String.self) { values in
                         if let value = values.first {
                             pairingCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            #if os(iOS)
+                            if hasCode { chooseFolder() }
+                            #endif
                         }
                     }
                 }

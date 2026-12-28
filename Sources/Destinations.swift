@@ -40,10 +40,11 @@ struct ActionInput: Sendable, Equatable {
     var canAttach: Bool { isFile && !item.isFolder }
     var canEmail: Bool { !item.isFolder || link?.isWebLink == true }
     static let attachmentLimit = 20 * 1024 * 1024
-    var text: String { link.map { title + "\n" + $0.absoluteString } ?? title }
+    var text: String { link.map { title + "\n" + $0.absoluteString } ?? (isIncomingText ? item.title : title) }
+    var isIncomingText: Bool { item.id.hasPrefix("incoming:") && link == nil }
     var inputLabel: String { isFile ? "title and file URL" : link == nil ? "title" : "title and link" }
     var reference: String {
-        guard let link else { return title }
+        guard let link else { return isIncomingText ? item.title : title }
         return isFile ? link.path : link.absoluteString
     }
 
@@ -53,7 +54,7 @@ struct ActionInput: Sendable, Equatable {
         let value: String
         switch format {
         case .automatic: value = text
-        case .title: value = title
+        case .title: value = isIncomingText ? item.title : title
         case .reference:
             guard let link else { return nil }
             value = link.absoluteString
@@ -211,10 +212,10 @@ struct DestinationCatalog: Sendable {
     init(input: ActionInput, people: [DestinationPerson], shortcuts items: [SearchItem],
          inputs: [String: ShortcutInput] = [:], canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?) {
         let item = input.item
-        let reference = input.isFile ? "Copy path" : input.link == nil ? "Copy title" : "Copy link"
+        let reference = input.isIncomingText ? "Copy text" : input.isFile ? "Copy path" : input.link == nil ? "Copy title" : "Copy link"
         var main: [SendChoice] = [
             .command("clipboard", reference, "Clipboard", "clipboard", .reference),
-            .command("share", "Share", input.link == nil ? "Share title" : "System share options",
+            .command("share", "Share", input.isIncomingText ? "Share text" : input.link == nil ? "Share title" : "System share options",
                      "square.and.arrow.up", .share)
         ]
         if let link = input.originalLink {

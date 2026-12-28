@@ -2,7 +2,7 @@ PRODUCT_BUNDLE_IDENTIFIER = org.pinney.keyline
 KEYLINE_GOOGLE_CLIENT_ID = unconfigured.apps.googleusercontent.com
 KEYLINE_GOOGLE_URL_SCHEME = com.keyline.oauth-unconfigured
 KEYLINE_ICLOUD_LEARNING_ENABLED = NO
-KEYLINE_IOS_ENTITLEMENTS =
+KEYLINE_IOS_ENTITLEMENTS = Configuration/Keyline.iOS.entitlements
 OTHER_LDFLAGS[sdk=macosx*] = $(inherited) -lsqlite3
 // Local Mac builds use sandbox entitlements that do not require a provisioning profile.
 KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS-Local.entitlements

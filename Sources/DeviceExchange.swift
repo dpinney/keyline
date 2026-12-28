@@ -33,6 +33,13 @@ struct DeviceSyncOptions: Equatable, Codable, Sendable {
     }
 }
 
+// Only capability flags travel with encrypted learning, never account
+// names, grant identifiers or contents. Older peers ignore this field.
+enum SharedSource: String, CaseIterable, Codable, Sendable {
+    case files = "Files", drive = "Google Drive", fastmail = "Fastmail", mail = "iCloud Mail"
+    case calendar = "Calendar", people = "Contacts", reminders = "Reminders"
+}
+
 struct DeviceOffer: Sendable {
     var revision: Int
     var bookmarks: [SearchItem]
@@ -164,11 +171,13 @@ actor DeviceExchange {
     private struct Learning: Codable {
         let version: Int
         let records: SearchUsage
+        var sources: Set<SharedSource>? = nil
     }
 
     struct Update: Sendable {
         var received: ReceivedIndex?
         var learning: SearchUsage?
+        var peerSources: Set<SharedSource>?
         var handoff: DeviceHandoff?
         var checkedHandoff = false
         var notice: String?
@@ -182,6 +191,9 @@ actor DeviceExchange {
     private var receivedDigest: SHA256.Digest?
     private var receivedOptions: DeviceSyncOptions?
     private var lastSent: SearchUsage?
+    private var localSources: Set<SharedSource>?
+    private var sentSources: Set<SharedSource>?
+    private var peerSources: Set<SharedSource>?
 
     init(folder: SyncFolder, mac: Bool) {
         self.folder = folder
@@ -226,16 +238,20 @@ actor DeviceExchange {
         guard let allowed else { return nil }
         let enabled = options.learning && allowed.learning
         let share = enabled ? local.pairedLearning(include: allowed.includes) : SearchUsage()
-        if force || lastSent?.hasSamePairedRecords(as: share) != true {
-            let bytes = try JSONEncoder().encode(Learning(version: 1, records: share))
+        let flags = enabled ? localSources : nil
+        if force || flags != sentSources || lastSent?.hasSamePairedRecords(as: share) != true {
+            let bytes = try JSONEncoder().encode(Learning(version: 1, records: share, sources: flags))
             guard bytes.count <= 8 * 1024 * 1024 else { throw Failure.oversized }
             try folder.write(bytes, named: owner)
+            sentSources = flags
             lastSent = share
         }
+        if !sendOnly { peerSources = nil }
         guard enabled, !sendOnly, let bytes = try folder.read(peer, maximum: 8 * 1024 * 1024) else { return nil }
         guard bytes.count <= 8 * 1024 * 1024 else { throw Failure.oversized }
         let packet = try JSONDecoder().decode(Learning.self, from: bytes)
         guard packet.version == 1 else { throw Failure.invalid }
+        peerSources = packet.sources
         return packet.records.pairedLearning(include: allowed.includes)
     }
 
@@ -260,7 +276,8 @@ actor DeviceExchange {
     }
 
     func refresh(offer: DeviceOffer?, options: DeviceSyncOptions, usage: SearchUsage,
-                 force: Bool = false) -> Update {
+                 force: Bool = false, sources: Set<SharedSource>? = nil) -> Update {
+        localSources = sources
         var update = Update()
         do {
             if mac {
@@ -282,6 +299,7 @@ actor DeviceExchange {
             update.handoff = try? receiveHandoff()
             update.checkedHandoff = true
             update.learning = try exchangeLearning(usage, options: options, force: force)
+            update.peerSources = peerSources
         } catch {
             update.notice = (error as? LocalizedError)?.errorDescription ?? Failure.offline.localizedDescription
         }

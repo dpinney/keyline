@@ -6,6 +6,7 @@ import AppKit
 import QuickLookUI
 #else
 import QuickLook
+import Security
 #endif
 
 private let launcherTeal = Color(red: 0.09, green: 0.39, blue: 0.38)
@@ -31,6 +32,7 @@ struct LauncherView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var sharedText: String?
     @State private var recordCard: RecordCard?
     #endif
     @State private var settingsRequest: SettingsRequest?
@@ -135,6 +137,21 @@ struct LauncherView: View {
             // Mount the native field first. Tabs, menus and scrolling results
             // can be laid out when source restoration starts on the next pass.
             if model.ready {
+                #if os(iOS)
+                if let sharedText, model.isGlobalSearch, !model.preparingDestinations {
+                    HStack {
+                        Button {
+                            if model.sendText(sharedText) { self.sharedText = nil }
+                        } label: {
+                            Label(sharedText, systemImage: "arrow.turn.up.right").lineLimit(1)
+                        }
+                        Spacer()
+                        Button("Dismiss", systemImage: "xmark") { self.sharedText = nil }
+                            .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    }
+                    .font(.callout)
+                }
+                #endif
                 if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
                 else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
                 if model.preparingDestinations {
@@ -181,6 +198,12 @@ struct LauncherView: View {
         .onChange(of: model.navigationLoading || pickingFiles) { _, busy in
             if busy { cancelPending() }
         }
+        #if os(iOS)
+        .task(id: scenePhase == .active && model.ready) {
+            guard scenePhase == .active, model.ready else { return }
+            if let pending = await Self.takeSharedText() { sharedText = pending }
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { cancelPending() }
         }
@@ -304,8 +327,38 @@ struct LauncherView: View {
         }
     }
 
+    #if os(iOS)
+    // Read and consume just the Share extension's pending item. No polling,
+    // clipboard inspection, URL callbacks or shared access to app secrets.
+    nonisolated static func takeSharedText() async -> String? {
+        let key: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: "Keyline.Incoming",
+                                  kSecAttrAccount as String: "next"]
+        var query = key
+        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
+        var raw: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &raw) == errSecSuccess,
+              let values = raw as? [String: Any],
+              let data = values[kSecValueData as String] as? Data else { return nil }
+        guard SecItemDelete(key as CFDictionary) == errSecSuccess,
+              let date = values[kSecAttrModificationDate as String] as? Date,
+              date.timeIntervalSinceNow > -86400, data.count <= 3500 else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    #endif
+
     @ViewBuilder
     private var sourceActions: some View {
+        Button("Paste into Send To", systemImage: "doc.on.clipboard") {
+            #if os(macOS)
+            let value = NSPasteboard.general.string(forType: .string)
+            #else
+            let value = UIPasteboard.general.string
+            #endif
+            if !model.sendText(value ?? "") { model.actionError = "Copy some text or a web link first (up to 8 KB)." }
+        }
+        .keyboardShortcut("v", modifiers: [.command, .shift])
         Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
         Button("Pin Files", systemImage: "pin") { pick(.documents) }
         Button("Add a copy destination", systemImage: "folder.badge.gearshape") { pick(.copyFolder) }

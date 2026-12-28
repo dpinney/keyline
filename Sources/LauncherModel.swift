@@ -856,7 +856,7 @@ final class LauncherModel: ObservableObject {
                    let item = try await Self.savedMail(appleMail, row: row, id: id) {
                     try Task.checkCancellation()
                     self?.appleMailMatches = [item]
-                    self?.rank()
+                    self?.rank(retaining: self?.selectedID)
                 }
                 guard searchArchive else { return }
                 try await Task.sleep(for: .milliseconds(200))
@@ -1596,6 +1596,17 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    func sendText(_ value: String) -> Bool {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= 8192, !navigationLoading else { return false }
+        let url = URL(string: text)
+        let web = url?.isWebLink == true && url?.user == nil && url?.password == nil &&
+            !text.contains(where: \.isWhitespace) ? url : nil
+        let item = SearchItem(id: "incoming:" + UUID().uuidString, title: web?.host ?? text, detail: "",
+                              url: web, source: .bookmark, icon: web == nil ? "text.quote" : "link")
+        return beginSend(item)
+    }
+
     func canSend(_ item: SearchItem) -> Bool {
         sendTitle == nil && item.source != .sample && !item.title.isEmpty
     }
@@ -1664,7 +1675,7 @@ final class LauncherModel: ObservableObject {
                 let names = batch.isEmpty ? textDestinations : []
                 let policies = shortcutInputs
                 let plans = batch.isEmpty ? planningKinds : []
-                let peer = batch.isEmpty ? peerName(for: item) : nil
+                let peer = batch.isEmpty && !item.id.hasPrefix("incoming:") ? peerName(for: item) : nil
                 let history = suggestsDestinations ? destinationHistory : DestinationHistory()
                 let movable = item.source == .files && !item.isFolder && batch.isEmpty
                 let canMove = movable ? await folders.canCopy(to: item.id) : false
@@ -1989,6 +2000,7 @@ final class LauncherModel: ObservableObject {
             // while the same Fastmail account is present and authorized.
             guard mailAvailable(item) || fastmailStore.canResolve(item.id) else { throw DestinationFailure.unavailable }
         case .bookmark, .safari, .apps, .shortcuts:
+            if item.id.hasPrefix("incoming:") { return }
             guard let current = ranking.index.item(withID: item.id), current.title == item.title,
                   current.url == item.url else { throw DestinationFailure.unavailable }
         default: break
@@ -2381,7 +2393,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func rankFastmailResults() {
-        if isGlobalSearch { rank() }
+        if isGlobalSearch { rank(retaining: selectedID) }
     }
 
     func updateFastmailResults(rebuildIndex: Bool) async {
@@ -2470,7 +2482,7 @@ final class LauncherModel: ObservableObject {
         guard !Task.isCancelled else { return }
         spotlightSearching = learnedFileTask != nil
         spotlightTask = nil
-        if !spotlightItems.isEmpty { rank() }
+        if !spotlightItems.isEmpty { rank(retaining: selectedID) }
     }
     #endif
 
@@ -2549,7 +2561,7 @@ final class LauncherModel: ObservableObject {
                 contentMatches.append(contentsOf: match.items)
                 if match.partial { partial.append(match.source.title) }
                 if match.failed { unavailable.append(match.source.title) }
-                if !match.items.isEmpty { rank() }
+                if !match.items.isEmpty { rank(retaining: selectedID) }
             }
             guard !Task.isCancelled else { return }
             let messages = [
@@ -2661,7 +2673,9 @@ final class LauncherModel: ObservableObject {
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
-            if rows != results { results = rows }
+            let ordered = LauncherRanking.stabilize(rows, keeping: previous, old: results,
+                                                    learned: usage.learnedID(for: query, source: source, fullText: searchesFullText))
+            if ordered != results { results = ordered }
         case .folders(_, let contents, let browserIndex, let send, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
             let operations = send?.canMove == true ? [SendChoice.copyHere, SendChoice.moveHere] : [SendChoice.copyHere]
@@ -3001,6 +3015,18 @@ extension LauncherModel {
         pairing.busy = false
     }
 
+    var availableSources: Set<SharedSource> {
+        var result: Set<SharedSource> = []
+        if hasFileGrants { result.insert(.files) }
+        if account != nil { result.insert(.drive) }
+        if fastmail.username != nil { result.insert(.fastmail) }
+        if mailUsername != nil { result.insert(.mail) }
+        if calendarAccess == .fullAccess { result.insert(.calendar) }
+        if contactsAllowed { result.insert(.people) }
+        if remindersAllowed { result.insert(.reminders) }
+        return result
+    }
+
     private func synchronize(_ exchange: DeviceExchange, force: Bool) async {
         let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
             revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
@@ -3008,9 +3034,10 @@ extension LauncherModel {
         ) : nil
         let settings = deviceOptions
         let shared = usage.translatingShortcuts(shortcutAliases)
-        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force)
+        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force, sources: availableSources)
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
+            pairing.peerSources = settings.learning ? update.peerSources : nil
             pendingLearning = settings.learning ? update.learning : nil
             if update.checkedHandoff && handoff != update.handoff {
                 incomingItem = nil
