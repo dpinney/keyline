@@ -183,7 +183,8 @@ enum SimulatorSmoke {
             let fresh = try await restored.resolve(row.id).preparedForAccess()
             guard QLPreviewController.canPreview(fresh.fileURL as NSURL), try Data(contentsOf: fresh.fileURL) == bytes
             else { throw Failure(message: "Quick Look preparation") }
-            let cached = await FolderTitleCache().load(grants: await restored.grantIDs())
+            let grants = await restored.rootSnapshot()
+            let cached = await FolderTitleCache().load(grants: Set(grants.paths.keys))
             guard cached.contains(row) else { throw Failure(message: "Restored title cache") }
             // Type again before the folder provider has even started. The
             // late page must not swallow a newer query or its Return target.
@@ -239,9 +240,13 @@ enum SimulatorSmoke {
             let pins = PinnedFiles()
             let rows = await pins.items()
             guard rows.count == 1, let pin = rows.first else { throw Failure(message: "Duplicate pin") }
+            model.query = row.title
+            guard model.results.filter({ $0.id == row.id || $0.id == pin.id }).count == 1 else {
+                throw Failure(message: "A pinned folder result appeared twice")
+            }
             _ = try await pins.resolve(pin.id)
             await model.forget(pin)
-            guard model.pinnedFiles.isEmpty, FileManager.default.fileExists(atPath: url.path) else {
+            guard model.pinnedFiles.isEmpty, model.results.contains(row), FileManager.default.fileExists(atPath: url.path) else {
                 throw Failure(message: "Forgetting a pin must leave the original intact")
             }
             // A pin outside the folder catalog must keep its identity on

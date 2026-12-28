@@ -49,6 +49,11 @@ actor PinnedFiles {
         (try? load().map(\.item)) ?? []
     }
 
+    func snapshot() -> (rows: [SearchItem], paths: [String: String]) {
+        let pins = (try? load()) ?? []
+        return (pins.map(\.item), Dictionary(pins.map { ($0.key, $0.path) }, uniquingKeysWith: { first, _ in first }))
+    }
+
     func add(_ urls: [URL]) throws {
         guard !urls.isEmpty else { return }
         var pins = try load()
@@ -87,9 +92,9 @@ actor PinnedFiles {
 
     // Manual refresh only. Skip temporarily unavailable files and avoid
     // blocking other pin operations while a provider resolves bookmarks.
-    func refresh() async throws -> [SearchItem] {
+    func refresh() async throws -> Bool {
         let snapshot = try load()
-        guard !snapshot.isEmpty else { return [] }
+        guard !snapshot.isEmpty else { return false }
         let work = Task.detached(priority: .utility) {
             var changes: [UUID: (before: Pin, after: Pin)] = [:]
             for pin in snapshot {
@@ -107,14 +112,15 @@ actor PinnedFiles {
         }
         try Task.checkCancellation()
         let current = try load()
-        guard !changes.isEmpty else { return current.map(\.item) }
+        guard !changes.isEmpty else { return false }
         let merged = current.map { pin in
             // An explicit removal or re-pick since the scan began wins.
             guard let change = changes[pin.id], pin == change.before else { return pin }
             return change.after
         }
-        if merged != current { try save(merged) }
-        return merged.map(\.item)
+        guard merged != current else { return false }
+        try save(merged)
+        return true
     }
 
     func resolve(_ id: String) throws -> AppleFolderFile {

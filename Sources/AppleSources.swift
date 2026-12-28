@@ -249,8 +249,10 @@ actor AppleFolderSource {
         activeScan = nil
     }
 
-    func grantIDs() -> Set<UUID> {
-        Set(savedFolders().map(\.id))
+    func rootSnapshot() -> (rows: [SearchItem], paths: [UUID: String]) {
+        let folders = savedFolders()
+        return (folders.map { rootItem(for: $0) },
+                Dictionary(folders.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first }))
     }
 
     func add(_ url: URL, writable: Bool = false) throws {

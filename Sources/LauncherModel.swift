@@ -168,6 +168,7 @@ final class LauncherModel: ObservableObject {
     private let reminders = AppleReminderSource()
     private let folders = AppleFolderSource()
     private let pins = PinnedFiles()
+    private var fileLocations = FileSearchLocations()
     private var folderRevision = 0
     private var folderScan: Task<[SearchItem], Error>?
     private let folderCache = FolderTitleCache()
@@ -476,8 +477,7 @@ final class LauncherModel: ObservableObject {
         async let restoreBrowsing: Void = restoreBrowsingSources()
         // Slow file providers must not hold up Contacts, Calendar or Drive.
         async let personal: Void = refreshAppleSources(restoreCache: true)
-        pinnedFiles = await pins.items()
-        if !pinnedFiles.isEmpty { await rebuild() }
+        if await updatePins() { await rebuild() }
         await personal
         startup = .running
         await restore
@@ -1445,8 +1445,16 @@ final class LauncherModel: ObservableObject {
         await refreshPins()
     }
 
+    private func updatePins() async -> Bool {
+        let snapshot = await pins.snapshot()
+        guard fileLocations.pins != snapshot.paths || pinnedFiles != snapshot.rows else { return false }
+        fileLocations.pins = snapshot.paths
+        pinnedFiles = snapshot.rows
+        return true
+    }
+
     private func refreshPins() async {
-        pinnedFiles = await pins.items()
+        _ = await updatePins()
         await localText.clear()
         refreshFullText(for: .files)
         await rebuild()
@@ -1462,6 +1470,7 @@ final class LauncherModel: ObservableObject {
                 folderScan?.cancel()
                 folderRevision += 1
                 try await folders.remove(grant)
+                fileLocations.roots.removeValue(forKey: grant)
                 if !isGlobalSearch { reset() }
                 folderItems.removeAll { FolderCatalog.grantID(for: $0) == grant }
                 await localText.clear()
@@ -1483,11 +1492,7 @@ final class LauncherModel: ObservableObject {
     func file(_ item: SearchItem) async throws -> AppleFolderFile {
         if item.id.hasPrefix("pin:") {
             let document = try await pins.resolve(item.id)
-            let latest = await pins.items()
-            if pinnedFiles != latest {
-                pinnedFiles = latest
-                await rebuild()
-            }
+            if await updatePins() { await rebuild() }
             return document
         }
         #if os(macOS)
@@ -2042,8 +2047,7 @@ final class LauncherModel: ObservableObject {
         refreshingPins = true
         defer { refreshingPins = false }
         do {
-            let updated = try await pins.refresh()
-            if updated != pinnedFiles { await refreshPins() }
+            if try await pins.refresh() { await refreshPins() }
         } catch is CancellationError {
             return
         } catch {
@@ -2063,11 +2067,13 @@ final class LauncherModel: ObservableObject {
                 folderRefreshedAt = Date()
             }
         }
-        let roots = await folders.roots()
+        let roots = await folders.rootSnapshot()
         guard revision == folderRevision else { return }
-        folderRoots = roots
+        let previousRoots = fileLocations.roots
+        fileLocations.roots = roots.paths
+        folderRoots = roots.rows
         if restoreCache {
-            var saved = await folderCache.load(grants: await folders.grantIDs())
+            var saved = await folderCache.load(grants: Set(roots.paths.keys))
             #if os(macOS)
             if !platformExtras { saved.removeAll { $0.desktopDrive == true } }
             #endif
@@ -2085,7 +2091,7 @@ final class LauncherModel: ObservableObject {
         do {
             let fresh = try await scan.value
             let warning = await folders.scanWarning
-            let updatedRoots = await folders.roots()
+            let updatedRoots = await folders.rootSnapshot()
             #if os(macOS)
             let localCount = await folders.localDriveCount
             let limit = platformExtras ? FolderCatalog.macScanLimit : FolderCatalog.scanLimit
@@ -2100,7 +2106,8 @@ final class LauncherModel: ObservableObject {
                 return (rows, rows != previous)
             }.value
             guard revision == folderRevision else { return }
-            folderRoots = updatedRoots
+            fileLocations.roots = updatedRoots.paths
+            folderRoots = updatedRoots.rows
             folderWarning = warning
             #if os(macOS)
             localDriveCount = localCount
@@ -2125,6 +2132,8 @@ final class LauncherModel: ObservableObject {
                 await update
             } else if !isGlobalSearch {
                 await refreshBrowsePage()
+            } else if previousRoots != updatedRoots.paths {
+                rank()
             }
         } catch is CancellationError {
             return
@@ -2492,6 +2501,9 @@ final class LauncherModel: ObservableObject {
 
     private func visibleRows(_ matches: [SearchItem]) -> [SearchItem] {
         var rows = matches
+        if source == nil || source == .files || source == .drive {
+            rows = fileLocations.unique(rows, retaining: chosenID)
+        }
         if source == nil || source == .bookmark || source == .safari {
             rows = SafariBookmarkSource.uniquePages(in: rows, retaining: chosenID)
             if source == nil { rows = rows.uniqueWebDestinations(retaining: chosenID) }
