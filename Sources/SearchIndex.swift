@@ -341,10 +341,12 @@ struct SearchIndex: Sendable {
         let titleMask: UInt64
         let keywords: [[UInt32]]?
         let shortcutLauncher: Bool
+        let extensionLength: UInt8
 
         init(_ item: SearchItem) {
             self.item = item
             shortcutLauncher = item.source == .apps && item.shortcutName != nil
+            extensionLength = Self.fileExtensionLength(item)
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
             // Store each scalar once, with the position of its word. Avoid
@@ -367,6 +369,26 @@ struct SearchIndex: Sendable {
             }
         }
 
+        // Count only a short, ordinary extension. Its ASCII characters
+        // each contribute one normalized scalar, even in MP3 or DOCX.
+        // Keep dotfiles, version numbers and dotted folder names intact.
+        private static func fileExtensionLength(_ item: SearchItem) -> UInt8 {
+            guard (item.source == .drive || item.source == .files), !item.isFolder else { return 0 }
+            let bytes = item.title.utf8
+            var length: UInt8 = 0
+            var startsWithLetter = false
+            var index = bytes.endIndex
+            while index != bytes.startIndex {
+                bytes.formIndex(before: &index)
+                let byte = bytes[index]
+                if byte == 46 { return index != bytes.startIndex && startsWithLetter ? length : 0 }
+                startsWithLetter = (65...90).contains(byte) || (97...122).contains(byte)
+                guard length < 10, startsWithLetter || (48...57).contains(byte) else { return 0 }
+                length += 1
+            }
+            return 0
+        }
+
         func precedes(_ other: Self) -> Bool {
             if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
             // Prefer the later arrival when several messages share a subject.
@@ -376,7 +398,7 @@ struct SearchIndex: Sendable {
     }
 
     private enum MatchTier: Int {
-        case content, keyword, correction, indexedTitle, fuzzy, strong, exact, globalPreference, preference
+        case content, keyword, correction, indexedTitle, fuzzy, strong, filename, exact, globalPreference, preference
     }
 
     private struct RankedEntry {
@@ -448,6 +470,7 @@ struct SearchIndex: Sendable {
             sorted = Self.merge(sorted, incoming)
         }
         var seen = Set<String>()
+        seen.reserveCapacity(items.count)
         let added = items.compactMap { item -> Entry? in
             guard seen.insert(item.id).inserted,
                   !sources.contains(where: { $0.offsetsByID[item.id] != nil }) else { return nil }
@@ -575,6 +598,8 @@ struct SearchIndex: Sendable {
                 match = nil
             }
             guard let match else { return }
+            if limit <= 128, results.count == limit, let last = results.last,
+               last.tier.rawValue > match.tier.rawValue { return }
             let candidate = RankedEntry(index: index, tier: match.tier, opens: usage.openCount(for: entry.item),
                                         quality: match.quality, favorite: usage.isFavorite(entry.item.id),
                                         recent: usage.isRecent(entry.item.id))
@@ -681,6 +706,14 @@ struct SearchIndex: Sendable {
         return results
     }
 
+    // The caller checks that the prefix fits in the current word or title.
+    // Compare in place without constructing slices in either scoring pass.
+    @inline(__always)
+    private static func matchesPrefix(_ letters: [UInt32], at start: Int, _ prefix: [UInt32]) -> Bool {
+        for index in prefix.indices where letters[start + index] != prefix[index] { return false }
+        return true
+    }
+
     // Track ordered word prefixes with zero or one correction. The two
     // cursors let "proejct sche" and "proj scheduel" work without trying
     // every possible split, or building an edit-distance matrix per title.
@@ -692,11 +725,11 @@ struct SearchIndex: Sendable {
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
             let count = end - start
             if corrected > 0, count >= words[corrected].count,
-               entry.compact[start..<end].starts(with: words[corrected]) {
+               matchesPrefix(entry.compact, at: start, words[corrected]) {
                 corrected += 1
             }
             let word = words[exact]
-            if count >= word.count, entry.compact[start..<end].starts(with: word) {
+            if count >= word.count, matchesPrefix(entry.compact, at: start, word) {
                 exact += 1
                 if exact == words.count { return nil } // Already a direct title match.
             } else if exact >= corrected, eligible[exact],
@@ -751,23 +784,25 @@ struct SearchIndex: Sendable {
     private static func match(_ entry: Entry, words: [[UInt32]], compact: [UInt32]) -> (MatchTier, Int)? {
         guard compact.count <= entry.compact.count else { return nil }
         let extra = min(entry.compact.count - compact.count, 100)
-        if entry.compact == compact { return (.exact, 0) }
-        if entry.compact.starts(with: compact) { return (.strong, 500 - extra) }
+        if matchesPrefix(entry.compact, at: 0, compact) {
+            if extra == 0 { return (.exact, 0) }
+            if extra == Int(entry.extensionLength) { return (.filename, 0) }
+            return (.strong, 500 - extra)
+        }
         if compact.count == 1, let first = compact.first {
             if entry.initials.contains(first) { return (.strong, 300 - extra) }
             guard let offset = entry.compact.firstIndex(of: first) else { return nil }
             return (.fuzzy, 400 - min(offset, 100) - extra)
         }
-        if entry.initials.starts(with: compact) {
-            return (.strong, (entry.initials == compact ? 400 : 350) - extra)
+        if compact.count <= entry.initials.count, matchesPrefix(entry.initials, at: 0, compact) {
+            return (.strong, (entry.initials.count == compact.count ? 400 : 350) - extra)
         }
 
         var nextWord = 0
         for (position, start) in entry.wordOffsets.enumerated() {
             let queryWord = words[nextWord]
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
-            guard queryWord.count <= end - start, entry.compact[start] == queryWord[0],
-                  entry.compact[start..<end].starts(with: queryWord) else { continue }
+            guard queryWord.count <= end - start, matchesPrefix(entry.compact, at: start, queryWord) else { continue }
             nextWord += 1
             if nextWord == words.count { return (.strong, 300 - extra) }
         }
@@ -892,8 +927,12 @@ struct LauncherRanking {
     ) -> [SearchItem] {
         let key = Key(text: query, source: source, fullText: fullText)
         let base: [SearchItem]
-        if let hit = recent.last(where: { $0.key == key }) {
-            base = hit.rows
+        if let position = recent.lastIndex(where: { $0.key == key }) {
+            base = recent[position].rows
+            if position != recent.count - 1 {
+                let hit = recent.remove(at: position)
+                recent.append(hit)
+            }
         } else {
             base = index.search(query, usage: usage, source: source, fullText: fullText)
             if query.utf8.count <= 256 {

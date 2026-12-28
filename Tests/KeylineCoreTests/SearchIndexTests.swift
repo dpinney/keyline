@@ -20,6 +20,36 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertTrue(index.search("microgrid").isEmpty)
     }
 
+    func testFileNameWithoutExtensionBeatsPopularPrefixesButRespectsExplicitLearning() {
+        let file = item("Café Plan.PDF", source: .files)
+        let drive = item("CafePlan.docx")
+        let favorite = item("Cafe Plan revisions", source: .bookmark)
+        let exact = item("Cafe Plan", source: .calendar)
+        let rows = [favorite, file, drive, exact]
+        let index = SearchIndex(items: rows)
+        var usage = SearchUsage()
+        usage.setFavorite(true, for: favorite)
+        for _ in 0..<4 { usage.recordOpen(favorite, query: "revisions") }
+        XCTAssertEqual(index.search("cafe plan", usage: usage), [exact, drive, file, favorite])
+        XCTAssertEqual(index.search("cafe plan", usage: usage, source: .files), [drive, file])
+        XCTAssertEqual(index.search("CafePlan.pdf", usage: usage).first, file)
+        usage.setPreferred(favorite, for: "cafe plan")
+        XCTAssertEqual(index.search("cafe plan", usage: usage).first, favorite)
+    }
+
+    func testNumericSuffixesFoldersAndNonFilesStayOrdinaryPrefixes() {
+        let popular = item("Demo Notes")
+        let folder = SearchItem(id: "folder", title: "Demo.dir", detail: "", url: nil, source: .files, icon: "folder")
+        let ordinary = [item("Demo.2026"), item("Demo.pdf", source: .mail), folder, item("Demo.longextension")]
+        let song = item("Demo.mp3", source: .files)
+        var usage = SearchUsage()
+        usage.setFavorite(true, for: popular)
+        let index = SearchIndex(items: ordinary + [popular, song])
+        XCTAssertEqual(Array(index.search("demo", usage: usage).prefix(2)), [song, popular])
+        XCTAssertEqual(index.search("Demo.2026", usage: usage).first?.title, "Demo.2026")
+        XCTAssertEqual(index.search("Demo", usage: usage, indexedTitleMatches: [item("Demo.txt")])[1].title, "Demo.txt")
+    }
+
     func testUsageRanksMatchingItemsAndBlankQuery() {
         let first = item("Kodiak Analysis")
         let second = item("Kodiak Model")
