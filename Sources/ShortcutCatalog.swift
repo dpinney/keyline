@@ -1,10 +1,37 @@
 import Foundation
 
-/// Local names and identifiers only. Search and preview never invoke a shortcut.
+/// Apple supplies names, not accepted input types. An indexed shortcut
+/// remains a normal launcher until its owner declares an input for Tab.
+enum ShortcutInput: String, CaseIterable, Sendable {
+    case off, text, web, file
+
+    var label: String {
+        switch self {
+        case .off: "Launch only"
+        case .text: "Text (choose what to send)"
+        case .web: "Web link only"
+        case .file: "File URL only"
+        }
+    }
+
+    func accepts(_ input: ActionInput, format: ActionInput.Format) -> Bool {
+        switch self {
+        case .off: false
+        case .text: true
+        case .web: format == .reference && input.link?.isWebLink == true
+        case .file: format == .reference && input.isFile
+        }
+    }
+}
+
+/// Local names, identifiers and declared input types only. Search and
+/// preview never invoke a shortcut.
 struct ShortcutCatalog: Codable, Equatable, Sendable {
     struct Entry: Codable, Identifiable, Equatable, Sendable {
         let id: UUID
         let name: String
+        // Optional so earlier peers and local catalogs remain readable.
+        var tabInput: String? = nil
     }
 
     enum Failure: LocalizedError {
@@ -20,6 +47,27 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
 
     private static let storageKey = "keyline.shortcutCatalog.v1"
     private(set) var saved: [Entry] = []
+    private var inputs: [String: String]?
+
+    mutating func setInput(_ policy: ShortcutInput, for name: String) throws {
+        let name = try Self.checkedName(name)
+        if inputs == nil { inputs = [:] }
+        inputs?[name] = policy.rawValue
+    }
+
+    func input(for name: String, fromMac: ShortcutInput? = nil) -> ShortcutInput {
+        if let raw = inputs?[name] { return ShortcutInput(rawValue: raw) ?? .off }
+        // This is the one built-in two-line integration. It is available
+        // only if the user has added 1THT or it exists in the shared catalog.
+        return fromMac ?? (name.lowercased() == "1tht" ? .text : .off)
+    }
+
+    var sharedEntries: [Entry] {
+        entries.map { entry in
+            Entry(id: entry.id, name: entry.name, tabInput: inputs?[entry.name])
+        }
+    }
+
     #if os(macOS)
     private(set) var library: [Entry] = []
     private(set) var automatic = true
@@ -53,8 +101,8 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func add(_ names: [String]) throws -> Int {
-        var known = Set(entries.map(\.name))
+    mutating func add(_ names: [String], includingLibrary: Bool = true) throws -> Int {
+        var known = Set((includingLibrary ? entries : saved).map(\.name))
         var newEntries: [Entry] = []
         for name in names {
             if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
@@ -68,7 +116,10 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
         return newEntries.count
     }
 
-    mutating func remove(_ id: UUID) { saved.removeAll { $0.id == id } }
+    mutating func remove(_ id: UUID) {
+        if let name = saved.first(where: { $0.id == id })?.name { inputs?.removeValue(forKey: name) }
+        saved.removeAll { $0.id == id }
+    }
 
     // Existing app launchers can have a custom label. Preserve both names
     // when they differ, and prefer the old learned ID for identical rows.

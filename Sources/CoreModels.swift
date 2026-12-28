@@ -71,6 +71,11 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+private struct WebDestinationKey: Hashable {
+    let url: URL
+    let title: String
+}
+
 extension Array where Element == SearchItem {
     // A late duplicate can outrank an arrow-selected row. Reserve its link
     // only while the selection is still present in the current, eligible rows.
@@ -82,6 +87,23 @@ extension Array where Element == SearchItem {
         return filter { row in
             guard row.id != id, let url = link(row) else { return true }
             return seen.insert(url).inserted
+        }
+    }
+
+    // Only coalesce equivalent actions in All. A Drive folder can be browsed,
+    // and a named launcher is meaningful even if it opens a shared page.
+    func uniqueWebDestinations(retaining id: String? = nil) -> [SearchItem] {
+        func key(_ row: SearchItem) -> WebDestinationKey? {
+            guard !row.isFolder, row.source == .drive || row.source == .bookmark ||
+                    row.source == .safari || row.source == .apps,
+                  let url = row.url, url.isWebLink, url.user == nil, url.password == nil else { return nil }
+            return WebDestinationKey(url: url, title: row.title.lowercased())
+        }
+        var seen = Set<WebDestinationKey>()
+        if let id, let target = first(where: { $0.id == id }), let value = key(target) { seen.insert(value) }
+        return filter { row in
+            guard row.id != id, let value = key(row) else { return true }
+            return seen.insert(value).inserted
         }
     }
 

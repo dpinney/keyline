@@ -13,21 +13,27 @@ esac
 
 run_tests() {
     local config="$1" status=0
-    local log="$work/$config.log" result="$work/$config.xcresult"
-    local screens="$output/$profile/$config"
+    local phase="${2:-$config}" action=test
+    local log="$work/$phase.log" result="$work/$phase.xcresult"
+    local screens="$output/$profile/$phase"
     local tests=(testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
     local options=(-onlyUsePackageVersionsFromResolvedFile)
-    if [[ "$config" == Release ]]; then
+    if [[ "$phase" == Planning ]]; then
+        action=test-without-building
+        tests=(testPlanningFromContactAndMail)
+        options+=("-only-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
+    elif [[ "$config" == Release ]]; then
         for test in "${tests[@]}"; do
             options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
         done
     else
+        options+=("-skip-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
         tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
         -parallel-testing-enabled NO -resultBundlePath "$result" \
-        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test \
+        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES "$action" \
         2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"
@@ -63,7 +69,7 @@ PYTHON
     for test in "${tests[@]}"; do
         grep -q "Test Case .* $test.*passed" "$log" || { echo "::error::$test did not pass on $model"; return 1; }
     done
-    echo "$config UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "$phase UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
 # Only create disposable simulators. Never reuse a developer's phone, accounts
@@ -89,6 +95,7 @@ run_phone() (
         xcrun simctl ui "$udid" content_size extra-large
     fi
     run_tests "$config"
+    local bundle service
     if [[ "$config" == Release ]]; then
         python3 script/verify_iphone.py "$derived/Build/Products/Release-iphonesimulator/Keyline.app"
     elif [[ "$(xcrun simctl pbpaste "$udid")" != "https://docs.google.com/spreadsheets/d/doc/edit" ]]; then
@@ -96,6 +103,40 @@ run_phone() (
         # printing pasteboard contents in build logs.
         echo "::error::Copy link did not copy the expected Google Sheets URL"
         exit 1
+    fi
+    if [[ "$profile" == large && "$config" == Debug ]]; then
+        # Check both sides of the privacy boundary. Only grant the named
+        # simulator access after testing search with no permissions.
+        bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist")
+        for service in contacts calendar reminders; do
+            xcrun simctl privacy "$udid" grant "$service" "$bundle"
+        done
+        run_tests "$config" Planning
+        if [[ "$(xcrun simctl pbpaste "$udid")" != "message://%3Csolar%40example.invalid%3E" ]]; then
+            echo "::error::The reminder did not preserve the synthetic email link"
+            exit 1
+        fi
+    fi
+    # Diagnostic timings across real launches, including the optimized app.
+    # Ignore availability of the simulator log store when judging pass/fail.
+    local predicate='subsystem == "org.pinney.keyline" AND category == "SearchFocus"'
+    echo "Search field timings ($profile $config)"
+    xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate "$predicate" \
+        | grep 'First focus' || true
+    if [[ "$config" == Release ]]; then
+        # Measure fresh processes without the XCTest runner as well. Keep the
+        # installed app and its saved pin. Only count PIDs from these launches.
+        bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Release-iphonesimulator/Keyline.app/Info.plist")
+        local pass launch pid pids=""
+        for pass in 1 2 3 4 5 6 7; do
+            launch=$(xcrun simctl launch --terminate-running-process "$udid" "$bundle")
+            pid=${launch##*: }
+            if [[ "$pid" =~ ^[0-9]+$ ]]; then pids="${pids:+$pids|}$pid"; fi
+            sleep 2
+        done
+        echo "Search field timings ($profile Release standalone)"
+        xcrun simctl spawn "$udid" log show --last 2m --style compact --predicate "$predicate" \
+            | grep -E "Keyline\\[($pids):.*First focus" || true
     fi
 )
 

@@ -1,19 +1,23 @@
 import Foundation
 
+#if !REHEARSE_UPDATE
 @main
+#endif
 struct TestGitHubRelease {
     static let digest = "0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3"
     static let commit = String(repeating: "a", count: 40)
 
-    static func fixture(replacing key: String = "", with replacement: String = "") -> GitHubRelease.Fetch {
+    static func fixture(replacing key: String = "", with replacement: String = "",
+                        version: String = "0.10.1", digest: String = TestGitHubRelease.digest,
+                        archive: Data? = nil) -> GitHubRelease.Fetch {
         { path, limit in
             let value: String
             switch path {
             case "releases/latest":
                 value = """
-                {"tag_name":"v0.10.1","body":"[Verified build](https://github.com/dpinney/keyline/actions/runs/123)",
+                {"tag_name":"v\(version)","body":"[Verified build](https://github.com/dpinney/keyline/actions/runs/123)",
                  "draft":false,"prerelease":false,"target_commitish":"\(commit)","author":{"id":41898282},
-                 "assets":[{"id":99,"name":"Keyline-macOS-arm64.zip","size":7,"state":"uploaded",
+                 "assets":[{"id":99,"name":"Keyline-macOS-arm64.zip","size":\(archive?.count ?? 7),"state":"uploaded",
                  "uploader":{"id":41898282},"digest":"sha256:\(digest)"}]}
                 """
             case "actions/runs/123":
@@ -27,7 +31,8 @@ struct TestGitHubRelease {
                 {"jobs":[{"name":"Mac SHA256 \(digest)","run_id":123,"head_sha":"\(commit)","status":"completed","conclusion":"success"}]}
                 """
             case "releases/assets/99":
-                precondition(limit == 7)
+                precondition(limit == (archive?.count ?? 7))
+                if let archive { return archive }
                 value = "archive"
             default: fatalError("Unexpected endpoint \(path)")
             }
@@ -35,11 +40,72 @@ struct TestGitHubRelease {
         }
     }
 
+#if !REHEARSE_UPDATE
+    actor Attempts {
+        private var count = 0
+        func record() -> Int { count += 1; return count }
+        func expect(_ expected: Int) { precondition(count == expected) }
+    }
+
+    static func testRetries(_ destination: URL) async throws {
+        let attempts = Attempts()
+        let fetch = GitHubRelease.retrying({ path, limit in
+            if path == "releases/assets/99" {
+                switch await attempts.record() {
+                case 1: throw GitHubRelease.Failure.interrupted
+                case 2: return Data("arc".utf8)
+                default: break
+                }
+            }
+            return try await fixture()(path, limit)
+        }, pause: { _ in })
+        guard let update = try await GitHubRelease.check(current: "0.8.2", fetch: fetch) else {
+            fatalError("Missing update after an interrupted download")
+        }
+        try await update.download(to: destination)
+        await attempts.expect(3)
+        let bytes = try Data(contentsOf: destination)
+        precondition(bytes == Data("archive".utf8))
+        // A verified download must never overwrite an existing file, even if
+        // another update created it after the check started.
+        let existing = Data("untouched".utf8)
+        try existing.write(to: destination)
+        do {
+            try await update.download(to: destination)
+            fatalError("Replaced an existing download")
+        } catch GitHubRelease.Failure.storage {}
+        let intact = try Data(contentsOf: destination)
+        precondition(intact == existing)
+        await attempts.expect(4)
+        for failure in [GitHubRelease.Failure.login, .rateLimit, .response, .archive, .storage, .build, .interrupted] {
+            let calls = Attempts()
+            let alwaysFails = GitHubRelease.retrying({ _, _ in
+                _ = await calls.record()
+                throw failure
+            }, pause: { _ in })
+            do {
+                _ = try await alwaysFails("releases/latest", 32)
+                fatalError("Accepted failed request")
+            } catch let error as GitHubRelease.Failure {
+                precondition(error == failure)
+                await calls.expect(failure == .interrupted ? 3 : 1)
+            }
+        }
+        do {
+            _ = try await GitHubRelease.check(current: "0.8.2", fetch: fixture(
+                replacing: #""status":"completed","conclusion":"success""#,
+                with: #""status":"in_progress","conclusion":null"#))
+            fatalError("Accepted a release while still publishing")
+        } catch GitHubRelease.Failure.pending {}
+        print("Interrupted and truncated downloads recovered. Preserved existing files and rejected unfinished builds.")
+    }
+
     static func main() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("Keyline.zip")
+        try await testRetries(dir.appendingPathComponent("Retried.zip"))
         for current in ["0.10.1", "0.10.2", "1.0.0"] {
             let release = try await GitHubRelease.check(current: current, fetch: fixture())
             precondition(release == nil)
@@ -80,8 +146,13 @@ struct TestGitHubRelease {
             guard let token = ProcessInfo.processInfo.environment["GH_TOKEN"],
                   let live = try await GitHubRelease.check(current: "0.0.0", token: token)
             else { fatalError("A read-only token and an existing release are required.") }
-            try await live.download(to: dir.appendingPathComponent("Previous.zip"))
+            let previous = dir.appendingPathComponent("Previous.zip")
+            try await live.download(to: previous)
+            if live.version == "0.8.2", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
+                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.8.2.zip"))
+            }
             print("Verified Keyline \(live.version) from GitHub (\(live.size) bytes, SHA-256 \(live.sha256)).")
         }
     }
+#endif
 }

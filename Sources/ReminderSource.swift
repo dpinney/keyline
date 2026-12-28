@@ -18,6 +18,7 @@ final class AppleReminderSource {
     private let reader = ReminderReader()
     private var snapshot = ReminderSnapshot()
     private var refreshRevision = 0
+    var hasWritableList: Bool? { snapshot.writable }
 
     var status: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .reminder)
@@ -55,6 +56,7 @@ final class AppleReminderSource {
 private struct ReminderSnapshot: Sendable {
     var items: [SearchItem] = []
     var details: [String: AppleReminderDetail] = [:]
+    var writable: Bool?
 }
 
 private actor ReminderReader {
@@ -73,18 +75,19 @@ private actor ReminderReader {
     }
 
     func snapshot() async -> ReminderSnapshot? {
+        let writable = store.calendars(for: .reminder).contains(where: \.allowsContentModifications)
         let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
         return await withCheckedContinuation { continuation in
             // Convert EventKit objects to values in the callback. They stay inside
             // the reader, and none of the user's Reminders data is written to disk.
             _ = store.fetchReminders(matching: predicate) { reminders in
-                continuation.resume(returning: reminders.map(Self.makeSnapshot))
+                continuation.resume(returning: reminders.map { Self.makeSnapshot($0, writable: writable) })
             }
         }
     }
 
-    private static func makeSnapshot(_ reminders: [EKReminder]) -> ReminderSnapshot {
-        var result = ReminderSnapshot()
+    private static func makeSnapshot(_ reminders: [EKReminder], writable: Bool) -> ReminderSnapshot {
+        var result = ReminderSnapshot(writable: writable)
         var externalIDCounts: [String: Int] = [:]
         let incomplete = reminders.filter { !$0.isCompleted }
         for reminder in incomplete {

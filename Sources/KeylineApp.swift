@@ -10,6 +10,10 @@ import UIKit
 
 @main
 struct KeylineApp: App {
+    #if os(iOS) && targetEnvironment(simulator)
+    init() { SimulatorFocus.appStarted() }
+    #endif
+
     @StateObject private var model = LauncherModel()
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
@@ -52,6 +56,11 @@ struct KeylineApp: App {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.selected == nil || !model.hasQuery || !model.isGlobalSearch)
+                Button(model.selected.map { model.isFavorite($0) } == true ? "Remove from Favorites" : "Add to Favorites") {
+                    if let item = model.selected { model.toggleFavorite(item) }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(model.selected == nil || !model.isGlobalSearch)
                 Button("Refresh Drive Index") { Task { await model.refreshDrive(force: true) } }
                     .disabled(model.account == nil || model.driveBusy)
             }
@@ -82,6 +91,58 @@ private struct LauncherLifecycle: ViewModifier {
     let show: () -> Void
 
     #if os(macOS)
+    // Run with real SwiftUI state and a disposable grant, before opting the
+    // hosted Mac into any Mac-only source. Never execute a user Shortcut.
+    @MainActor
+    private func verifySharedLauncher() async throws {
+        guard !model.platformExtras, !model.useAppleMail, !model.spotlightSearching,
+              !model.hasFileGrants, model.account == nil else { throw CocoaError(.fileWriteFileExists) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let title = "Hazel Fixture.txt"
+        try Data("violetcanyon".utf8).write(to: root.appendingPathComponent(title))
+        await model.addFolder(root)
+        model.source = .files
+        model.query = "violetcanyon"
+        guard model.results.isEmpty, !model.spotlightSearching else { throw CocoaError(.fileReadUnknown) }
+        model.toggleFullText()
+        try await waitForLauncher()
+        guard model.selected?.title == title, !model.spotlightSearching, let rootItem = model.folderRoots.first else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        model.toggleFullText()
+        model.query = "hf"
+        guard let file = model.selected, file.title == title,
+              await model.addShortcutNames("Juniper Review") == 1,
+              let shortcut = model.shortcutCatalog.saved.first(where: { $0.name == "Juniper Review" }),
+              model.shortcutInput(for: shortcut.name) == .off else { throw CocoaError(.fileReadCorruptFile) }
+        model.setShortcutInput(.text, for: shortcut.name)
+        guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
+        model.editorText = "jr"
+        try await waitForLauncher()
+        guard let action = model.selected, action.title == shortcut.name,
+              model.hasNextStep(action), model.advanceDestination(action) else { throw CocoaError(.fileReadCorruptFile) }
+        model.editorText = "title only"
+        try await waitForLauncher()
+        guard model.selected?.id == "send:title", model.goBack(), model.query == "jr",
+              model.selected?.id == action.id, model.cancelSend(), model.query == "hf",
+              model.selected?.id == file.id else { throw CocoaError(.fileReadUnknown) }
+        await model.forgetShortcut(shortcut.id)
+        await model.forget(rootItem)
+        model.reset()
+        FileHandle.standardOutput.write(Data("Keyline shared search and Tab checks passed\n".utf8))
+    }
+
+    @MainActor
+    private func waitForLauncher() async throws {
+        for _ in 0..<100 {
+            if !model.navigationLoading && !model.fullTextSearching { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw CocoaError(.fileReadUnknown)
+    }
+
     // This runs only in the disposable build environment. A local fixture
     // must be searchable and resolvable with no Drive login or Spotlight hit.
     @MainActor
@@ -221,10 +282,14 @@ private struct LauncherLifecycle: ViewModifier {
                 #if os(macOS)
                 if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
                     if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
-                        do { try await verifyLocalDrive() }
-                        catch {
+                        do {
+                            try await verifySharedLauncher()
+                            await model.setPlatformExtras(true)
+                            guard model.platformExtras else { return }
+                            try await verifyLocalDrive()
+                        } catch {
                             let code = (error as NSError).code
-                            FileHandle.standardError.write(Data("Local Drive check failed (\(code))\n".utf8))
+                            FileHandle.standardError.write(Data("Launcher integration check failed (\(code))\n".utf8))
                             return
                         }
                     }
@@ -234,6 +299,8 @@ private struct LauncherLifecycle: ViewModifier {
                 #if DEBUG && targetEnvironment(simulator) && os(iOS)
                 if CommandLine.arguments.contains("--keyline-smoke-test") {
                     await SimulatorSmoke.run(model)
+                } else if CommandLine.arguments.contains("--keyline-planning-test") {
+                    await SimulatorSmoke.preparePlanning(model)
                 }
                 #endif
             }

@@ -2,8 +2,13 @@ import AppKit
 import Darwin
 
 struct InstallError: LocalizedError {
+    enum Stage: String { case install, permissions, signing, backup, restart }
     let message: String
-    init(_ text: String) { message = text }
+    let stage: Stage
+    init(_ text: String, _ stage: Stage = .install) {
+        message = text
+        self.stage = stage
+    }
     var errorDescription: String? { message }
 }
 
@@ -55,8 +60,12 @@ final class Installation {
             guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw InstallError("Another update is running.") }
             original = try Self.inode(Self.target)
             stage = Self.target.deletingLastPathComponent().appendingPathComponent(".Keyline-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false,
-                                                     attributes: [.posixPermissions: 0o700])
+            do {
+                try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+            } catch {
+                throw InstallError("Couldn’t prepare the update in Applications. Check free space and write access to Applications.", .permissions)
+            }
             lock = descriptor
         } catch {
             close(descriptor)
@@ -92,13 +101,13 @@ final class Installation {
             process.waitUntilExit()
             guard process.terminationStatus == 0 else {
                 let reason = messages.split(separator: "\n").last { $0.hasPrefix("Keyline: ") }
-                throw InstallError(reason.map(String.init) ?? "Couldn’t verify or sign Keyline. Check login Keychain access and try again.")
+                throw InstallError(reason.map(String.init) ?? "Couldn’t verify or sign Keyline. Unlock your login Keychain and try again.", .signing)
             }
         }.value
         if original != nil {
             let backup = state.appendingPathComponent("Previous-Update.zip")
             guard rename(stage.appendingPathComponent("previous.zip").path, backup.path) == 0 else {
-                throw InstallError("Couldn’t save the previous version. The existing app is unchanged.")
+                throw InstallError("Couldn’t save the previous version. Check free space in your home folder. The existing app is unchanged.", .backup)
             }
         }
     }
@@ -109,7 +118,7 @@ final class Installation {
 
     private func exchange() throws {
         let result = renamex_np(candidate.path, Self.target.path, UInt32(original == nil ? RENAME_EXCL : RENAME_SWAP))
-        if result != 0 { throw InstallError("Couldn’t replace Keyline in Applications. Check folder permissions.") }
+        if result != 0 { throw InstallError("Couldn’t replace Keyline in Applications. Check folder permissions and System Settings → Privacy & Security → App Management.", .permissions) }
     }
 
     // A successful Launch Services request alone doesn't prove a healthy start.
@@ -136,7 +145,7 @@ final class Installation {
                 break
             }
         }
-        throw InstallError("The new version didn’t finish launching.")
+        throw InstallError("The new version didn’t finish launching.", .restart)
     }
 
     func apply(version: String, installing: Bool, background: Bool, requestQuit: () -> Void) async throws {
@@ -153,7 +162,7 @@ final class Installation {
             try await Task.sleep(for: .milliseconds(250))
         }
         guard running.isEmpty, try Self.inode(Self.target) == original, try Self.inode(candidate) == expected else {
-            throw InstallError("Quit all copies of Keyline and try again.")
+            throw InstallError("Quit all copies of Keyline and try again.", .restart)
         }
         do { try exchange() }
         catch {

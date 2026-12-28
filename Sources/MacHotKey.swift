@@ -173,17 +173,41 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             finishCheck(id, "Update postponed. Check again when you’re ready.", success: true)
         case "blocked":
             finishCheck(id, "An update failed to start. Check manually to retry.", success: true)
+        case "pending":
+            finishCheck(id, automaticUpdates
+                ? "GitHub is finishing the release. Keyline will check again shortly."
+                : "GitHub is finishing the release. Check again in a few minutes.", retryAfter: 300)
+        case "interrupted", "response":
+            finishCheck(id, "GitHub download interrupted. Check your connection or try the Mac installer.", retryAfter: 900)
+        case "release", "build", "archive":
+            finishCheck(id, "Couldn’t verify the release or its download. The installed app is unchanged.", success: false)
+        case "rateLimit":
+            finishCheck(id, "GitHub’s request limit was reached. Try again later.", success: false)
+        case "storage":
+            finishCheck(id, "Couldn’t save the verified update. Check free space and write access to Applications.", success: false)
+        case "signing":
+            finishCheck(id, "Couldn’t verify or sign Keyline. Unlock your login Keychain and check manually for details.", success: false)
+        case "permissions":
+            finishCheck(id, "Check write access to Applications and Privacy & Security → App Management.", success: false)
+        case "backup":
+            finishCheck(id, "Couldn’t save the backup. Check free disk space and try again.", success: false)
+        case "restart":
+            finishCheck(id, "Close other copies of Keyline, then check for updates again.", success: false)
         default:
             finishCheck(id, "Couldn’t update. Check manually for details.", success: false)
         }
     }
 
     private func finishCheck(_ id: String, _ message: String, success: Bool) {
+        finishCheck(id, message, retryAfter: success ? 86400 : 3600)
+    }
+
+    private func finishCheck(_ id: String, _ message: String, retryAfter: TimeInterval) {
         guard request == id else { return }
         request = nil
         lastUpdateStatus = message
         UserDefaults.standard.set(message, forKey: "macUpdateStatus")
-        UserDefaults.standard.set(Date().addingTimeInterval(success ? 0 : -23 * 3600), forKey: "macLastCheck")
+        UserDefaults.standard.set(Date().addingTimeInterval(retryAfter - 86400), forKey: "macLastCheck")
     }
 
     func applicationWillTerminate(_ notification: Notification) {

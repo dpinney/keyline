@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+@testable import KeylineCore
+
+final class SharedSearchTests: XCTestCase {
+    private func item(_ id: String, _ title: String, _ source: SearchSource = .drive) -> SearchItem {
+        SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
+    }
+
+    @MainActor
+    func testSharedLauncherCatalogAndPrivatePairingChanges() async throws {
+        let common = await ApplicationSource.items(custom: [])
+        XCTAssertEqual(common.map(\.title), ["Maps", "Shortcuts", "Compose Email", "Compose Message"])
+        var a = SearchUsage()
+        let b = a
+        a.setFavorite(true, for: common[0])
+        XCTAssertTrue(a.hasSameRecords(as: b))
+        XCTAssertFalse(a.hasSamePairedRecords(as: b))
+        XCTAssertTrue(a.forCloudSync().hasSamePairedRecords(as: b))
+        XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
+    }
+
+    func testShortcutsAndTitleQualityOutrankBoundedCorrections() {
+        let invoice = item("drive:inv", "Invoice 2026.pdf")
+        let exact = item("drive:name", "Invocie")
+        let event = item("calendar:2", "Julia planning", .calendar)
+        let index = SearchIndex(items: [invoice, exact, event])
+        for typo in ["invoicce", "invoixe", "nvoice", "invoicx", "invoicex", "invoiec"] {
+            XCTAssertEqual(index.search(typo).first, invoice, typo)
+        }
+        XCTAssertEqual(index.search("invocie"), [exact, invoice])
+        XCTAssertTrue(index.search("invocie", source: .calendar).isEmpty)
+        XCTAssertTrue(index.search("2025").isEmpty)
+        XCTAssertTrue(index.search("20260").isEmpty)
+        XCTAssertTrue(index.search("julaa", source: .drive).isEmpty)
+        XCTAssertTrue(index.search("juls").isEmpty)
+        XCTAssertTrue(index.search("vnvoixe").isEmpty)
+        var usage = SearchUsage()
+        usage.setPreferred(event, for: "invocie")
+        XCTAssertEqual(index.search("invocie", usage: usage).first, event)
+    }
+
+    func testOnlyOneLongWordCanBeCorrectedInsideAnOrderedQuery() {
+        let plan = item("drive:plan", "Project Design Schedule 2026")
+        let minutes = item("calendar:meet", "Meeting minutes", .calendar)
+        let index = SearchIndex(items: [plan, minutes])
+        for query in ["proejct sche", "proj scheduel", "project desgin sch", "shcedule 2026", "projxct design schedule"] {
+            XCTAssertEqual(index.search(query).first, plan, query)
+        }
+        XCTAssertEqual(index.search("meting min").first, minutes)
+        for query in ["proejct scheduel", "projxct desgin", "shcedule 2027", "pxoj design", "scheduel project"] {
+            XCTAssertTrue(index.search(query).isEmpty, query)
+        }
+    }
+
+    func testSameFavoriteRecentAndLearnedOrderAcrossDevices() throws {
+        let report = item("drive:report", "Budget Report")
+        let receipt = item("drive:receipt", "Budget Receipt")
+        let phoneOnly = item("pin:private", "Budget.txt", .files)
+        let a = SearchIndex(items: [receipt, report, phoneOnly])
+        let b = SearchIndex(items: [report, receipt])
+        var phone = SearchUsage(), mac = SearchUsage()
+        phone.recordOpen(receipt, query: "br")
+        phone.recordOpen(phoneOnly, query: "private")
+        phone.setFavorite(true, for: report)
+        phone.setFavorite(true, for: phoneOnly)
+        let shared = phone.pairedLearning { _ in true }
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(shared), as: UTF8.self).contains("private"))
+        XCTAssertFalse(phone.forCloudSync().isFavorite(report.id))
+        mac.mergePaired(shared, available: b.contains)
+        mac.mergePaired(shared, available: b.contains)
+        XCTAssertEqual(b.search("", usage: mac), [report, receipt])
+        XCTAssertEqual(b.search("bu", usage: mac), [report, receipt])
+        XCTAssertEqual(b.search("br", usage: mac).first, receipt)
+        XCTAssertEqual(b.search("", usage: mac), a.search("", usage: phone, source: .drive))
+        XCTAssertEqual(mac.openCount(for: receipt), 1)
+        mac.setFavorite(false, for: report)
+        phone.mergePaired(mac, available: a.contains)
+        phone.mergePaired(shared, available: a.contains)
+        XCTAssertFalse(phone.isFavorite(report.id))
+        XCTAssertTrue(phone.isFavorite(phoneOnly.id))
+        XCTAssertEqual(a.search("", usage: phone, source: .drive).first, receipt)
+        XCTAssertFalse(SearchIndex(items: []).search("", usage: phone).contains(report))
+    }
+
+    func testEarlierUsageDecodesAndRecentWindowStaysBounded() throws {
+        let old = #"{"deviceID":"test","clock":0,"countsByItem":{},"preferences":{}}"#
+        var usage = try JSONDecoder().decode(SearchUsage.self, from: Data(old.utf8))
+        let rows = (0..<50).map { item("drive:\($0)", "Entry \($0)") }
+        for entry in rows { usage.recordOpen(entry, query: "") }
+        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertEqual(rows.filter { restored.isRecent($0.id) }.count, 32)
+        XCTAssertEqual(SearchIndex(items: rows).search("", usage: restored), Array(rows.suffix(32).reversed()))
+    }
+
+    func testDuplicateWebDestinationsKeepTheChosenProviderAndDoNotCollapseDistinctQueries() {
+        let same = URL(string: "https://example.com/doc?id=1")
+        let drive = SearchItem(id: "drive:1", title: "Plan", detail: "", url: same, source: .drive, icon: "doc")
+        let page = SearchItem(id: "bookmark:1", title: "Plan", detail: "", url: same, source: .bookmark, icon: "bookmark")
+        let other = SearchItem(id: "safari:2", title: "Plan", detail: "", url: URL(string: "https://example.com/doc?id=2"),
+                               source: .safari, icon: "safari")
+        XCTAssertEqual([drive, page, other].uniqueWebDestinations(), [drive, other])
+        XCTAssertEqual([drive, page, other].uniqueWebDestinations(retaining: page.id), [page, other])
+        let folder = SearchItem(id: "drive:f", title: "Plan", detail: "", url: same, source: .drive, icon: "folder")
+        let alias = SearchItem(id: "app:link:2", title: "Client", detail: "", url: same, source: .apps, icon: "link")
+        XCTAssertEqual([drive, folder, alias, page].uniqueWebDestinations(), [drive, folder, alias])
+    }
+
+    func testTypedSearchCorpusAcrossSourcesAndIndexSizes() {
+        let samples: [(String, SearchItem)] = [
+            ("mp", item("drive:one", "Microgrid Plan")),
+            ("cafe", item("file:one", "Café Menu.pdf", .files)),
+            ("jw", item("contact:one", "Jamie Wu", .contacts)),
+            ("team rev", item("calendar:one", "Team Design Review", .calendar)),
+            ("ceramics", item("reminder:one", "Collect ceramics", .reminders)),
+            ("itinerary", item("mail:one", "Trip itinerary", .mail)),
+            ("itinerayr", item("mail:one", "Trip itinerary", .mail)),
+        ]
+        let data = samples.map(\.1) + (0..<1200).map { item("drive:\($0)", "Artifact \($0)") }
+        var launcher = LauncherRanking()
+        launcher.index = SearchIndex(items: data)
+        for (text, target) in samples {
+            let rows = launcher.search(text)
+            XCTAssertEqual(rows.first?.id, target.id, text)
+            XCTAssertEqual(rows, Array(launcher.index.search(text, limit: 2000).prefix(32)))
+            XCTAssertEqual(launcher.search(text, source: target.source).first?.id, target.id)
+        }
+    }
+}

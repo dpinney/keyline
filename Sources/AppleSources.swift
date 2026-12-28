@@ -19,6 +19,7 @@ struct CalendarEventDetail: Identifiable, Sendable {
 final class AppleCalendarSource {
     private let reader = CalendarEventReader()
     private var details: [String: CalendarEventDetail] = [:]
+    private(set) var hasWritableCalendar: Bool?
 
     var status: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .event)
@@ -32,6 +33,7 @@ final class AppleCalendarSource {
     func items() async -> [SearchItem] {
         guard status == .fullAccess else {
             details.removeAll()
+            hasWritableCalendar = nil
             return []
         }
 
@@ -39,9 +41,11 @@ final class AppleCalendarSource {
         guard !Task.isCancelled else { return [] }
         guard status == .fullAccess else {
             details.removeAll()
+            hasWritableCalendar = nil
             return []
         }
         details = snapshot.details
+        hasWritableCalendar = snapshot.writable
         return snapshot.items
     }
 
@@ -66,7 +70,7 @@ private actor CalendarEventReader {
         }
     }
 
-    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail]) {
+    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail], writable: Bool) {
         let events = events(around: .now)
         let details = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = details.values.map { event in
@@ -87,7 +91,7 @@ private actor CalendarEventReader {
                 ].compactMap { $0 }
             )
         }
-        return (items, details)
+        return (items, details, store.calendars(for: .event).contains(where: \.allowsContentModifications))
     }
 
     private func events(around now: Date) -> [CalendarEventDetail] {
@@ -297,6 +301,7 @@ actor AppleFolderSource {
 
     func writableFolders(_ candidates: [SearchItem]) -> [SearchItem] {
         let writableIDs = Set(savedFolders().filter { $0.allowsWrites == true }.map(\.id))
+        guard !writableIDs.isEmpty else { return [] }
         return candidates.filter { item in
             guard item.source == .files, item.icon == "folder",
                   let (id, _) = FolderCatalog.location(item.id) else { return false }
@@ -319,7 +324,7 @@ actor AppleFolderSource {
         scanWarning = nil
     }
 
-    func scan() async throws -> [SearchItem] {
+    func scan(platformExtras: Bool = false) async throws -> [SearchItem] {
         invalidateScan()
         let revision = scanRevision
         defer { if revision == scanRevision { activeScan = nil } }
@@ -329,6 +334,7 @@ actor AppleFolderSource {
         #if os(macOS)
         var coveredRoots = Set<String>()
         var driveCount = 0
+        var skippedBroadGrant = false
         #endif
         var failedFolders: [String] = []
         var boundedFolders: [String] = []
@@ -366,8 +372,16 @@ actor AppleFolderSource {
                 // Keep the actor free for browsing, opens and revocation while
                 // the provider enumerates a large tree in the background.
                 #if os(macOS)
+                if !platformExtras && !FolderCatalog.supportsSharedScan(in: root, home: FolderCatalog.accountHome) {
+                    // A previous broad grant was for provider discovery only.
+                    // Disabling discovery must never expand the indexed scope.
+                    skippedBroadGrant = true
+                    if seenPaths.insert(currentPath).inserted { items.append(rootItem(for: folders[index])) }
+                    continue
+                }
                 let work = Task.detached(priority: .utility) { [coveredRoots] in
-                    try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
+                    guard platformExtras else { return try Self.readFolder(root, limit: FolderCatalog.scanLimit) }
+                    return try FolderCatalog.macScan(in: root, home: FolderCatalog.accountHome,
                                               excluding: coveredRoots, read: Self.readFolder)
                 }
                 #else
@@ -426,7 +440,10 @@ actor AppleFolderSource {
             warnings.append("Scan limit reached in \(boundedFolders.joined(separator: ", ")). Add a smaller folder for complete results.")
         }
         #if os(macOS)
-        if !failedFolders.isEmpty || !partialFolders.isEmpty {
+        if skippedBroadGrant {
+            warnings.append("Choose a specific folder to index its contents on both devices.")
+        }
+        if platformExtras && (!failedFolders.isEmpty || !partialFolders.isEmpty) {
             warnings.append("For missing Google Drive files, add My Drive or a specific shared folder from Finder.")
         }
         #endif

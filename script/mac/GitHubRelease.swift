@@ -4,8 +4,8 @@ import Foundation
 /// The local signing key identifies the installation. GitHub and the successful
 /// main-branch workflow identify the bytes we're prepared to sign.
 struct GitHubRelease: Sendable {
-    enum Failure: LocalizedError {
-        case login, release, build, archive, response, rateLimit
+    enum Failure: String, LocalizedError {
+        case login, release, build, archive, response, rateLimit, interrupted, pending, storage
         var errorDescription: String? {
             switch self {
             case .login: return "Sign in with GitHub CLI or provide a token with read access to Contents and Actions for dpinney/keyline."
@@ -14,6 +14,9 @@ struct GitHubRelease: Sendable {
             case .archive: return "The downloaded ZIP didn’t match the verified build."
             case .response: return "Couldn’t retrieve the update from GitHub. Check your connection and try again."
             case .rateLimit: return "GitHub’s request limit was reached. Try again later."
+            case .interrupted: return "GitHub’s response was interrupted. Check your connection and try again."
+            case .pending: return "GitHub is still finishing this release. Try again in a few minutes."
+            case .storage: return "The download was verified but couldn’t be saved. Check free space and write access to Applications."
             }
         }
     }
@@ -24,6 +27,27 @@ struct GitHubRelease: Sendable {
     private let assetID: Int
     private let fetch: Fetch
     typealias Fetch = @Sendable (_ path: String, _ limit: Int) async throws -> Data
+
+    // Retry only interrupted reads. Always start a fresh request at the API,
+    // including for an expired or truncated download. Never reuse a partial ZIP.
+    static func retrying(_ fetch: @escaping Fetch,
+                         pause: @escaping @Sendable (Int) async throws -> Void = { attempt in
+                             try await Task.sleep(for: .seconds(attempt))
+                         }) -> Fetch {
+        { path, limit in
+            for attempt in 1...3 {
+                try Task.checkCancellation()
+                do {
+                    let data = try await fetch(path, limit)
+                    if path.hasPrefix("releases/assets/"), data.count < limit { throw Failure.interrupted }
+                    return data
+                } catch Failure.interrupted where attempt < 3 {
+                    try await pause(attempt)
+                }
+            }
+            throw Failure.interrupted
+        }
+    }
 
     private static let archive = "Keyline-macOS-arm64.zip"
     private static let repo = "dpinney/keyline"
@@ -67,14 +91,14 @@ struct GitHubRelease: Sendable {
     }
 
     static func check(current: String, token: String?) async throws -> Self? {
-        try await check(current: current) { path, limit in
+        try await check(current: current, fetch: retrying { path, limit in
             let endpoint = "repos/\(repo)/\(path)"
             let accept = path.hasPrefix("releases/assets/") ? "application/octet-stream" : "application/vnd.github+json"
             if let token {
                 return try await Client.request(endpoint, accept: accept, limit: limit, token: token)
             }
             return try await Client.cli(endpoint, accept: accept, limit: limit)
-        }
+        })
     }
 
     static func check(current: String, fetch: @escaping Fetch) async throws -> Self? {
@@ -112,8 +136,14 @@ struct GitHubRelease: Sendable {
         let run: Run = try await metadata(path, .build)
         guard run.id == id, run.run_attempt > 0, run.head_sha == release.target_commitish,
               run.repository.id == repoID, run.head_repository.id == repoID,
-              run.head_branch == "main", run.event == "push", run.path == ".github/workflows/build.yml",
-              run.status == "completed", run.conclusion == "success" else { throw Failure.build }
+              run.head_branch == "main", run.event == "push", run.path == ".github/workflows/build.yml"
+        else { throw Failure.build }
+        // Publishing is the last job. GitHub exposes the release just before
+        // it marks the workflow successful. Wait instead of trusting it early.
+        if run.conclusion == nil, ["in_progress", "queued", "waiting", "pending"].contains(run.status) {
+            throw Failure.pending
+        }
+        guard run.status == "completed", run.conclusion == "success" else { throw Failure.build }
         guard installed.lexicographicallyPrecedes(next) else { return nil }
 
         if version == "0.7.0" {
@@ -138,7 +168,8 @@ struct GitHubRelease: Sendable {
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256
         else { throw Failure.archive }
         try Task.checkCancellation()
-        try data.write(to: destination, options: .withoutOverwriting)
+        do { try data.write(to: destination, options: .withoutOverwriting) }
+        catch { throw Failure.storage }
     }
 
     final class Client: NSObject, URLSessionTaskDelegate {
@@ -181,6 +212,10 @@ struct GitHubRelease: Sendable {
                     throw Failure.rateLimit
                 }
                 if [401, 403, 404].contains(http.statusCode), http.url == url { throw Failure.login }
+                if [408, 500, 502, 503, 504].contains(http.statusCode) ||
+                    (http.statusCode == 403 && http.url != url) {
+                    throw Failure.interrupted
+                }
                 guard http.statusCode == 200, http.expectedContentLength <= Int64(limit) else { throw Failure.response }
                 var data = Data()
                 data.reserveCapacity(limit)
@@ -190,6 +225,10 @@ struct GitHubRelease: Sendable {
                 }
                 return data
             } catch let failure as Failure { throw failure }
+              catch let error as URLError where [.timedOut, .networkConnectionLost, .cannotFindHost,
+                    .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains(error.code) {
+                throw Failure.interrupted
+            }
               catch { throw Failure.response } // Never surface a signed download URL.
         }
 
@@ -229,6 +268,11 @@ struct GitHubRelease: Sendable {
                             let status = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["status"] as? String
                             if process.terminationStatus == 4 || ["401", "403", "404"].contains(status ?? "") {
                                 throw Failure.login
+                            }
+                            if status == "429" { throw Failure.rateLimit }
+                            if process.terminationStatus == 1 &&
+                                (status == nil || ["408", "500", "502", "503", "504"].contains(status ?? "")) {
+                                throw Failure.interrupted
                             }
                             throw Failure.response
                         }

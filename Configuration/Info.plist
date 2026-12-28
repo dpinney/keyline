@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>mailto</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -46,10 +50,10 @@
 	<key>KeylineICloudLearningEnabled</key>
 	<string>$(KEYLINE_ICLOUD_LEARNING_ENABLED)</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Keyline searches event names and shows details from the calendars on this device.</string>
+	<string>Keyline searches your calendars and creates a new event when you choose Create.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Keyline searches the contacts you allow and displays their contact details on this device.</string>
+	<string>Keyline searches the contacts you allow and lets you choose a recipient for an email draft.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Keyline searches your open reminders and displays their details. It does not change your reminders.</string>
+	<string>Keyline searches your open reminders and creates a new reminder when you choose Create.</string>
 </dict>
 </plist>

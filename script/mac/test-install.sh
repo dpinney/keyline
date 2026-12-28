@@ -29,43 +29,65 @@ echo "Created the disposable signing key."
 
 archive="$1"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
-ditto -x -k "$archive" "$root/base"
+ditto -x -k "$archive" "$root/candidate"
+next="$(version "$root/candidate/Keyline.app")"
+old=0.8.2
+previous="$RUNNER_TEMP/Keyline-$old.zip"
+scripts=script/mac
+if [[ "$next" == 0.9.0 && -f "$previous" ]]; then
+    [[ "$(digest "$previous")" == 7d97b612779ee819be1e29a1779a4512871d7346a9fe6cfc1dc8f75df1f96019 ]] || fail "Wrong baseline."
+    ditto -x -k "$previous" "$root/base"
+    verify "$root/base/Keyline.app" org.pinney.keyline Keyline
+    [[ "$(version "$root/base/Keyline.app")" == "$old" ]]
+    scripts="$root/previous-sources"
+    mkdir "$scripts"
+    for name in Installation.swift Updater.swift GitHubRelease.swift; do
+        git show "cb70c9661e14c2543505d419a85a415985c0d3e0:script/mac/$name" > "$scripts/$name"
+    done
+    echo "Rehearsing $old → $next with the published launcher and its updater sources."
+else
+    # Forks without private release access and builds after publication still
+    # exercise the current helper, with a simulated earlier version.
+    mv "$root/candidate" "$root/base"
+    echo "Rehearsing $old → $next with the candidate helper."
+fi
 base="$root/base/Keyline.app"
 resources="$base/$helper/Contents/Resources"
-next="$(version "$base")"
-old=0.8.1
-# Compile a fixture with the production signing, process boundary, exchange
-# and readiness handshake. Replace only GitHub, dialogs and Keychain location.
+# Keep the production release checks, signing, exchange and relaunch. Only the
+# unpublished GitHub responses and the throwaway Keychain location are fixtures.
 sed -e 's/Keychains\/login.keychain-db/Keychains\/KeylineTest.keychain-db/' \
     -e '/let messages = String/a\
             print(messages)
-' script/mac/Installation.swift > "$root/Installation.swift"
-python3 - "$root" "$archive" "$(digest "$archive")" "$next" <<'PY'
+' "$scripts/Installation.swift" > "$root/Installation.swift"
+python3 - "$root" "$archive" "$(digest "$archive")" "$next" "$scripts/Updater.swift" <<'PY'
 import json, sys, pathlib
-root, archive, sha, version = sys.argv[1:]
-raw = pathlib.Path('script/mac/Updater.swift').read_text()
-raw = raw[:raw.index('    private func update()')] + r'''
-    private func update() async throws {
-        print("Received check from sandboxed Keyline", mode)
-        let transaction = try Installation()
-        try await transaction.prepare(version: VERSION, digest: DIGEST, installing: false) { file in
-            try FileManager.default.copyItem(at: URL(fileURLWithPath: ARCHIVE), to: file)
-        }
-        print("Staged candidate")
-        try await transaction.apply(version: VERSION, installing: false, background: true) { self.response("quit") }
-        print("Verified update and relaunch")
-    }
-}
-'''.replace('VERSION', json.dumps(version)).replace('DIGEST', json.dumps(sha)).replace('ARCHIVE',json.dumps(archive))
-raw = raw.replace('let app = NSApplication.shared',
+root, archive, sha, version, source = sys.argv[1:]
+raw = pathlib.Path(source).read_text()
+def replace_once(before, after):
+    global raw
+    if raw.count(before) != 1:
+        raise ValueError("Unexpected update helper source: " + before)
+    raw = raw.replace(before, after)
+replace_once('token: UpdateAccess.load(silent: automatic)',
+    'fetch: TestGitHubRelease.fixture(version: ' + json.dumps(version) + ', digest: ' + json.dumps(sha)
+    + ', archive: try Data(contentsOf: URL(fileURLWithPath: ' + json.dumps(archive) + ')))')
+replace_once('let app = NSApplication.shared',
     'freopen(' + json.dumps(root + '/trace') + ', "a", stdout); setbuf(stdout, nil); dup2(1, 2)\n        let app = NSApplication.shared')
-raw = raw.replace('if !automatic { alert("Keyline couldn’t finish", error.localizedDescription) }', 'print("Failure:", error.localizedDescription)')
+replace_once('else if await requestedByLauncher() { try await update() }\n            } catch {',
+    '''else if await requestedByLauncher() { try await update() }
+            } catch {
+                print("Failure:", error.localizedDescription)''')
+end = 'self.response("quit")\n        }'
+replace_once(end, end + '\n        print("Verified update and relaunch")')
 pathlib.Path(root,'Updater.swift').write_text(raw)
 PY
-swiftc -parse-as-library "$root/Updater.swift" "$root/Installation.swift" script/mac/GitHubRelease.swift -o "$root/fixture"
+swiftc -parse-as-library -D REHEARSE_UPDATE "$root/Updater.swift" "$root/Installation.swift" \
+    "$scripts/GitHubRelease.swift" script/mac/TestGitHubRelease.swift -o "$root/fixture"
 cp "$root/fixture" "$base/$helper/Contents/MacOS/KeylineUpdater"
 for part in "$base/$helper" "$base"; do
-    plutil -replace CFBundleShortVersionString -string "$old" "$part/Contents/Info.plist"
+    if [[ "$(version "$part")" != "$old" ]]; then
+        plutil -replace CFBundleShortVersionString -string "$old" "$part/Contents/Info.plist"
+    fi
     codesign --force --sign - "$part"
 done
 ditto -c -k --keepParent "$base" "$root/stage/update.zip"
@@ -82,6 +104,25 @@ if bash "$resources/sign.sh" update "$root/bad" "$(digest "$archive")" "$next" "
     cmp "$root/bad/entitlements.plist" "$root/stage/entitlements.plist"
 else cat "$root/unexpected"; exit 1; fi
 echo "Signed both versions with the same designated requirement and sandbox. Invalid hash rejected."
+# A failed check on an older Mac must leave a working route through the actual
+# installer. Stage that upgrade against the signed app without replacing it.
+ditto -x -k "$2" "$root/installer"
+installer="$root/installer/Install Keyline.app"
+verify "$installer" org.pinney.keyline.installer KeylineUpdater
+[[ "$(version "$installer")" == "$next" ]]
+payload="$installer/Contents/Resources/Keyline.zip"
+cmp "$archive" "$payload"
+mkdir "$root/manual"
+cp "$payload" "$root/manual/update.zip"
+bash "$installer/Contents/Resources/sign.sh" install "$root/manual" \
+    "$(plutil -extract KeylineSHA256 raw -o - "$installer/Contents/Info.plist")" \
+    "$next" "$old" "$test_keychain" "$state" "$target"
+cmp "$root/manual/entitlements.plist" "$root/stage/entitlements.plist"
+cmp "$root/manual/signature" "$root/identity"
+cmp "$state/identity" "$root/identity"
+[[ "$(version "$root/manual/new/Keyline.app")" == "$next" && "$(version "$target")" == "$old" ]]
+echo "The Mac installer prepared the same upgrade using the original signing key."
+
 open -gj "$target" --args --keyline-background --keyline-ready "$(uuidgen)"
 for ((i=0;i<220;i++)); do
     if [[ -f "$root/trace" ]] && grep -q 'Verified update and relaunch' "$root/trace"; then

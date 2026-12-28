@@ -64,6 +64,11 @@ struct DeviceSyncSettings: View {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
+                if let source = model.pendingHandoffSource {
+                    Text("An item from \(model.peerLabel) is waiting for a match in \(source). Check that both devices have access to the same account or folder.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Dismiss handoff") { model.dismissHandoff() }
+                }
                 Button("Sync now", systemImage: "arrow.triangle.2.circlepath") {
                     Task { await model.periodicPairing(force: true) }
                 }
@@ -71,7 +76,7 @@ struct DeviceSyncSettings: View {
                     copyCode()
                 }
                 #if os(macOS)
-                Text("On iPhone, paste the code in Device Sync and choose the same parent folder. Keep the code private.")
+                Text("On iPhone, paste the code and select \(folder), the folder containing Keyline Sync. Keep the code private.")
                     .font(.footnote).foregroundStyle(.secondary)
                 #endif
             } else {
@@ -84,7 +89,11 @@ struct DeviceSyncSettings: View {
         } header: {
             Text("Device Sync")
         } footer: {
-            Text("Keyline encrypts the shared files on this device. Choose a private folder accessible on your Mac and iPhone.")
+            if status.connected {
+                Text("Use Tab or the arrow on a shared result to continue on \(model.peerLabel). Offers expire after 24 hours. The other device must have access to the same item.")
+            } else {
+                Text("Keyline encrypts the shared files on this device. Use a private folder accessible on both devices.")
+            }
         }
         .disabled(status.busy)
         .onChange(of: status.connected) { _, _ in
@@ -92,11 +101,16 @@ struct DeviceSyncSettings: View {
             reconnecting = false
             copied = false
         }
+        .task(id: copied) {
+            guard copied else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            copied = false
+        }
 
         #if os(macOS)
         Section {
             Toggle("Safari bookmarks (\(model.bookmarkCount))", isOn: option(\.bookmarks))
-            if model.deviceOptions.bookmarks && !model.liveSafariBookmarks && model.bookmarkCount == 0 {
+            if model.platformExtras && model.deviceOptions.bookmarks && !model.liveSafariBookmarks && model.bookmarkCount == 0 {
                 Button("Enable live bookmark search") {
                     Task { await model.setLiveSafariBookmarks(true) }
                 }
@@ -105,7 +119,7 @@ struct DeviceSyncSettings: View {
                 Text(issue.localizedDescription).foregroundStyle(.secondary).font(.footnote)
             }
             Toggle("Safari history (\(model.safariCount))", isOn: option(\.history))
-            if model.deviceOptions.history && !model.liveSafariHistory && model.safariCount == 0 {
+            if model.platformExtras && model.deviceOptions.history && !model.liveSafariHistory && model.safariCount == 0 {
                 Button("Enable live history search") {
                     Task { await model.setLiveSafariHistory(true) }
                 }
@@ -113,11 +127,11 @@ struct DeviceSyncSettings: View {
             } else if model.deviceOptions.history, let issue = model.safariLiveMessage {
                 Text(issue).foregroundStyle(.secondary).font(.footnote)
             }
-            Toggle("Shortcut names (\(model.shortcutCatalog.entries.count))", isOn: option(\.shortcuts))
+            Toggle("Shortcuts (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
         } header: {
             Text("Send to iPhone")
         } footer: {
-            Text("Only indexed items are included. Enable live search in the Safari sections to keep the phone up to date. Shortcuts must also exist on your phone to run.")
+            Text("Only indexed items are included. Shortcuts share names and Tab input types. Install the same shortcuts on your phone. For automatic updates, enable device-only sources in General and turn on live Safari or Shortcut indexing.")
         }
         #else
         if status.indexDate != nil {
@@ -130,12 +144,12 @@ struct DeviceSyncSettings: View {
         #endif
 
         Section {
-            Toggle("Sync learned abbreviations", isOn: option(\.learning))
+            Toggle("Sync favorites, recents and abbreviations", isOn: option(\.learning))
             if status.macLearning == false {
                 Text("Enable learning sync on your Mac, too.").foregroundStyle(.secondary)
             }
         } footer: {
-            Text("Merge open counts and title abbreviations for shared items. File paths, contact details, mail contents and Full Text queries stay out of the shared files.")
+            Text("Merge favorites, recent opens and title abbreviations for shared items. File paths, contact details, mail contents and Full Text queries stay out of the shared files.")
         }
 
         if status.connected {
@@ -166,7 +180,7 @@ struct DeviceSyncSettings: View {
         }
         .disabled(reconnecting && !hasCode)
         #else
-        Text("First, set up Device Sync in Keyline on your Mac. Paste the pairing code and choose the same iCloud Drive folder that contains Keyline Sync.")
+        Text("On your Mac, choose Device Sync → Copy pairing code. Paste it here, then select the same folder in iCloud Drive.")
         codeField
         Button("Choose sync folder…", systemImage: "folder") { chooseFolder() }
             .disabled(!hasCode)
@@ -174,16 +188,35 @@ struct DeviceSyncSettings: View {
     }
 
     private var hasCode: Bool {
-        pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count == 43
+        SyncFolder.isPairingCode(pairingCode)
     }
 
     private var codeField: some View {
-        SecureField("Pairing code", text: $pairingCode)
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.asciiCapable)
-            #endif
-            .autocorrectionDisabled()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                SecureField("Pairing code", text: $pairingCode)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    #endif
+                    .autocorrectionDisabled()
+                if hasCode {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                        .accessibilityLabel("Code entered")
+                } else {
+                    PasteButton(payloadType: String.self) { values in
+                        if let value = values.first {
+                            pairingCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                }
+            }
+            if !pairingCode.isEmpty && !hasCode {
+                Text("Paste the complete 43-character code.").font(.footnote).foregroundStyle(.secondary)
+            } else if hasCode {
+                Text("Select the folder containing Keyline Sync.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func copyCode() {
@@ -191,6 +224,14 @@ struct DeviceSyncSettings: View {
         #if os(macOS)
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(code, forType: .string)
+        let change = NSPasteboard.general.changeCount
+        if copied {
+            // Avoid retaining the key in memory or erasing a later copy.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(120))
+                if NSPasteboard.general.changeCount == change { NSPasteboard.general.clearContents() }
+            }
+        }
         #else
         UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
                                       options: [.expirationDate: Date().addingTimeInterval(120)])

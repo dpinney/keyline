@@ -33,6 +33,66 @@ final class DeviceExchangeTests: XCTestCase {
                            shortcuts: [.init(id: UUID(), name: "Plan & Save")])
     }
 
+    func testContinuityRequiresLocalDataAndNeverRunsRemoteCommands() async throws {
+        let (mac, phone, _) = try pair()
+        let catalog = try sample()
+        let page = catalog.bookmarks[0]
+        let usage = SearchUsage()
+        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage)
+        try await mac.sendHandoff(page, options: defaults)
+        let remote = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        let offer = try XCTUnwrap(remote.handoff)
+        let index = try XCTUnwrap(remote.received?.index)
+        XCTAssertEqual(offer.resolve(in: index, options: defaults)?.id, page.id)
+        XCTAssertNil(offer.resolve(in: SearchIndex(items: []), options: defaults))
+        XCTAssertNil(offer.resolve(in: index, options: defaults, now: .now.addingTimeInterval(86401)))
+        var disabled = defaults
+        disabled.bookmarks = false
+        XCTAssertNil(offer.resolve(in: index, options: disabled))
+        XCTAssertNil(DeviceHandoff(page, options: disabled))
+        XCTAssertNil(DeviceHandoff(catalog.history[0], options: defaults))
+        XCTAssertNil(DeviceHandoff(ApplicationSource.sharedApps[0], options: defaults))
+        try await phone.sendHandoff(page, options: defaults)
+        let reverse = await mac.refresh(offer: catalog, options: defaults, usage: usage)
+        XCTAssertNotEqual(offer.id, reverse.handoff?.id)
+        XCTAssertEqual(reverse.handoff?.resolve(in: index, options: defaults)?.id, page.id)
+    }
+
+    func testFileOfferRequiresUniqueMatchingLocalBreadcrumbAndOmitsPaths() throws {
+        func file(_ path: String, root: String = "Shared") -> SearchItem {
+            FolderCatalog.Entry(path: path, pathComponents: ["Meeting", "confidential.txt"], isFolder: false)
+                .item(grant: UUID(), rootName: root)
+        }
+        let source = file("/Phone/")
+        let local = file("/Mac/")
+        let other = file("/Mac/Other/", root: "Other")
+        let offer = try XCTUnwrap(DeviceHandoff(source, options: defaults))
+        let data = try JSONEncoder().encode(offer)
+        for word in ["confidential", "Phone", "Meeting", "Shared", "file:"] {
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(word))
+        }
+        let index = SearchIndex(items: [local, other])
+        XCTAssertEqual(offer.resolve(in: index, options: defaults), local)
+        XCTAssertNil(offer.resolve(in: SearchIndex(items: [other]), options: defaults))
+        XCTAssertNil(offer.resolve(in: SearchIndex(items: [local, file("/Mac/Another/")]), options: defaults))
+    }
+
+    func testFavoriteOnlyChangeRefreshesPairedLearning() async throws {
+        let (mac, phone, _) = try pair()
+        let catalog = try sample()
+        let page = catalog.bookmarks[0]
+        var learning = SearchUsage()
+        _ = await mac.refresh(offer: catalog, options: defaults, usage: learning)
+        learning.setFavorite(true, for: page)
+        try await mac.sendLearning(learning, options: defaults)
+        let received = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        XCTAssertTrue(received.learning?.isFavorite(page.id) == true)
+        learning.setFavorite(false, for: page)
+        try await mac.sendLearning(learning, options: defaults)
+        let removal = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        XCTAssertTrue(removal.learning?.isFavorite(page.id) == false)
+    }
+
     func testPhoneSearchNoOpRefreshAndMacSourceSwitches() async throws {
         let (mac, phone, storage) = try pair()
         let offer = try sample()

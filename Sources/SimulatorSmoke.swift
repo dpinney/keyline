@@ -1,20 +1,102 @@
-#if DEBUG && targetEnvironment(simulator) && os(iOS)
+#if targetEnvironment(simulator) && os(iOS)
 import Foundation
-import AppIntents
 import os
+
+// The same two timing boundaries are used in optimized and Debug simulator
+// builds. Only durations are logged. No measurement code ships on a device.
+@MainActor
+enum SimulatorFocus {
+    private static var start: TimeInterval?
+    private static var attempt: TimeInterval?
+    private(set) static var launchMilliseconds: Double?
+
+    static func appStarted() { start = ProcessInfo.processInfo.systemUptime }
+
+    static func willFocus() {
+        if start != nil, attempt == nil { attempt = ProcessInfo.processInfo.systemUptime }
+    }
+
+    static func didFocus() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let start, let attempt {
+            let elapsed = (now - start) * 1000
+            launchMilliseconds = elapsed
+            self.start = nil
+            let log = Logger(subsystem: "org.pinney.keyline", category: "SearchFocus")
+            let message = String(format: "First focus %.1f ms, field ready %.1f ms, responder %.1f ms",
+                                 elapsed, (attempt - start) * 1000, (now - attempt) * 1000)
+            log.notice("\(message, privacy: .public)")
+        }
+        #if DEBUG
+        SimulatorSmoke.focused(at: now)
+        #endif
+    }
+}
+#endif
+
+#if DEBUG && targetEnvironment(simulator) && os(iOS)
+import AppIntents
+import Contacts
+import EventKit
 import QuickLook
+import UIKit
 
 /// Invoked only on a disposable CI simulator. It exercises the real model,
 /// bookmark storage, coordinated reads and UIKit's Quick Look file support.
 @MainActor
 enum SimulatorSmoke {
+    private static var focusStart: TimeInterval?
+    private static var readyMilliseconds: Double?
+
+    static func focused(at now: TimeInterval) {
+        guard let focusStart else { return }
+        readyMilliseconds = (now - focusStart) * 1000
+        self.focusStart = nil
+    }
+
     private struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
+    // The smoke script creates and later deletes this named simulator. Never
+    // add fixtures to a developer's regular simulator or a signed phone build.
+    static func preparePlanning(_ model: LauncherModel) async {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-large-Debug-") == true,
+              CNContactStore.authorizationStatus(for: .contacts) == .authorized,
+              EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+              EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            model.smokeStatus = "Disposable simulator grants missing"
+            return
+        }
+        do {
+            let contact = CNMutableContact()
+            contact.givenName = "Alpine Wren"
+            contact.emailAddresses = [
+                CNLabeledValue(label: CNLabelWork, value: "work@example.invalid" as NSString),
+                CNLabeledValue(label: CNLabelHome, value: "home@example.invalid" as NSString)
+            ]
+            let request = CNSaveRequest()
+            request.add(contact, toContainerWithIdentifier: nil)
+            try CNContactStore().execute(request)
+            await model.reloadContacts()
+            let username = "fixture@example.invalid"
+            let header = IMAPHeader(Data("Subject: Review solar proofs\r\nMessage-ID: <solar@example.invalid>\r\n\r\n".utf8))
+            let mail = header.searchItem(accountID: MailSource.accountID(for: username), uidValidity: 7, uid: 2)
+            await model.applyMail(MailSnapshot(username: username, items: [mail], updatedAt: Date(),
+                                               credentialsPersisted: false))
+            model.launchSearch("alpine wren")
+            try await waitUntil { model.selected?.source == .contacts }
+            model.smokeStatus = "Planning"
+        } catch {
+            model.smokeStatus = error.localizedDescription
+        }
+    }
+
     static func run(_ model: LauncherModel) async {
         do {
+            try await waitUntil { SimulatorFocus.launchMilliseconds != nil }
             // Exercise the iPhone action and both scopes without opening any shortcut.
             let importer = AddKeylineShortcutNames()
             importer.names = ["Quasar Planner ☀️", "Quasar Planner ☀️"]
@@ -113,10 +195,12 @@ enum SimulatorSmoke {
             }
             for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
             guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
+            guard await model.addShortcutNames("1THT") == 1 else { throw Failure(message: "1THT setup") }
             // Check the real Send To menu without running the user's shortcut.
             guard model.beginSend() else { throw Failure(message: "Send To unavailable") }
+            model.editorText = "1tht"
             try await waitUntil { !model.navigationLoading }
-            model.query = "1tht"
+            guard model.query == "1tht" else { throw Failure(message: "Tab swallowed early typing") }
             guard model.sendTitle == row.title, model.selected?.id == "send:1tht",
                   model.cancelSend(), model.query == "ar", model.selected?.id == row.id else {
                 throw Failure(message: "1THT selection or cancellation")
@@ -137,8 +221,14 @@ enum SimulatorSmoke {
             guard model.enterFolder() else { throw Failure(message: "Browse before App Intent") }
             try await waitUntil { !model.navigationLoading }
             let previousLaunch = model.launchRequest
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                            to: nil, from: nil, for: nil)
+            readyMilliseconds = nil
+            focusStart = ProcessInfo.processInfo.systemUptime
             _ = try await SearchKeyline().perform()
-            try await waitUntil { model.launchRequest > previousLaunch }
+            try await waitUntil { model.launchRequest > previousLaunch && readyMilliseconds != nil }
+            model.smokeTiming = String(format: "app init %.1f ms, warm App Intent %.1f ms",
+                                       SimulatorFocus.launchMilliseconds ?? -1, readyMilliseconds ?? -1)
             guard model.isGlobalSearch, !model.canGoBack, model.source == nil, model.query.isEmpty,
                   !model.searchesFullText, !model.fullTextSearching else {
                 throw Failure(message: "Open Keyline Search left the previous scope active")
@@ -189,6 +279,9 @@ enum SimulatorSmoke {
             model.source = .files
             model.smokeStatus = "PASS"
         } catch {
+            // The diagnostic lives in the launcher header, which is hidden
+            // inside a destination. Unwind before reporting a failed step.
+            model.launchSearch()
             model.smokeStatus = error.localizedDescription
         }
     }
@@ -209,22 +302,57 @@ enum SimulatorSmoke {
             .init(title: "Boston Atlas", url: "https://atlas.example/map", folders: ["Favorites"])
         ])
         let offer = DeviceOffer(revision: 1, bookmarks: bookmarks, history: [],
-                                shortcuts: [.init(id: UUID(), name: "Harbor Planner")])
+                                shortcuts: [.init(id: UUID(), name: "Harbor Planner", tabInput: ShortcutInput.text.rawValue)])
         var learning = SearchUsage()
         learning.setPreferred(bookmarks[0], for: "geog")
+        learning.setFavorite(true, for: bookmarks[0])
         let published = await desktop.refresh(offer: offer, options: .init(), usage: learning)
         guard published.notice == nil else { throw Failure(message: "Publishing shared index") }
+        try await desktop.sendHandoff(bookmarks[0], options: .init())
         await model.pairDevices(folder: root, code: key)
         guard model.pairing.bookmarks == 1, model.pairing.shortcuts == 1,
               let restored = try SyncFolder.restore(), try restored.readCache("index") != nil
         else { throw Failure(message: model.pairing.notice ?? "Pairing device") }
+        try await waitUntil { model.incomingItem?.id == bookmarks[0].id }
+        guard model.isFavorite(bookmarks[0]) else { throw Failure(message: "Shared favorite") }
+        model.revealHandoff()
+        guard model.incomingItem == nil, model.selected?.id == bookmarks[0].id,
+              model.source == .bookmark, model.query == bookmarks[0].title else {
+            throw Failure(message: "Receiving a handoff")
+        }
+        model.reset()
         model.query = "geog"
         guard model.selected?.id == bookmarks[0].id else { throw Failure(message: "Shared abbreviation") }
+        guard model.beginSend() else { throw Failure(message: "Bookmark destinations") }
+        try await waitUntil { !model.navigationLoading }
+        model.query = "harbor"
+        guard model.selected?.title == "Harbor Planner" else { throw Failure(message: "Direct Shortcut destination") }
+        model.query = "shortcuts"
+        guard let group = model.selected, group.id == "send:shortcuts", model.advanceDestination(group) else {
+            throw Failure(message: "Nested Shortcuts")
+        }
+        model.editorText = "hp"
+        try await waitUntil { !model.navigationLoading }
+        guard let shortcut = model.selected, shortcut.title == "Harbor Planner", model.hasNextStep(shortcut),
+              model.advanceDestination(shortcut) else { throw Failure(message: "Shortcut input formats") }
+        model.editorText = "link only"
+        try await waitUntil { !model.navigationLoading }
+        guard model.selected?.id == "send:link", model.goBack(), model.query == "hp",
+              model.selected == shortcut, model.goBack(), model.query == "shortcuts",
+              model.selected == group else { throw Failure(message: "Nested destination state") }
+        model.query = "continue"
+        guard let target = model.selected, target.id == "send:peer", model.activateNavigationItem(target)
+        else { throw Failure(message: "Continue on Mac") }
+        try await waitUntil { !model.navigationLoading }
+        guard model.query == "geog", model.selected?.id == bookmarks[0].id,
+              model.actionError == nil else { throw Failure(message: "Restoring the source after a handoff") }
         model.prefer(bookmarks[0], abbreviation: "myatlas")
         await model.refreshPairing(immediate: true)
         try await waitUntil { !model.pairing.busy }
         let synced = await desktop.refresh(offer: offer, options: .init(), usage: learning)
-        guard synced.learning?.preferredID(for: "myatlas") == bookmarks[0].id else {
+        let desktopIndex = SearchIndex(items: bookmarks)
+        guard synced.handoff?.resolve(in: desktopIndex, options: .init())?.id == bookmarks[0].id,
+              synced.learning?.preferredID(for: "myatlas") == bookmarks[0].id else {
             throw Failure(message: "Publishing iPhone abbreviation")
         }
         model.source = .shortcuts
@@ -283,6 +411,11 @@ enum SimulatorSmoke {
         model.query = "old account"
         await model.applyMail(MailSnapshot(username: username, items: [item], updatedAt: Date(), credentialsPersisted: false))
         guard model.selected == item, model.mailAvailable(item) else { throw Failure(message: "Mail fixture") }
+        guard model.beginSend() else { throw Failure(message: "Mail destinations") }
+        try await waitUntil { !model.navigationLoading }
+        model.query = "task"
+        guard model.selected?.id == "send:reminder", model.cancelSend(),
+              model.selected == item, model.query == "old account" else { throw Failure(message: "Mail to reminder") }
         // No account is saved on this disposable simulator.
         await model.refreshMail(force: true)
         guard model.mailUsername == nil, model.mailCount == 0, model.results.isEmpty, !model.mailAvailable(item) else {
@@ -305,8 +438,9 @@ enum SimulatorSmoke {
             guard model.beginSend(row) else { throw Failure(message: "Send To copy did not start") }
             try await waitUntil { !model.navigationLoading }
             guard model.results.contains(grant), model.enterFolder(grant) else { throw Failure(message: "Copy root") }
+            model.editorText = "nest"
             try await waitUntil { !model.navigationLoading }
-            guard let folder = model.results.first(where: { $0.title == child.lastPathComponent }),
+            guard model.query == "nest", let folder = model.results.first(where: { $0.title == child.lastPathComponent }),
                   model.enterFolder(folder) else { throw Failure(message: "Copy folder") }
             try await waitUntil { !model.navigationLoading }
             guard let copy = model.selected, copy.title == "Copy here", model.activateNavigationItem(copy) else {

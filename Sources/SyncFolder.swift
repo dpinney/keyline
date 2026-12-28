@@ -32,6 +32,17 @@ struct SyncFolder: Sendable {
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
+    static func isPairingCode(_ text: String) -> Bool { decodedCode(text) != nil }
+
+    private static func decodedCode(_ key: String) -> Data? {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.utf8.count == 43,
+              let secret = Data(base64Encoded: trimmed.replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/") + "="),
+              secret.count == 32, encode(secret) == trimmed else { return nil }
+        return secret
+    }
+
     static func connect(url: URL, key: String, createIfMissing: Bool = true) throws -> SyncFolder {
         try pairFolder(url, key: key, create: createIfMissing, cache: nil, persist: save)
     }
@@ -44,11 +55,7 @@ struct SyncFolder: Sendable {
 
     private static func pairFolder(_ root: URL, key: String, create: Bool, cache: URL?,
                                    persist: (Pair) throws -> Void) throws -> SyncFolder {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.utf8.count == 43,
-              let secret = Data(base64Encoded: trimmed.replacingOccurrences(of: "-", with: "+")
-                .replacingOccurrences(of: "_", with: "/") + "="),
-              secret.count == 32, encode(secret) == trimmed else { throw Failure.invalidCode }
+        guard let secret = decodedCode(key) else { throw Failure.invalidCode }
         guard root.isFileURL else { throw Failure.folder }
         let access = root.startAccessingSecurityScopedResource()
         defer { if access { root.stopAccessingSecurityScopedResource() } }
@@ -80,7 +87,47 @@ struct SyncFolder: Sendable {
         return id
     }
 
-    func read(_ name: String) throws -> Data? { try fetch(name, local: false) }
+    struct IndexRevision: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let bytes: off_t
+        let modified: time_t
+        let modifiedNanos: Int
+        let changed: time_t
+        let changedNanos: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            bytes = info.st_size
+            modified = info.st_mtimespec.tv_sec
+            modifiedNanos = info.st_mtimespec.tv_nsec
+            changed = info.st_ctimespec.tv_sec
+            changedNanos = info.st_ctimespec.tv_nsec
+        }
+    }
+
+    enum IndexRead: Sendable {
+        case unchanged, missing, updated(Data, IndexRevision?)
+    }
+
+    // Large shared indexes rarely change. Check the pairing as usual and
+    // avoid reading the file when we still have the last verified version.
+    // A manual refresh always calls this with nil.
+    func readIndex(ifChangedSince previous: IndexRevision?) throws -> IndexRead {
+        let filename = try file("index")
+        return try access(local: false) { directory in
+            let stamp = try directory.metadata(filename).map(IndexRevision.init)
+            if let stamp, stamp == previous { return .unchanged }
+            guard let bytes = try load(filename, from: directory, local: false, maximum: Self.maximumBytes)
+            else { return .missing }
+            return .updated(bytes, stamp)
+        }
+    }
+
+    func read(_ name: String, maximum: Int = SyncFolder.maximumBytes) throws -> Data? {
+        try fetch(name, local: false, maximum: maximum)
+    }
     func write(_ data: Data, named name: String) throws { try put(data, name: name, local: false) }
     func readCache(_ name: String) throws -> Data? { try fetch(name, local: true) }
     func writeCache(_ data: Data, named name: String) throws { try put(data, name: name, local: true) }
@@ -103,10 +150,14 @@ struct SyncFolder: Sendable {
         pair.id.uuidString + (local ? "/cache/" : "/shared/") + filename
     }
 
-    private func fetch(_ name: String, local: Bool) throws -> Data? {
+    private func fetch(_ name: String, local: Bool, maximum: Int = SyncFolder.maximumBytes) throws -> Data? {
         let filename = try file(name)
-        let bytes = try access(local: local) { try $0.read(filename, maximum: Self.maximumBytes + 28) }
-        guard let bytes else { return nil }
+        return try access(local: local) { try load(filename, from: $0, local: local, maximum: maximum) }
+    }
+
+    private func load(_ filename: String, from directory: Directory, local: Bool, maximum: Int) throws -> Data? {
+        let limit = min(max(0, maximum), Self.maximumBytes)
+        guard let bytes = try directory.read(filename, maximum: limit + 28) else { return nil }
         return try Self.unseal(bytes, secret: pair.secret, context: context(filename, local: local))
     }
 
@@ -265,14 +316,18 @@ struct SyncFolder: Sendable {
             }
         }
 
-        private func exists(_ name: String) throws -> Bool {
+        func metadata(_ name: String) throws -> stat? {
             var info = stat()
             guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
-                if errno == ENOENT { return false }
+                if errno == ENOENT { return nil }
                 throw Failure.folder
             }
             guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_nlink == 1 else { throw Failure.folder }
-            return true
+            return info
+        }
+
+        private func exists(_ name: String) throws -> Bool {
+            try metadata(name) != nil
         }
 
         func read(_ name: String, maximum: Int) throws -> Data? {

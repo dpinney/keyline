@@ -91,14 +91,18 @@ struct LauncherView: View {
     }
 
     private var showFileSetup: Bool {
-        guard !model.hasFileGrants else { return false }
+        // Don't flash the first-run card before restoring a returning user's grants.
+        if model.initialLoad && model.source == nil && model.isGlobalSearch { return false }
+        guard !model.hasFileGrants, model.incomingItem == nil || model.source != nil else { return false }
         if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
-        #if os(iOS)
-        return model.isGlobalSearch && ((model.source == .files && model.results.isEmpty) ||
-            (model.source == nil && !model.hasQuery && model.account == nil))
-        #else
-        return false
+        if model.source == nil, let first = model.results.first,
+           model.isFavorite(first) || model.isRecent(first) { return false }
+        guard model.isGlobalSearch else { return false }
+        #if os(macOS)
+        if model.platformExtras && model.spotlightScope != .off { return false }
         #endif
+        return (model.source == .files && model.results.isEmpty) ||
+            (model.source == nil && !model.hasQuery && model.account == nil)
     }
 
     private var showDriveSetup: Bool {
@@ -125,11 +129,22 @@ struct LauncherView: View {
 
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
-            if !compact { header }
+            if model.sendTitle != nil || model.preparingDestinations { navigationBar }
+            else if !compact { header }
             search
-            if model.isGlobalSearch { sourcePicker } else { navigationBar }
-            resultList
-            footer
+            // Mount the native field first. Tabs, menus and scrolling results
+            // can be laid out when source restoration starts on the next pass.
+            if model.ready {
+                if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
+                else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
+                if model.preparingDestinations {
+                    ProgressView("Finding destinations…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else { resultList }
+                controls
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, spacing)
@@ -162,7 +177,19 @@ struct LauncherView: View {
     }
 
     var body: some View {
-        launcher
+        #if os(iOS)
+        // Keep the text field mounted while installing the document picker,
+        // Quick Look and sheets after the initial settings read.
+        launcher.background {
+            if model.ready { presentations(Color.clear) }
+        }
+        #else
+        presentations(launcher)
+        #endif
+    }
+
+    private func presentations<Content: View>(_ content: Content) -> some View {
+        content
         .fileImporter(isPresented: $pickingFiles,
                       allowedContentTypes: fileChoice == .documents ? [.data, .package] : [.folder],
                       allowsMultipleSelection: fileChoice == .documents, onCompletion: handleSelection)
@@ -173,6 +200,10 @@ struct LauncherView: View {
             #if os(iOS)
             recordCard = nil
             #endif
+        }
+        .sheet(item: $model.planDraft, onDismiss: model.planDismissed) { draft in
+            PlanEditor(draft: draft, saved: model.didCreatePlan)
+                .tint(accent)
         }
         .sheet(item: $settingsRequest, onDismiss: model.refocus) { request in
             #if os(macOS)
@@ -279,54 +310,61 @@ struct LauncherView: View {
                 .accessibilityAddTraits(.isHeader)
                 #if DEBUG && targetEnvironment(simulator) && os(iOS)
                 .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
+                .accessibilityValue(model.smokeTiming)
                 #endif
             Spacer()
-            if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
-            }
-            if model.sendTitle == nil {
-                Menu {
-                    sourceActions
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                #if os(macOS)
-                .menuStyle(.borderlessButton)
-                #endif
-                .fixedSize()
-                .accessibilityLabel("Add or refresh files")
-                .help("Add or refresh files")
-                Button {
-                    cancelPending()
-                    model.toggleBrowse()
-                } label: {
-                    Image(systemName: model.browsing ? "magnifyingglass" : "folder")
-                        .font(.system(size: 17))
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.browsing ? accent : .secondary)
-                #if os(iOS)
-                .keyboardShortcut("b", modifiers: .command)
-                #endif
-                .help(model.browsing ? "Back to search" : "Browse folders")
-                .accessibilityLabel(model.browsing ? "Back to search" : "Browse folders")
-            }
-            Button {
-                settings()
+            if model.ready { headerControls }
+        }
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var headerControls: some View {
+        if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
+        }
+        if model.sendTitle == nil {
+            Menu {
+                sourceActions
             } label: {
-                Image(systemName: "gearshape")
+                Image(systemName: "plus").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .fixedSize()
+            .accessibilityLabel("Add or refresh files")
+            .help("Add or refresh files")
+            Button {
+                cancelPending()
+                model.toggleBrowse()
+            } label: {
+                Image(systemName: model.browsing ? "magnifyingglass" : "folder")
                     .font(.system(size: 17))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .keyboardShortcut(",", modifiers: .command)
-            .help("Sources and settings")
-            .accessibilityLabel("Sources and settings")
+            .foregroundStyle(model.browsing ? accent : .secondary)
+            #if os(iOS)
+            .keyboardShortcut("b", modifiers: .command)
+            #endif
+            .help(model.browsing ? "Back to search" : "Browse folders")
+            .accessibilityLabel(model.browsing ? "Back to search" : "Browse folders")
         }
+        Button {
+            settings()
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 17))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .keyboardShortcut(",", modifiers: .command)
+        .help("Sources and settings")
+        .accessibilityLabel("Sources and settings")
     }
 
     private var search: some View {
@@ -336,10 +374,10 @@ struct LauncherView: View {
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
             LauncherSearchField(
-                text: Binding(get: { model.query }, set: { text in
-                    if text != model.query {
+                text: Binding(get: { model.editorText }, set: { text in
+                    if text != model.editorText {
                         cancelPending()
-                        model.query = text
+                        model.editorText = text
                     }
                 }),
                 placeholder: model.searchPlaceholder,
@@ -354,11 +392,11 @@ struct LauncherView: View {
                 preview: { _ = request(.preview) }
             )
             .fixedSize(horizontal: false, vertical: true)
-            .frame(minWidth: 44, minHeight: 40)
-            if !model.query.isEmpty {
+            .frame(minWidth: 44, minHeight: 44)
+            if !model.editorText.isEmpty {
                 Button {
                     cancelPending()
-                    model.query = ""
+                    model.editorText = ""
                     model.refocus()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -368,7 +406,7 @@ struct LauncherView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
-            if model.isGlobalSearch {
+            if model.ready && model.isGlobalSearch && !model.preparingDestinations {
                 Button(action: model.toggleFullText) {
                     HStack(spacing: 4) {
                         if dynamicTypeSize.isAccessibilitySize {
@@ -395,7 +433,7 @@ struct LauncherView: View {
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
                 .help("Include document text and other searchable fields. Drive and Mail search their connected accounts.")
             }
-            if compact {
+            if compact && model.ready {
                 Menu {
                     if model.sendTitle == nil {
                         Button(model.browsing ? "Back to search" : "Browse folders", systemImage: "folder") {
@@ -492,6 +530,69 @@ struct LauncherView: View {
         }
     }
 
+    @ViewBuilder
+    private var controls: some View {
+        #if os(iOS)
+        if !compact && !model.preparingDestinations && !model.results.isEmpty &&
+            (model.hasQuery || model.sendTitle != nil || !showFileSetup) && !dynamicTypeSize.isAccessibilitySize {
+            let single = model.results.count == 1 && model.selected != nil
+            HStack(spacing: 0) {
+                footer
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !single {
+                    stepButton(-1, icon: "chevron.up", label: "Previous result")
+                    stepButton(1, icon: "chevron.down", label: "Next result")
+                }
+                let choosing = model.sendTitle != nil
+                Button {
+                    _ = request(choosing ? .open : .send)
+                } label: {
+                    HStack(spacing: 7) {
+                        if single {
+                            Text(choosing ? "Choose" : "Send To")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Image(systemName: choosing ? "return" : "arrow.right.to.line")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .padding(.horizontal, single ? 13 : 0)
+                    .frame(minWidth: 48, minHeight: 36)
+                    .foregroundStyle(accent)
+                    .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                    .frame(minWidth: 52, minHeight: 44)
+                    .fixedSize()
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choosing ? "Choose destination" : "Tab to destinations")
+                .disabled(model.navigationLoading || model.selected == nil ||
+                          (!choosing && !(model.selected.map(model.canSend) ?? false)))
+            }
+        } else { footer }
+        #else
+        footer
+        #endif
+    }
+
+    #if os(iOS)
+    private func stepButton(_ offset: Int, icon: String, label: String) -> some View {
+        Button {
+            cancelPending()
+            model.move(offset)
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .buttonStyle(.plain)
+        .disabled(model.selectedID != nil &&
+                  model.selectedID == (offset < 0 ? model.results.first?.id : model.results.last?.id))
+    }
+    #endif
+
     private var navigationBar: some View {
         HStack(spacing: 9) {
             Button {
@@ -506,19 +607,31 @@ struct LauncherView: View {
             .foregroundStyle(accent)
             .accessibilityLabel("Back")
             .disabled(!model.canGoBack)
-            if let sendTitle = model.sendTitle {
+            if let sendTitle = model.sendTitle ?? (model.preparingDestinations ? model.selected?.title : nil) {
+                Image(systemName: model.sendIcon ?? "doc")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 32, height: 32)
+                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.isChoosingCopyFolder ? model.browseTitle : "Send To")
-                        .font(.subheadline.weight(.semibold))
                     Text(sendTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Label(model.destinationTitle, systemImage: "arrow.turn.down.right")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(accent)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 2)
+                if model.navigationLoading { ProgressView().controlSize(.small) }
                 Button("Cancel") { _ = model.cancelSend() }
                     .buttonStyle(.plain)
                     .foregroundStyle(accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .fixedSize()
             } else {
                 Text(model.browseTitle)
                     .font(.subheadline.weight(.semibold))
@@ -607,6 +720,9 @@ struct LauncherView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 4) {
+                    if let incoming = model.incomingItem, model.isGlobalSearch, model.source == nil, !model.hasQuery {
+                        handoffRow(incoming).id("handoff")
+                    }
                     if showFileSetup {
                         fileOnboarding.padding(.bottom, 8).id("source-setup")
                     }
@@ -621,17 +737,52 @@ struct LauncherView: View {
             #if os(iOS)
             .refreshable { await model.refreshFileSources() }
             #endif
+            .onChange(of: model.incomingItem?.id) { _, id in
+                if id != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
+                    model.selectedID == model.results.first?.id {
+                    scroll.scrollTo("handoff", anchor: .top)
+                }
+            }
             // A fresh query can keep the same winner, even if the user
             // has scrolled it offscreen. Keep Return's destination visible.
             .onChange(of: scrollTarget) { old, new in
                 let first = model.results.first?.id
-                if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
+                if model.incomingItem != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
+                    (new.id == nil || new.id == first) {
+                    scroll.scrollTo("handoff", anchor: .top)
+                } else if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
                     scroll.scrollTo("source-setup", anchor: .top)
                 } else if let id = new.id ?? first {
                     scroll.scrollTo(id, anchor: old.context != new.context && id == first ? .top : nil)
                 }
             }
         }
+    }
+
+    private func handoffRow(_ item: SearchItem) -> some View {
+        HStack(spacing: 8) {
+            Button(action: model.revealHandoff) {
+                HStack(spacing: 11) {
+                    Image(systemName: "arrow.right.square")
+                        .foregroundStyle(accent)
+                        .frame(width: 35, height: 35)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("From \(model.peerLabel)").font(.caption.weight(.semibold)).foregroundStyle(accent)
+                        Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .accessibilityLabel("Show \(item.title) from \(model.peerLabel)")
+            Button(action: model.dismissHandoff) {
+                Image(systemName: "xmark").foregroundStyle(.secondary).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Dismiss handoff")
+        }
+        .padding(8)
+        .buttonStyle(.plain)
+        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.3)).allowsHitTesting(false))
     }
 
     private func resultTint(_ source: SearchSource) -> Color {
@@ -646,6 +797,8 @@ struct LauncherView: View {
     private func resultRow(_ item: SearchItem) -> some View {
         let selected = model.selectedID == item.id
         let learned = selected && model.learnedTarget == item.id
+        let favorite = model.isGlobalSearch && model.isFavorite(item)
+        let recent = model.isGlobalSearch && !model.hasQuery && !favorite && model.isRecent(item)
         let canSend = model.canSend(item)
         let canEnter = model.canEnterFolder(item)
         let tint = resultTint(item.source)
@@ -674,13 +827,19 @@ struct LauncherView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if favorite || recent {
+                        Image(systemName: favorite ? "star.fill" : "clock")
+                            .font(.caption)
+                            .foregroundStyle(favorite ? accent : .secondary)
+                            .accessibilityHidden(true)
+                    }
                     if learned {
                         Image(systemName: "pin.fill")
                             .font(.caption)
                             .foregroundStyle(accent)
                             .accessibilityHidden(true)
                     }
-                    if canEnter {
+                    if canEnter || model.hasNextStep(item) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(accent)
@@ -695,7 +854,8 @@ struct LauncherView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(item.title)
-            .accessibilityValue(learned ? detail + ", learned abbreviation" : detail)
+            .accessibilityValue(detail + (favorite ? ", favorite" : recent ? ", recent" : "")
+                                + (learned ? ", learned abbreviation" : ""))
             #if os(iOS)
             if model.sendTitle == nil && !item.isFolder && item.source != .apps &&
                 (!dynamicTypeSize.isAccessibilitySize || selected) {
@@ -739,12 +899,37 @@ struct LauncherView: View {
                 }
                 if let name = item.shortcutName, let editor = ShortcutCatalog.editorURL(for: name) {
                     Link("Show in Shortcuts", destination: editor)
+                    if name.lowercased() == "1tht" {
+                        Toggle("Use 1THT for links", isOn: Binding(
+                            get: { model.shortcutInput(for: name) == .text },
+                            set: { model.setShortcutInput($0 ? .text : .off, for: name) }
+                        ))
+                    } else {
+                        Menu("Input from Tab", systemImage: "arrow.right.to.line") {
+                            ForEach(ShortcutInput.allCases, id: \.rawValue) { policy in
+                                Button {
+                                    model.setShortcutInput(policy, for: name)
+                                } label: {
+                                    if model.shortcutInput(for: name) == policy {
+                                        Label(policy.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(policy.label)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 if canEnter {
                     Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
                 }
             }
             if model.isGlobalSearch {
+                Button(favorite ? "Remove from Favorites" : "Add to Favorites",
+                       systemImage: favorite ? "star.slash" : "star") {
+                    cancelPending()
+                    model.toggleFavorite(item)
+                }
                 if model.learnedTarget == item.id {
                     Button("Forget abbreviation", systemImage: "pin.slash") { forgetAbbreviation() }
                 } else if model.hasQuery {
@@ -780,7 +965,7 @@ struct LauncherView: View {
             if model.liveSafariBookmarks {
                 Text(model.bookmarkIssue?.localizedDescription ?? "Save a bookmark in Safari to find it here.")
                     .foregroundStyle(.secondary)
-            } else {
+            } else if model.platformExtras {
                 Text("Include bookmarks and Favorites from this Mac.").foregroundStyle(.secondary)
                 Button("Search live Safari bookmarks") {
                     Task { await model.setLiveSafariBookmarks(true) }
@@ -807,10 +992,10 @@ struct LauncherView: View {
                     .font(.headline)
             } else if model.source == .files && !model.hasQuery {
                 #if os(macOS)
-                Text("Search this Mac").font(.headline)
-                Text(model.spotlightScope == .off
-                     ? "Spotlight is off. Search indexed titles or add a folder."
-                     : "Search by name or initials. Add a folder to include files Spotlight misses.")
+                Text("Search Files").font(.headline)
+                Text(model.platformExtras && model.spotlightScope != .off
+                     ? "Search by name or initials. Add a folder to include files Spotlight misses."
+                     : "Choose the same iCloud Drive folder on both devices to search its files.")
                     .foregroundStyle(.secondary)
                 #else
                 if model.folderBusy {
@@ -831,7 +1016,7 @@ struct LauncherView: View {
                         Text(message).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("Enable Safari history search").font(.headline)
+                    Text(model.platformExtras ? "Enable Safari history search" : "Import Safari history").font(.headline)
                 }
                 #else
                 Text("Import Safari history").font(.headline)
@@ -843,7 +1028,7 @@ struct LauncherView: View {
             } else if model.source == .calendar {
                 if model.calendarAccess != .fullAccess {
                     Text("Search Calendar").font(.headline)
-                    Text("Keyline needs Full Access to read event titles. It never edits your events.")
+                    Text("Allow access to search events. New events are saved only when you choose Create.")
                         .foregroundStyle(.secondary)
                     CalendarControls(model: model).launcherPrimaryButton()
                 } else if model.calendarBusy {
@@ -866,7 +1051,9 @@ struct LauncherView: View {
             } else if model.source == .shortcuts && model.shortcutCount == 0 {
                 Text("Search Apple Shortcuts").font(.headline)
                 #if os(macOS)
-                if model.shortcutBusy {
+                if !model.platformExtras {
+                    Text("Add the names of shortcuts you use on both devices.").foregroundStyle(.secondary)
+                } else if model.shortcutBusy {
                     ProgressView("Reading shortcut names…")
                 } else {
                     Text(model.shortcutMessage ?? "Index your shortcuts by name. Return runs the selected shortcut.")
@@ -892,7 +1079,10 @@ struct LauncherView: View {
                     ProgressView("Connecting Google Drive…")
                 } else {
                     #if os(macOS)
-                    if model.folderBusy && model.hasFileGrants {
+                    if !model.platformExtras {
+                        Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
+                            .foregroundStyle(.secondary)
+                    } else if model.folderBusy && model.hasFileGrants {
                         ProgressView("Reading local Drive titles…").controlSize(.small)
                     } else {
                         Text(model.hasQuery ? "No matching local Drive titles" : "Search Google Drive for desktop")
@@ -959,7 +1149,11 @@ struct LauncherView: View {
             } else if model.isChoosingCopyFolder {
                 Text("Choose Copy here to confirm").foregroundStyle(.secondary)
             } else if model.sendTitle != nil {
-                Text("Apps, folders, and share actions").foregroundStyle(.secondary)
+                #if os(iOS)
+                Text(model.destinationHint).foregroundStyle(.secondary)
+                #else
+                Text("Type to filter").foregroundStyle(.secondary)
+                #endif
             } else if model.fullTextSearching {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
             } else if searchingMail {
@@ -1000,11 +1194,16 @@ struct LauncherView: View {
             } else if model.account != nil && model.source == .drive {
                 Text(model.driveCount == 1 ? "1 Drive item" : "\(model.driveCount.formatted()) Drive items")
                     .foregroundStyle(.secondary)
+            } else if model.hasQuery, let position = model.results.firstIndex(where: { $0.id == model.selectedID }) {
+                #if os(iOS)
+                Text(model.results.count == 1 ? "1 result" : "\(position + 1) of \(model.results.count)")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                #endif
             }
             Spacer()
             #if os(macOS)
             if model.sendTitle != nil {
-                Text("↑↓ select  ·  ⏎ choose  ·  esc cancel").foregroundStyle(.secondary)
+                Text("↑↓ select  ·  ← back  ·  ↵ choose  ·  esc cancel").foregroundStyle(.secondary)
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil, let selected = model.selected {
@@ -1024,7 +1223,7 @@ struct LauncherView: View {
         } else {
             Text("Search Mail").font(.headline)
             #if os(macOS)
-            Text(model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
+            Text(!model.platformExtras ? "Connect Fastmail or iCloud Mail to search your messages." : model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
                  ? "Open Mail and let it sync, then refresh the index."
                  : "Search Apple Mail on this Mac or connect Fastmail or iCloud Mail directly."))
                 .foregroundStyle(.secondary)
@@ -1067,9 +1266,6 @@ struct LauncherView: View {
         #if os(macOS)
         if model.source == .mail {
             return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription
-        }
-        if model.spotlightScope == .off && model.source == .files && model.searchesFullText && model.isGlobalSearch {
-            return "Spotlight is off. Searching titles only."
         }
         return model.spotlightStatus
         #else
@@ -1114,7 +1310,7 @@ struct LauncherView: View {
     }
 
     private func request(_ action: SelectionAction) -> Bool {
-        guard previewURL == nil, abbreviationItem == nil else { return false }
+        guard previewURL == nil, abbreviationItem == nil, model.planDraft == nil else { return false }
         // Ignore repeated shortcuts while a document is being prepared.
         if activeOperation != nil { return action == .preview || action == .send }
         // Keyboard actions must never fall through to a temporary first row
@@ -1141,8 +1337,13 @@ struct LauncherView: View {
         switch action {
         case .open: open(item); return true
         case .preview: return preview(item)
-        case .send: cancelPending(); return model.beginSend(item)
-        case .browse: cancelPending(); return model.enterFolder(item)
+        case .send:
+            cancelPending()
+            return model.sendTitle == nil ? model.beginSend(item) : model.advanceDestination(item)
+        case .browse:
+            cancelPending()
+            if model.hasNextStep(item) { return model.advanceDestination(item) }
+            return model.enterFolder(item)
         }
     }
 
