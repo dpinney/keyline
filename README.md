@@ -100,16 +100,20 @@ The pairing code and folder authorization live in Keychain. Shared data and the 
 ## Run
 
 1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
-2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space types a space. Press **Shift+Enter** (⇧Return) for Quick Look on Mac or an iPhone hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to a result or use the Quick Look context menu.
+2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space types a space. Press **Shift+Enter** (⇧Return) for Quick Look on Mac or an iPhone hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to the selected result or touch and hold any result for Quick Look.
 3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
 
 ## Search before indexing finishes
 
-**All** and **Files** search titles on the device. When a file is missing, choose **Drive** under **Search online** to check the same query in Google Drive. For older messages in **All**, choose **Mail** under **Search online**.
+**All** checks titles and subjects on this device first. To look up a missing item once, choose **Drive** or **Mail** under **Search online**. **Files** also offers a Drive lookup. When you select an account filter, the same query stays in the search field.
 
-- **Drive** checks Google after a short pause if the index is incomplete or the title is missing. Google can return candidates that matched document text. Keyline checks their names and shows only title matches in Titles mode. You can open results while the index builds.
-- **Mail** checks older subjects in connected iCloud Mail and Fastmail accounts. **Full Text** includes message contents. Online searches start at two characters.
-- Editing the query or changing filters cancels the old lookup. The saved index remains available offline.
+To have **All** check automatically, turn on **Search online from All** for each account in **Settings → Google Drive** or **Settings → Mail Accounts**. Each switch starts off and applies to that account on this device. The switches stay out of learning exports and Device Sync. Disconnecting the account removes its permission.
+
+- After two or more characters and a half-second pause, **All** can check Google Drive for a missing filename or an incomplete index. It can also check each enabled mail account for a missing subject. A local file or another account’s result does not suppress that lookup.
+- Searches started by links or a handoff stay local until you select a provider or turn on **Full Text**. Clear the field to start a new search.
+- **Google Drive** checks Google when a title is missing or the index is incomplete. Google may return text matches. Keyline verifies the filenames before displaying them in Titles mode.
+- **Mail** checks older subjects across connected iCloud Mail and Fastmail accounts. **Full Text** explicitly includes content from supported sources in the active filter.
+- Changing the search cancels pending requests. Each result appears once when its saved and online identifiers agree. The last saved Drive index remains searchable offline.
 
 ## Search settings
 
@@ -123,7 +127,7 @@ Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its
 
 For the same results on Mac and iPhone, sign in to the same accounts and choose the same cloud folders on each device. Grant access separately on each one. Local files and on-device calendars, lists and contacts are available only where they live. [Device Sync](#pair-your-mac-and-iphone) can share selected indexes and learning.
 
-The filter strip starts with **All** and the Cloud filters. Use the menu at the right to choose a Local filter. It stays visible while selected. **All** still includes both groups.
+Choose **All** below the search field for filters grouped under **Cloud** and **Local**. The current filter replaces **All**. Use the × beside it to search both groups again. Open **…** to browse folders, add files, refresh sources or work with the clipboard. In iPhone landscape, the filter and gear are also in **…**.
 
 - **Files & Folders** searches filenames, including files you pin. A matching name without its extension ranks above partial titles. Keyline shows the same file once across pins, folders and Spotlight. Files with the same name in different folders stay separate.
 - **Mac-Only Sources** adds Spotlight, installed apps, Open With and local Drive discovery. This page also controls local Apple Mail, live Safari and automatic Shortcut indexing. Turning off **Include Mac-only sources** keeps your preferences and manual imports.
@@ -144,9 +148,9 @@ Removing a name from Keyline leaves the original shortcut intact.
 
 ## Assign an abbreviation
 
-Right-click a result on Mac or touch and hold it on iPhone. Choose **Add to Favorites** to keep it near the top of an empty search. Favorites come first, followed by recent opens and frequently used items. The recent list keeps up to 32 distinct items opened in title search.
+Right-click a result on Mac or touch and hold it on iPhone. Choose **Add to Favorites** to keep it near the top of an empty search. An empty **All** search shows available favorites first, then recent opens, then other matches learned from title searches in All. The recent list keeps up to 32 distinct items opened in title search. Type to search everything or choose a filter to browse its index.
 
-Choose **Assign abbreviation…** in title search and enter a shortcut such as `qp`. The letters can be unrelated to the title. Use **All** for a shortcut across sources, or assign one in a specific tab to override it there. **Use for this abbreviation** assigns the current query.
+Choose **Assign abbreviation…** in title search and enter a shortcut such as `qp`. The letters can be unrelated to the title. Use **All** for a shortcut across sources, or assign one in a specific filter to override it there. **Use for this abbreviation** assigns the current query.
 
 For automatic matches, opening a different result three consecutive times with the same title query retrains the abbreviation during that session. Explicit assignments stay in place. Four-letter words also tolerate one adjacent swap.
 
@@ -216,7 +220,7 @@ Use the Contacts and Reminders filters or **Settings → Apple Sources** to gran
 
 1. In [Fastmail’s API token settings](https://app.fastmail.com/settings/security/tokens), create a **JMAP** token with **Read-only access**. Leave the write and submission scopes off. [Fastmail’s token guide](https://www.fastmail.help/hc/en-us/articles/5254602856719-API-tokens) describes eligible plans.
 2. In Keyline open **Settings → Mail Accounts → Connect Fastmail…** and paste the token. Keyline checks the session and mail access before saving it in this device’s Keychain. Connect each device separately. Use a different token per device if you want to revoke access independently.
-3. **All** searches up to 1,000 recent subjects across folders from memory. **Mail** also searches older subjects on Fastmail after two characters. Turn on **Full Text** in All or Mail to search message content online. Server searches return up to 60 matches. Only headers are fetched. Opening an older saved match can retrieve it by ID without sending your abbreviation.
+3. **All** searches up to 1,000 recent subjects across folders from memory. **Mail** also searches older subjects on Fastmail after two characters. Turn on **Search online from All** for Fastmail if you want the same fallback when a subject is missing in **All**. Turn on **Full Text** in All or Mail to search message content online. Server searches return up to 60 matches. Only headers are fetched. Opening an older saved match can retrieve it by ID without sending your abbreviation.
 4. Return opens the Fastmail message link. You may need to sign in to Fastmail in your browser. The context menu also offers **Open in Apple Mail** for messages with a usable Message-ID. Duplicate mail results with a matching Message-ID keep the higher-ranked copy.
 
 The header index refreshes on launch, on return and roughly every five minutes while active. **Refresh Fastmail** checks immediately. **Disconnect Fastmail** clears the local token and index. To revoke the token, remove it in Fastmail.
@@ -281,7 +285,7 @@ The first page of titles is searchable while the index builds. A completed index
 
 ## Other sources and learning
 
-- **Calendar** stays available even before granting access or when no events match. Choose the filter or the **All search filters** menu, then **Allow Calendar access**. Keyline indexes the past 90 days and the next year from accounts already in Apple Calendar. Shift+Enter previews the event’s metadata.
+- **Calendar** stays available even before granting access or when no events match. Choose **All → Calendar**, then **Allow Calendar access**. Keyline indexes the past 90 days and the next year from accounts already in Apple Calendar. Shift+Enter previews the event’s metadata.
 - **Files** indexes up to 25,000 entries per chosen folder in shared search. It skips hidden files and requests metadata only. A cached title can remain searchable if a provider is temporarily offline. Open, Quick Look and sharing may require downloading the selected document. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
 - **Learning** is local until you [pair your devices](#pair-your-mac-and-iphone) or enable sync. For a manual transfer, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. For the separate, optional Apple key-value sync backend in a custom build, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
 - **iPhone invocation** uses Shortcuts or the app icon. macOS has system-wide hotkeys.
