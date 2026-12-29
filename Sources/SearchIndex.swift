@@ -179,7 +179,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
-        guard let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
+        guard !preferences.isEmpty, let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
         // Before filename-only Spotlight, opening a body hit could train a
         // shortcut that restored it indefinitely. Keep deliberate aliases.
         if fullText, let saved = preferences[Self.fullTextKeyPrefix + key], saved.hasTarget {
@@ -372,12 +372,13 @@ struct SearchUsage: Codable, Equatable, Sendable {
 }
 
 struct SearchIndex: Sendable {
-    private struct Entry: Sendable {
+    // Provider and combined indexes share immutable entries. Sorting or
+    // refreshing a source only moves references.
+    private final class Entry: Sendable {
         let item: SearchItem
         let sortTitle: String
         let wordOffsets: [Int]
         let compact: [UInt32]
-        let initials: [UInt32]
         let titleMask: UInt64
         let keywords: [[UInt32]]?
         let shortcutLauncher: Bool
@@ -401,7 +402,6 @@ struct SearchIndex: Sendable {
             }
             wordOffsets = offsets
             compact = letters
-            initials = offsets.map { letters[$0] }
             titleMask = SearchText.mask(of: letters)
             keywords = item.keywords?.compactMap { field in
                 let value = SearchText.scalars(SearchText.words(field).joined())
@@ -429,7 +429,7 @@ struct SearchIndex: Sendable {
             return 0
         }
 
-        func precedes(_ other: Self) -> Bool {
+        func precedes(_ other: Entry) -> Bool {
             if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
             // Prefer the later arrival when several messages share a subject.
             if let lhs = item.mailRowID, let rhs = other.item.mailRowID, lhs != rhs { return lhs > rhs }
@@ -555,8 +555,8 @@ struct SearchIndex: Sendable {
                         appendOnce(offset, to: &starts[pair, default: []])
                     }
                 }
-                if entry.initials.count >= 2 {
-                    let pair = UInt64(entry.initials[0]) << 32 | UInt64(entry.initials[1])
+                if entry.wordOffsets.count >= 2 {
+                    let pair = UInt64(entry.compact[0]) << 32 | UInt64(entry.compact[entry.wordOffsets[1]])
                     appendOnce(offset, to: &starts[pair, default: []])
                 }
             }
@@ -858,12 +858,14 @@ struct SearchIndex: Sendable {
             return (.strong, 500 - extra)
         }
         if compact.count == 1, let first = compact.first {
-            if entry.initials.contains(first) { return (.strong, 300 - extra) }
+            if entry.wordOffsets.contains(where: { entry.compact[$0] == first }) { return (.strong, 300 - extra) }
             guard let offset = entry.compact.firstIndex(of: first) else { return nil }
             return (.fuzzy, 400 - min(offset, 100) - extra)
         }
-        if compact.count <= entry.initials.count, matchesPrefix(entry.initials, at: 0, compact) {
-            return (.strong, (entry.initials.count == compact.count ? 400 : 350) - extra)
+        // Initials are already present at every word offset.
+        if compact.count <= entry.wordOffsets.count,
+           compact.indices.allSatisfy({ entry.compact[entry.wordOffsets[$0]] == compact[$0] }) {
+            return (.strong, (entry.wordOffsets.count == compact.count ? 400 : 350) - extra)
         }
 
         var nextWord = 0

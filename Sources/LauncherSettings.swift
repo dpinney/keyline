@@ -17,7 +17,6 @@ struct LauncherSettings: View {
     @State private var showingHistory: Bool
     @State private var importType: SettingsImport = .folder
     @State private var showingImporter = false
-    @State private var pairingCode = ""
     @State private var exporting = false
     @State private var confirmingHistoryReset = false
     @State private var learningDocument: LearningDocument?
@@ -40,7 +39,6 @@ struct LauncherSettings: View {
 
     var body: some View {
         settings
-            .onDisappear { pairingCode = "" }
             .fileImporter(isPresented: $showingImporter, allowedContentTypes: importType.contentTypes,
                           allowsMultipleSelection: importType == .documents, onCompletion: receiveImport)
             .fileExporter(isPresented: $exporting, document: learningDocument,
@@ -81,9 +79,6 @@ struct LauncherSettings: View {
             }
         }
         .frame(width: 725, height: 592)
-        .onChange(of: selection) { _, pane in
-            if pane != .sync { pairingCode = "" }
-        }
     }
     #else
     private var settings: some View {
@@ -99,9 +94,6 @@ struct LauncherSettings: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { done }
                 }
-        }
-        .onChange(of: path) { _, pages in
-            if pages.last != .sync { pairingCode = "" }
         }
     }
 
@@ -161,12 +153,8 @@ struct LauncherSettings: View {
 
     private func summary(_ pane: SettingsPane) -> String {
         switch pane {
-        case .files:
-            model.hasFileGrants ? "\(model.folderRoots.count) folders · \(model.pinnedFiles.count) pinned"
-                : "iCloud Drive and selected files"
-        case .mail:
-            model.mailUsername == nil && model.fastmail.username == nil
-                ? "Fastmail and iCloud Mail" : "\((model.mailCount + model.fastmail.count).formatted()) messages"
+        case .files: fileSummary
+        case .mail: mailSummary
         case .personal:
             "Manage access on this device"
         case .sync:
@@ -177,14 +165,39 @@ struct LauncherSettings: View {
         case .safari: "Bookmarks and browsing history"
         case .shortcuts: "Add shortcuts by name"
         case .apps: "Custom links and shortcuts"
-        case .general: "Suggestions and learning"
         #if os(macOS)
-        case .device: model.platformExtras ? "On · Spotlight, Mail and more" : "Off · Spotlight, Mail and more"
+        case .device: model.platformExtras ? "On · Spotlight and local apps" : "Off · Spotlight and local apps"
+        case .general: "Hotkey, suggestions and learning"
         case .updates: "Version and automatic updates"
         #else
         case .device: "Google Maps and Chrome"
+        case .general: "Suggestions and learning"
         #endif
         }
+    }
+
+    private var fileSummary: String {
+        let folders = model.folderRoots.count
+        let pins = model.pinnedFiles.count
+        guard folders > 0 else {
+            return pins > 0 ? "\(pins.formatted()) pinned" : "Choose folders or pin files"
+        }
+        let label = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
+        return pins > 0 ? "\(label) · \(pins.formatted()) pinned" : label
+    }
+
+    private var mailSummary: String {
+        guard model.mailUsername != nil || model.fastmail.username != nil else { return "Fastmail and iCloud Mail" }
+        let count = model.mailCount + model.fastmail.count
+        return count == 1 ? "1 message" : "\(count.formatted()) messages"
+    }
+
+    private func show(_ pane: SettingsPane) {
+        #if os(macOS)
+        selection = pane
+        #else
+        path.append(pane)
+        #endif
     }
 
     private func detail(_ pane: SettingsPane) -> some View {
@@ -194,15 +207,11 @@ struct LauncherSettings: View {
             case .personal: PersonalAccessSettings(model: model)
             case .mail: MailAccountSettings(model: model)
             case .sync:
-                DeviceSyncSettings(model: model, pairingCode: $pairingCode) { pick(.deviceFolder) }
-            case .drive: GoogleDriveSettings(model: model)
+                DeviceSyncSettings(model: model, show: show)
+            case .drive: GoogleDriveSettings(model: model) { show(.files) }
             case .safari:
                 SafariImportSettings(model: model, showingHistory: $showingHistory,
-                                     errorMessage: $errorMessage, pick: pick) {
-                    #if os(macOS)
-                    selection = .device
-                    #endif
-                }
+                                     errorMessage: $errorMessage, pick: pick) { show(.device) }
             case .apps: AppLauncherSettings(model: model)
             case .shortcuts: ShortcutSettings(model: model)
             case .general: general
@@ -210,7 +219,7 @@ struct LauncherSettings: View {
             case .updates:
                 if let launcher { UpdateSettings(launcher: launcher) }
             case .device:
-                MacSourceSettings(model: model, addFolder: { pick(.folder) }, manageFolders: { selection = .files })
+                MacSourceSettings(model: model, addFolder: { pick(.folder) }, manageFolders: { show(.files) })
             #else
             case .device: EmptyView() // The iPhone switch is directly in the list.
             #endif
@@ -299,9 +308,6 @@ struct LauncherSettings: View {
             let urls = try result.get()
             guard let url = urls.first else { return }
             switch importType {
-            case .deviceFolder:
-                let code = pairingCode
-                Task { await model.pairDevices(folder: url, code: code) }
             case .documents:
                 Task { await model.addFiles(urls) }
             case .learning:
@@ -326,11 +332,11 @@ struct LauncherSettings: View {
 }
 
 enum SettingsImport {
-    case folder, copyFolder, deviceFolder, documents, learning, bookmarks, safari
+    case folder, copyFolder, documents, learning, bookmarks, safari
 
     var contentTypes: [UTType] {
         switch self {
-        case .folder, .copyFolder, .deviceFolder: [.folder]
+        case .folder, .copyFolder: [.folder]
         case .documents: [.data, .package]
         case .learning: [.json]
         case .bookmarks: [.html, .zip, .propertyList]
@@ -354,7 +360,6 @@ struct LearningDocument: FileDocument {
         FileWrapper(regularFileWithContents: bytes)
     }
 }
-
 
 #if os(macOS)
 @MainActor

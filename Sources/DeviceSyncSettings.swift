@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
@@ -36,8 +37,9 @@ extension DeviceSyncOptions {
 
 struct DeviceSyncSettings: View {
     @ObservedObject var model: LauncherModel
-    @Binding var pairingCode: String
-    let chooseFolder: () -> Void
+    let show: (SettingsPane) -> Void
+    @State private var pairingCode = ""
+    @State private var choosingFolder = false
     @State private var copied = false
     @State private var confirmDisconnect = false
     @State private var reconnecting = false
@@ -97,6 +99,17 @@ struct DeviceSyncSettings: View {
             }
         }
         .disabled(status.busy)
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            do {
+                let folder = try result.get()
+                let code = pairingCode
+                Task { await model.pairDevices(folder: folder, code: code) }
+            } catch CocoaError.userCancelled {
+                return
+            } catch {
+                model.actionError = error.localizedDescription
+            }
+        }
         .onChange(of: status.connected) { _, _ in
             pairingCode = ""
             reconnecting = false
@@ -111,24 +124,23 @@ struct DeviceSyncSettings: View {
         #if os(macOS)
         Section {
             Toggle("Safari bookmarks (\(model.bookmarkCount))", isOn: option(\.bookmarks))
-            if model.platformExtras && model.deviceOptions.bookmarks && !model.liveSafariBookmarks && model.bookmarkCount == 0 {
-                Button("Enable live bookmark search") {
-                    Task { await model.setLiveSafariBookmarks(true) }
-                }
-                .disabled(model.bookmarkBusy)
-            } else if model.deviceOptions.bookmarks, let issue = model.bookmarkIssue {
+            if model.deviceOptions.bookmarks, let issue = model.bookmarkIssue {
                 Text(issue.localizedDescription).foregroundStyle(.secondary).font(.footnote)
             }
             Toggle("Safari history (\(model.safariCount))", isOn: option(\.history))
-            if model.platformExtras && model.deviceOptions.history && !model.liveSafariHistory && model.safariCount == 0 {
-                Button("Enable live history search") {
-                    Task { await model.setLiveSafariHistory(true) }
-                }
-                .disabled(model.safariBusy)
-            } else if model.deviceOptions.history, let issue = model.safariLiveMessage {
+            if model.deviceOptions.history, let issue = model.safariLiveMessage {
                 Text(issue).foregroundStyle(.secondary).font(.footnote)
             }
             Toggle("Shortcuts (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
+            if (model.deviceOptions.bookmarks && model.bookmarkCount == 0) ||
+                (model.deviceOptions.history && model.safariCount == 0) {
+                HStack {
+                    Button("Safari Imports") { show(.safari) }
+                    Button("Mac-Only Sources") { show(.device) }
+                }
+                Text("Import a copy of your Safari data or set up live search on this Mac.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         } header: {
             Text("Send to iPhone")
         } footer: {
@@ -154,7 +166,10 @@ struct DeviceSyncSettings: View {
                 } else {
                     if !here.isEmpty { Text("Set up here: " + here.map(\.rawValue).joined(separator: ", ")) }
                     if !there.isEmpty { Text("Set up on \(model.peerLabel): " + there.map(\.rawValue).joined(separator: ", ")) }
-                    Text("Under Mac & iPhone, check permissions and choose the same folders and accounts.")
+                    if here.contains(.drive) {
+                        Button("Open Google Drive") { show(.drive) }
+                    }
+                    Text("Use the same folders, accounts and permissions on both devices.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -190,13 +205,13 @@ struct DeviceSyncSettings: View {
         if reconnecting { codeField }
         Button("Choose sync folder…", systemImage: "folder.badge.plus") {
             if !reconnecting { pairingCode = "" }
-            chooseFolder()
+            choosingFolder = true
         }
         .disabled(reconnecting && !hasCode)
         #else
         Text("On your Mac, choose Device Sync → Copy pairing code. Paste it here, then select the same folder in iCloud Drive.")
         codeField
-        Button("Choose sync folder…", systemImage: "folder") { chooseFolder() }
+        Button("Choose sync folder…", systemImage: "folder") { choosingFolder = true }
             .disabled(!hasCode)
         #endif
     }
@@ -222,7 +237,7 @@ struct DeviceSyncSettings: View {
                         if let value = values.first {
                             pairingCode = value.trimmingCharacters(in: .whitespacesAndNewlines)
                             #if os(iOS)
-                            if hasCode { chooseFolder() }
+                            if hasCode { choosingFolder = true }
                             #endif
                         }
                     }
