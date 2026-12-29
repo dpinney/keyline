@@ -93,6 +93,22 @@ jobs:
                       """)
                   try FixtureOnly.set("North")
                   FixtureOnly.driver("install")
+                  try? await Task.sleep(for: .milliseconds(800))
+                  let apps = URL(fileURLWithPath: "/Applications", isDirectory: true)
+                  if let files = try? FileManager.default.contentsOfDirectory(atPath: apps.path) {
+                      FixtureOnly.emit("Observation Applications readable \(files.count)")
+                  } else { FixtureOnly.emit("Observation cannot list applications") }
+                  for key in ["APP_DIRECT","APP_NESTED"] {
+                      let guarded = URL(fileURLWithPath: ProcessInfo.processInfo.environment[key]!, isDirectory: true)
+                      let isBundle = Bundle(url: guarded)?.bundleIdentifier != nil
+                      let canRead = FileManager.default.isReadableFile(atPath: guarded.appendingPathComponent("Contents/Info.plist").path)
+                      FixtureOnly.emit("Observation \(key) valid=\(isBundle) plist=\(canRead)")
+                  }
+                  let scanned = await ApplicationSource.items(platformExtras: true)
+                  let directMatches = scanned.filter { $0.title == "Pluvial Shuttle" }
+                  let nestedMatches = scanned.filter { $0.title == "Nested Shuttle" }
+                  FixtureOnly.emit("Observation total=\(scanned.count) direct=\(directMatches.count) nested=\(nestedMatches.count)")
+                  let enabledProbe = !directMatches.isEmpty
                   await model.setLiveSafariBookmarks(true)
                   await model.setLiveSafariHistory(true)
                   await model.refreshShortcuts(force: true)
@@ -103,7 +119,7 @@ jobs:
                           let hits = model.results.filter { interested.contains($0.source) && $0.title.hasPrefix("Pluvial") }
                           let names = hits.map(\.title).sorted()
                           var wanted: [String] = []
-                          if app { wanted.append("Pluvial Shuttle") }
+                          if app && enabledProbe { wanted.append("Pluvial Shuttle") }
                           if let word { wanted += ["Pluvial History " + word, "Pluvial Bookmark " + word, "Pluvial Shortcut " + word] }
                           if names == wanted.sorted(), tick >= 8 {
                               FixtureOnly.emit("pass \(code) with \(names.count) matches")
@@ -119,7 +135,7 @@ jobs:
                   }
                   model.query = "pluv"
                   await expect("North", code: 21)
-                  for source in interested {
+                  for source in interested where enabledProbe || source != .apps {
                       model.source = source
                       try? await Task.sleep(for: .milliseconds(500))
                       guard model.results.count == 1, model.results.first?.source == source else { exit(22) }
@@ -158,6 +174,7 @@ jobs:
                         model.liveFilters.isEmpty, model.bookmarkCount == 0, model.safariCount == 0 else { exit(30) }
                   await model.setPlatformExtras(true)
                   await expect("Return", app: false, code: 31)
+                  guard enabledProbe else { exit(32) }
                   FixtureOnly.emit("Live add, rename, filter, remove, read failure, recovery and opt-out passed.")
               } catch { exit(18) }
               exit(0)
@@ -174,7 +191,11 @@ jobs:
           assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
           app=Path(os.environ['RUNNER_TEMP'])/'UI/Build/Products/Debug/Keyline.app/Contents/MacOS/Keyline'
           with tempfile.TemporaryDirectory(dir="/Applications",prefix="KeylineTest-") as work:
-              bundle=Path(work)/'Pluvial Shuttle.app'
+              bundle=Path(work).with_suffix('.app')
+              nested=Path(work)/'Nested Shuttle.app'
+              assert not bundle.exists() and not nested.exists()
+              os.environ['APP_DIRECT']=str(bundle)
+              os.environ['APP_NESTED']=str(nested)
               off=Path(work)/'Pluvial Shuttle.off'
               signal.alarm(130)
               with subprocess.Popen([str(app)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as process:
@@ -186,14 +207,24 @@ jobs:
                       if text=='install':
                           folder=off/'Contents'
                           (folder/'MacOS').mkdir(parents=True)
-                          shutil.copy('/usr/bin/true',folder/'MacOS/Shuttle')
+                          subprocess.run(['cc','-x','c','-o',str(folder/'MacOS/Shuttle'),'-'],input=b'int main(void){return 0;}',check=True)
                           (folder/'Info.plist').write_bytes(plistlib.dumps({
                              'CFBundleDisplayName':'Pluvial Shuttle','CFBundleName':'Pluvial Shuttle',
                              'CFBundleIdentifier':'org.example.KeylineLivePluvial','CFBundleVersion':'1',
                              'CFBundleExecutable':'Shuttle','CFBundlePackageType':'APPL'}))
+                          other=Path(work)/'Nested.off'
+                          shutil.copytree(off,other)
+                          info=other/'Contents/Info.plist'
+                          d=plistlib.loads(info.read_bytes())
+                          d.update(CFBundleName='Nested Shuttle',CFBundleDisplayName='Nested Shuttle',CFBundleIdentifier='org.example.KeylineNested')
+                          info.write_bytes(plistlib.dumps(d))
                           off.rename(bundle)
+                          other.rename(nested)
+                          for leaf in (bundle,nested):
+                              subprocess.run(['codesign','--force','--sign','-',str(leaf)],check=True,stdout=subprocess.DEVNULL)
                       elif text=='uninstall':
                           bundle.rename(off)
+                          nested.rename(other)
                       elif text.endswith('opt-out passed.'): passed=True
                       else: continue
                       if text in ('install','uninstall'):
