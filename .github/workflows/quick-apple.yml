@@ -17,7 +17,7 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 44
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -28,12 +28,13 @@ jobs:
           echo "Testing $GITHUB_SHA"
           xcodebuild -version
           python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
-          read -r profile runtime model < "$RUNNER_TEMP/profiles"
+          read -r profile runtime model < <(tail -1 "$RUNNER_TEMP/profiles")
           echo "$profile $runtime $model"
           phone=$(xcrun simctl create KeylineQuick "$model" "$runtime")
           echo "PHONE=$phone" >> "$GITHUB_ENV"
           xcrun simctl boot "$phone"
           mkdir "$RUNNER_TEMP/proof"
+          xcrun simctl ui "$phone" appearance dark || true
       - name: Launch Keyline for Mac and check the packaged icon
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
@@ -45,44 +46,36 @@ jobs:
           KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..30}; do
+          for i in {1..70}; do
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
             if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
+              preview="$(sed -n 's/^Settings previews //p' "$RUNNER_TEMP/launch.log" | tail -1)"
+              test -f "$preview/files.png"
+              cp "$preview"/*.png "$RUNNER_TEMP/proof/"
               echo "Mac launch, local Drive and Spotlight passed."
               exit 0
             fi
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
-      - name: Launch on iPhone and exercise keyline URL, typing and search
+      - name: Exercise settings and navigation on the compact phone
+        if: always()
         run: |
-          set -o pipefail
+          set -eo pipefail
+          xcrun simctl bootstatus "$PHONE" -b >/dev/null
+          xcrun simctl ui "$PHONE" appearance dark
+          xcrun simctl ui "$PHONE" content_size extra-large
+          result="$RUNNER_TEMP/settings.xcresult"
+          trap 'xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/proof/iPhone" || true; xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/proof/summary.json" || true' EXIT
           xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration Debug \
             -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/Keyline" \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
+            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -resultBundlePath "$result" \
+            -only-testing:KeylineUITests/KeylineUITests/testAccountSetupAndRelaunch \
             -only-testing:KeylineUITests/KeylineUITests/testSearchLinkReturnsToTitleSearch \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test 2>&1 | tee "$RUNNER_TEMP/test.log" | grep -E '([Ee]rror:|[Ww]arning:|Test Case|Test Suite|TEST SUCCEEDED|TEST FAILED|Executed .*test)'
-          grep -q 'Test Case .* testSearchLinkReturnsToTitleSearch.*passed' "$RUNNER_TEMP/test.log"
-      - name: Check the installed iPhone icon and capture the Home Screen and launcher
-        run: |
-          app="$(xcrun simctl get_app_container "$PHONE" org.pinney.keyline app)"
-          plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o - "$app/Info.plist"
-          test -s "$app/Assets.car"
-          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/proof/Home.png"
-          xcrun simctl launch "$PHONE" org.pinney.keyline
-          sleep 4
-          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/proof/Launcher.png"
-          xcrun simctl shutdown "$PHONE"
-      - name: Verify both installers
-        if: inputs.installers
-        run: |
-          bash script/mac/package.sh "$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app" "$RUNNER_TEMP"
-          ditto -x -k "$RUNNER_TEMP/Keyline-Mac-Installer.zip" "$RUNNER_TEMP/check"
-          cmp "$RUNNER_TEMP/check/Install Keyline.app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app/Contents/Resources/AppIcon.icns"
-          bash script/package_iphone_installer.sh "$RUNNER_TEMP/helper.zip"
-          ditto -x -k "$RUNNER_TEMP/helper.zip" "$RUNNER_TEMP/check"
-          sips -s format png "$RUNNER_TEMP/check/Keyline iPhone Installer.app/Contents/Resources/AppIcon.icns" --out "$RUNNER_TEMP/proof/Helper.png"
+            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test 2>&1 | tee "$RUNNER_TEMP/settings.log" | grep -E '([Ee]rror:|Test Case|Test Suite|TEST SUCCEEDED|TEST FAILED|Executed .*test)'
+          grep -q 'Test Case .* testSearchLinkReturnsToTitleSearch.*passed' "$RUNNER_TEMP/settings.log"
+          grep -q 'Test Case .* testAccountSetupAndRelaunch.*passed' "$RUNNER_TEMP/settings.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

@@ -287,6 +287,9 @@ private struct LauncherLifecycle: ViewModifier {
                 if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
                     if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
                         do {
+                            #if DEBUG
+                            try await LauncherSettings.capture(model)
+                            #endif
                             try await verifySharedLauncher()
                             await model.setPlatformExtras(true)
                             guard model.platformExtras else { return }
