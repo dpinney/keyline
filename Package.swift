@@ -19,13 +19,14 @@ let package = Package(
             path: "Sources",
             exclude: [
                 "PlanEditor.swift",
+                "SharedSourceSettings.swift", "GoogleDriveSettings.swift", "CustomSourceSettings.swift", "MacSourceSettings.swift",
                 "FastmailModel.swift", "FastmailSettings.swift", "DeviceSyncSettings.swift",
                 "PinnedFiles.swift", "SimulatorSmoke.swift", "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
                 "LauncherSearchField.swift", "LauncherSettings.swift", "LauncherView.swift", "MacHotKey.swift",
                 "PlatformHandoff.swift", "MailSource.swift", "LocalTextSearch.swift",
             ],
             sources: [
-                "DeviceHandoff.swift",
+                "SettingsCatalog.swift", "DeviceHandoff.swift",
                 "Destinations.swift",
                 "DestinationHistory.swift",
                 "MacUpdateSchedule.swift",

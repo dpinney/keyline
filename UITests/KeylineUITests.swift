@@ -22,8 +22,8 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(files.isSelected)
         XCTAssertEqual(mode.value as? String, "On")
         app.buttons["Sources and settings"].tap()
-        // From Files, Settings opens directly to Folders & Pins.
-        let back = app.buttons["settings-back"]
+        // The gear in a filtered search still bypasses the settings list.
+        let back = app.navigationBars["Files & Folders"]
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
 
@@ -55,7 +55,19 @@ final class KeylineUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         launchSettings(app)
+        XCTAssertTrue(app.staticTexts["settings-group-shared"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-mail"].exists)
+        XCTAssertTrue(app.buttons["settings-personal"].exists)
+        XCTAssertTrue(app.buttons["settings-sync"].exists)
         capture("Keyline-iPhone-Settings")
+        app.swipeUp()
+        XCTAssertTrue(app.switches["settings-device"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.switches["settings-device"].value as? String, "0")
+        XCTAssertTrue(app.buttons["settings-apps"].exists)
+        XCTAssertTrue(app.buttons["settings-shortcuts"].exists)
+        capture("Keyline-iPhone-Custom")
+        if !app.buttons["settings-files"].isHittable { app.swipeDown() }
+        XCTAssertTrue(app.staticTexts["settings-group-custom"].waitForExistence(timeout: 8))
         tapButton("settings-safari", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Bookmarks")
@@ -63,20 +75,20 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Import Safari history"].waitForExistence(timeout: 8))
         app.segmentedControls.buttons["Bookmarks"].tap()
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
-        tapButton("settings-back", in: app)
+        backToSettings(app)
         tapButton("settings-personal", in: app, scrollIfNeeded: true)
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
         }
         capture("Keyline-iPhone-Apple-Sources")
-        tapButton("settings-back", in: app)
+        backToSettings(app)
         tapButton("settings-files", in: app)
-        XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Files & Folders"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["settings-pin-files"].label, "Pin Files")
-        tapButton("settings-back", in: app)
-        tapButton("settings-drive", in: app)
+        backToSettings(app)
+        tapButton("settings-drive", in: app, scrollIfNeeded: true)
         // Exercise the same editor on a preconfigured build. Never start
         // Google authorization or submit real credentials from CI.
         let change = app.buttons["Change client ID"]
@@ -100,13 +112,13 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         app.terminate()
         launchSettings(app)
-        tapButton("settings-drive", in: app)
+        tapButton("settings-drive", in: app, scrollIfNeeded: true)
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         let remove = app.buttons["Remove saved client ID"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
         XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-        tapButton("settings-back", in: app)
+        backToSettings(app)
         tapButton("settings-mail", in: app)
         XCTAssertTrue(app.buttons["Connect iCloud Mail…"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.secureTextFields["App-specific password"].exists)
@@ -121,7 +133,7 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.secureTextFields["Fastmail API token"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
         capture("Keyline-iPhone-Fastmail")
-        tapButton("settings-back", in: app)
+        backToSettings(app)
         tapButton("settings-sync", in: app)
         XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
@@ -423,7 +435,7 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         defer { app.terminate() }
         launchSettings(app)
-        tapButton("settings-general", in: app)
+        tapButton("settings-general", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
         tapButton("Export learning", in: app, scrollIfNeeded: true)
         let save = app.buttons["Save"]
@@ -489,8 +501,19 @@ final class KeylineUITests: XCTestCase {
         let settings = app.buttons["Sources and settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 25))
         settings.tap()
-        XCTAssertTrue(app.staticTexts["Keyline settings"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Keyline settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-files"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func backToSettings(_ app: XCUIApplication) {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertNotEqual(back.label, "Done")
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Keyline settings"].waitForExistence(timeout: 8))
+        // Native back navigation preserves scroll position on a small phone.
+        if !app.buttons["settings-files"].isHittable { app.swipeDown() }
     }
 
     @MainActor

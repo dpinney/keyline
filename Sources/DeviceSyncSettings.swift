@@ -154,7 +154,7 @@ struct DeviceSyncSettings: View {
                 } else {
                     if !here.isEmpty { Text("Set up here: " + here.map(\.rawValue).joined(separator: ", ")) }
                     if !there.isEmpty { Text("Set up on \(model.peerLabel): " + there.map(\.rawValue).joined(separator: ", ")) }
-                    Text("Check permissions in Sources. Choose matching folders and accounts on both devices.")
+                    Text("Under Mac & iPhone, check permissions and choose the same folders and accounts.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
