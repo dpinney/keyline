@@ -468,8 +468,10 @@ extension LauncherSettings {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KeylineSettingsPreview")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let panes: [SettingsPane] = model.platformExtras ? [.device, .files, .sync, .shortcuts] : SettingsPane.allCases
+        NSApp.activate()
         for pane in panes {
-            let host = NSHostingView(rootView: LauncherSettings(model: model, qaPane: pane))
+            let host = NSHostingView(rootView: LauncherSettings(model: model, qaPane: pane)
+                .background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: model.platformExtras ? .darkAqua : .aqua)
             window.isReleasedWhenClosed = false
