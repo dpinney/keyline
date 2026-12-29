@@ -69,21 +69,22 @@ struct GoogleDriveSettings: View {
         }
         if let id = model.googleClientID, !changingClient {
             Section {
-                DisclosureGroup("Public client ID") {
+                DisclosureGroup("Advanced") {
+                    Text("Public Google client ID")
                     Text(id).font(.footnote.monospaced()).textSelection(.enabled)
                     ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
-                }
-                if model.account == nil {
-                    Button("Change client ID") {
-                        changingClient = true
-                        clientInput = ""
+                    if model.account == nil {
+                        Button("Change client ID") {
+                            changingClient = true
+                            clientInput = ""
+                        }
+                        .disabled(model.driveBusy)
+                        if model.usingImportedClient {
+                            Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
+                                .disabled(model.driveBusy)
+                        }
+                        if let clientError { Text(clientError).font(.footnote) }
                     }
-                    .disabled(model.driveBusy)
-                    if model.usingImportedClient {
-                        Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
-                            .disabled(model.driveBusy)
-                    }
-                    if let clientError { Text(clientError).font(.footnote) }
                 }
             }
         } else {

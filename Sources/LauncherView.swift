@@ -1679,10 +1679,7 @@ struct LauncherView: View {
     }
 
     private func makeMetadataPreview(_ item: SearchItem, body: String? = nil) throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("keyline-preview-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        let folder = try PreviewFiles.create()
         // Bound the byte length as well as the number of characters.
         // Long emoji titles can otherwise exceed the volume's name limit.
         var filename = ""
@@ -1696,7 +1693,7 @@ struct LauncherView: View {
         let url = folder.appendingPathComponent(body == nil ? filename + ".txt" : "Fastmail Message.txt")
         var lines = [item.title, item.detail]
         if let body { lines.append(body) }
-        if let link = item.url, ["http", "https"].contains(link.scheme ?? "") {
+        if body == nil, let link = item.url, ["http", "https"].contains(link.scheme ?? "") {
             lines.append(link.absoluteString)
         }
         if let contact = model.contact(item), item.source == .contacts {

@@ -159,6 +159,16 @@ private struct LauncherLifecycle: ViewModifier {
     @MainActor
     private func verifyLocalDrive() async throws {
         guard !model.hasFileGrants, model.account == nil else { throw CocoaError(.fileWriteFileExists) }
+        model.source = .apps
+        model.query = "Finder"
+        guard model.liveFilters.contains(.apps), model.results.contains(where: {
+            $0.source == .apps && $0.id == "app:com.apple.finder" && $0.url?.isFileURL == true
+        }), !model.liveFilters.contains(.safari), !model.liveFilters.contains(.bookmark),
+        model.liveFilters.contains(.shortcuts) == (model.shortcutCount > 0)
+        else { throw CocoaError(.fileReadUnknown) }
+        let library = model.shortcutCatalog.refreshedAt != nil ? "readable" : "unavailable"
+        FileHandle.standardOutput.write(Data("Keyline installed app checks passed · Shortcuts library \(library)\n".utf8))
+        model.reset()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("GoogleDrive-Keyline-\(UUID().uuidString)", isDirectory: true)
         let folder = root.appendingPathComponent("My Drive/Reports", isDirectory: true)

@@ -3,7 +3,7 @@ import XCTest
 
 final class SettingsCatalogTests: XCTestCase {
     func testCloudSourcesAndPreferencesStaySeparateFromLiveMacReaders() {
-        XCTAssertEqual(SettingsGroup.cloud.panes, [.files, .mail, .personal, .drive])
+        XCTAssertEqual(SettingsGroup.cloud.panes, [.files, .drive, .mail, .personal])
         XCTAssertEqual(SettingsGroup.cloud.filters, [.files, .drive, .calendar, .contacts, .mail, .reminders])
         #if os(macOS)
         XCTAssertEqual(SettingsGroup.visible.map(\.title), ["Cloud", "Local", "Keyline"])

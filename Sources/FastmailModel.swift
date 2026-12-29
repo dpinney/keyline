@@ -29,6 +29,7 @@ final class FastmailModel {
     private var recent: [SearchItem] = []
     private var ids = Set<String>()
     private(set) var index: SearchIndex?
+    private var indexRevision = 0
 
     func contains(_ id: String) -> Bool { ids.contains(id) || liveIDs.contains(id) }
 
@@ -65,11 +66,17 @@ final class FastmailModel {
 
     func replace(_ items: [SearchItem]) async -> Bool {
         guard items != recent else { return false }
-        index = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
-            SearchIndex(items: items)
-        }.value
+        indexRevision &+= 1
+        let revision = indexRevision
         recent = items
         ids = Set(items.map(\.id))
+        index = nil
+        guard !items.isEmpty else { return true }
+        let built = await Task.detached(priority: .userInitiated) {
+            SearchIndex(items: items)
+        }.value
+        guard revision == indexRevision else { return false }
+        index = built
         return true
     }
 }
@@ -89,7 +96,7 @@ extension LauncherModel {
         do {
             // Validate the replacement before discarding the current account.
             let snapshot = try await fastmailStore.service.connect(token: token)
-            await applyFastmail(snapshot)
+            await applyFastmail(snapshot, replacing: true)
             return true
         } catch {
             fastmail.message = error.localizedDescription
@@ -142,25 +149,28 @@ extension LauncherModel {
         }
     }
 
-    private func applyFastmail(_ snapshot: FastmailSource.Snapshot?) async {
+    private func applyFastmail(_ snapshot: FastmailSource.Snapshot?, replacing: Bool = false) async {
         let rows = snapshot?.items ?? []
-        let changed = await fastmailStore.replace(rows)
-        fastmailStore.checkedAt = ContinuousClock.now
-        // A periodic refresh with unchanged headers should not dislodge a
-        // selected archive hit. In-flight searches need a new session.
-        if let snapshot, snapshot.namespace == fastmail.namespace, snapshot.username == fastmail.username, !changed,
-           !fastmail.searching, fastmail.message == nil, fastmail.searchMessage == nil,
-           !fastmailStore.needsToken { return }
-        cancelFastmailSearch()
+        let sameAccount = snapshot != nil && snapshot?.namespace == fastmail.namespace
+        let resumeSearch = replacing || !sameAccount || fastmailStore.needsToken ||
+            fastmail.message != nil || fastmail.searchMessage != nil
+        fastmailStore.checkedAt = .now
+        if !sameAccount && fastmail.namespace != nil { forgetAutomaticSearch(.fastmail) }
+        if resumeSearch { cancelFastmailSearch() }
         fastmailStore.needsToken = false
-        if snapshot == nil || (fastmail.namespace != nil && snapshot?.namespace != fastmail.namespace) {
-            forgetAutomaticSearch(.fastmail)
-        }
         fastmail.username = snapshot?.username
         fastmail.namespace = snapshot?.namespace
         fastmail.count = rows.count
         fastmail.message = nil
-        await updateFastmailResults(rebuildIndex: changed)
+        if !sameAccount { retireFastmailActions() }
+        let changed = await fastmailStore.replace(rows)
+        // A background refresh must preserve the user's archive page,
+        // selection, and any request already in flight for this account.
+        if resumeSearch {
+            await updateFastmailResults(rebuildIndex: changed)
+        } else if changed {
+            await rebuildFastmailIndex()
+        }
     }
 
     private func fastmailFailure(_ error: Error) async {
@@ -169,6 +179,7 @@ extension LauncherModel {
         forgetAutomaticSearch(.fastmail)
         fastmailStore.needsToken = true
         cancelFastmailSearch()
+        retireFastmailActions()
         let changed = await fastmailStore.replace([])
         fastmail.count = 0
         await updateFastmailResults(rebuildIndex: changed)
@@ -192,7 +203,7 @@ extension LauncherModel {
                 await updateFastmailResults(rebuildIndex: changed)
                 throw failure
             case .offline, .unavailable, .rateLimited:
-                return "Showing the saved header only. " + (failure.errorDescription ?? "")
+                return "Only the message header is available. " + (failure.errorDescription ?? "")
             default: throw failure
             }
         }

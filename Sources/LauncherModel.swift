@@ -51,10 +51,11 @@ final class LauncherModel: ObservableObject {
     var liveFilters: [SearchSource] {
         #if os(macOS)
         guard platformExtras else { return [] }
-        var sources: [SearchSource] = [.apps]
-        if liveSafariBookmarks { sources.append(.bookmark) }
-        if liveSafariHistory { sources.append(.safari) }
-        if shortcutCatalog.automatic { sources.append(.shortcuts) }
+        var sources = [SearchSource]()
+        if appsCount > 0 { sources.append(.apps) }
+        if liveSafariBookmarks && bookmarkCount > 0 { sources.append(.bookmark) }
+        if liveSafariHistory && safariCount > 0 { sources.append(.safari) }
+        if shortcutCatalog.automatic && shortcutCount > 0 { sources.append(.shortcuts) }
         return sources
         #else
         return []
@@ -577,6 +578,7 @@ final class LauncherModel: ObservableObject {
     func start() async {
         guard startup == .idle else { return }
         startup = .loadingSettings
+        Task.detached(priority: .utility) { [launch = Date()] in PreviewFiles.cleanInterrupted(before: launch) }
         ranking.usage = await Task.detached(priority: .userInitiated) { [storage] in
             (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
         }.value
@@ -1063,7 +1065,7 @@ final class LauncherModel: ObservableObject {
         #if os(macOS)
         if item.mailRowID != nil { return useAppleMail && appleMailStamp != nil }
         #endif
-        if item.id.hasPrefix("fastmail:") { return fastmailStore.contains(item.id) }
+        if item.id.hasPrefix("fastmail:") { return canResolveFastmail(item.id) && fastmailStore.contains(item.id) }
         guard let mailPrefix else { return false }
         return item.id.hasPrefix(mailPrefix)
     }
@@ -1102,7 +1104,7 @@ final class LauncherModel: ObservableObject {
         let reader = bookmarks
         let previous = force ? nil : bookmarkStamp
         do {
-            let snapshot = try await Task.detached { try reader.live(after: previous) }.value
+            let snapshot = try await Task.detached { try reader.live(after: previous, home: FolderCatalog.accountHome) }.value
             guard let snapshot else { return }
             bookmarkIssue = nil
             bookmarkStamp = snapshot.stamp
@@ -1344,7 +1346,7 @@ final class LauncherModel: ObservableObject {
     private func checkLiveReaders() {
         liveReaderTask?.cancel()
         guard platformExtras, hasQuery, isGlobalSearch,
-              source == nil || liveFilters.contains(where: { $0 == source }) else { return }
+              source == nil || SettingsGroup.local.filters.contains(where: { $0 == source }) else { return }
         // Re-check the source after typing stops, even if the launcher has
         // remained open while the local library changed.
         liveReaderTask = Task { [weak self] in
@@ -1374,13 +1376,12 @@ final class LauncherModel: ObservableObject {
         guard items != appItems else { return }
         appItems = items
         appsCount = items.count
-        rebuildShortcutItems()
         if reindex { await rebuild() }
     }
 
     private func rebuildShortcutItems() {
         #if os(macOS)
-        shortcutItems = platformExtras ? shortcutCatalog.items(alongside: []) : []
+        shortcutItems = platformExtras ? shortcutCatalog.items : []
         #else
         shortcutItems = []
         #endif
@@ -2424,6 +2425,20 @@ final class LauncherModel: ObservableObject {
         guard fastmail.username != nil, !localLaunchQuery || source == .mail || searchesFullText else { return }
         searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText),
                        allowInAll: lookupPlan.fastmail)
+    }
+
+    func retireFastmailActions() {
+        if let origin = page.send?.origin, origin.id.hasPrefix("fastmail:"), !canResolveFastmail(origin.id) {
+            planDraft = nil
+            _ = cancelSend()
+        } else if navigationLoad == .send, let id = selectedID, id.hasPrefix("fastmail:"), !canResolveFastmail(id) {
+            cancelNavigationLoad()
+        }
+    }
+
+    func rebuildFastmailIndex() async {
+        rankFastmailResults()
+        await rebuild()
     }
 
     func rankFastmailResults() {

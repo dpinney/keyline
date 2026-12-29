@@ -11,10 +11,9 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
     case drive, files, calendar, contacts, reminders, apps, shortcuts, mail, safari, bookmark, sample
 
     // Cross-listed results retain their original IDs, actions and learned abbreviations.
-    func includes(_ candidate: SearchSource, desktopDrive: Bool, shortcutLauncher: Bool) -> Bool {
+    func includes(_ candidate: SearchSource, desktopDrive: Bool) -> Bool {
         self == candidate || (self == .files && candidate == .drive) ||
-            (self == .drive && candidate == .files && desktopDrive) ||
-            (self == .shortcuts && candidate == .apps && shortcutLauncher)
+            (self == .drive && candidate == .files && desktopDrive)
     }
 
     var title: String {
@@ -104,11 +103,9 @@ struct SearchItem: Codable, Hashable, Identifiable, Sendable {
         return order == .orderedSame ? left.id < right.id : order == .orderedAscending
     }
 
-    // A custom app launcher can have a display name unrelated to its target.
-    // Only plain named runs belong in Shortcuts. Links with input, callbacks,
-    // or another action remain ordinary launch links under Apps.
+    // Only allow plain named runs from the local Shortcuts library.
     var shortcutName: String? {
-        guard source == .shortcuts || (source == .apps && id.hasPrefix("app:link:")),
+        guard source == .shortcuts,
               let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "shortcuts", parts.host?.lowercased() == "run-shortcut",
               parts.user == nil, parts.password == nil, parts.port == nil,

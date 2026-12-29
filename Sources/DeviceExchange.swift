@@ -85,9 +85,9 @@ actor DeviceExchange {
         case invalid, oversized, waiting, offline
         var errorDescription: String? {
             switch self {
-            case .invalid: "The shared index could not be verified. Refresh it on the Mac."
+            case .invalid: "Couldn’t verify sync data. Choose Sync now on the Mac."
             case .oversized: "The shared preferences are too large to sync."
-            case .waiting: "Waiting for the Mac index. Keep Keyline open on your Mac until it finishes syncing."
+            case .waiting: "Waiting for the Mac. Keep Keyline open there until it finishes syncing."
             case .offline: "Sync is unavailable. Check the shared folder and try again."
             }
         }

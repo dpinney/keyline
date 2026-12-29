@@ -1,101 +1,20 @@
 import Foundation
 
-/// Imports a snapshot of Safari's exported history and normalizes Safari visits for search.
+/// Merge current Safari databases in memory, retaining the latest visit per URL.
 struct SafariHistorySource: Sendable {
     static let maxRows = 20_000
 
-    private let directory: URL?
-
-    init(directory: URL? = nil) {
-        self.directory = directory
-    }
-
-    func load() throws -> [SearchItem] {
-        let location = try storageURL()
-        guard FileManager.default.fileExists(atPath: location.path) else { return [] }
-        let records = try JSONDecoder().decode([Record].self, from: Data(contentsOf: location))
-        return searchItems(from: records)
-    }
-
-    /// A successful import replaces the previous snapshot. A failed import leaves it intact.
-    func importHistory(url: URL) throws -> [SearchItem] {
-        let records = try SafariExport.withReadAccess(to: url) { readableURL in
-            if url.pathExtension.lowercased() == "zip" {
-                return try readArchive(at: readableURL)
-            }
-
-            let bytes = try SafariExport.readFile(at: readableURL)
-            guard let rows = try historyRows(in: bytes) else { throw ImportError.notSafariHistory }
-            var byURL: [String: Record] = [:]
-            try merge(rows, into: &byURL)
-            return mostRecent(byURL)
-        }
-        try Task.checkCancellation()
-
-        let location = try storageURL()
-        try SafariExport.write(records, to: location)
-        return searchItems(from: records)
-    }
-
-    func clear() throws {
-        let location = try storageURL()
-        do {
-            try FileManager.default.removeItem(at: location)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            return
-        }
-    }
-
-    private func storageURL() throws -> URL {
-        if let directory {
-            return directory.appendingPathComponent("history.json")
-        }
-        return try FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        .appendingPathComponent("Keyline", isDirectory: true)
-        .appendingPathComponent("Safari History", isDirectory: true)
-        .appendingPathComponent("history.json")
-    }
-
-    private func readArchive(at url: URL) throws -> [Record] {
-        var byURL: [String: Record] = [:]
-        var foundHistory = false
-        try SafariExport.readArchive(at: url, extensions: ["json"]) { bytes in
-            if let rows = try historyRows(in: bytes) {
-                foundHistory = true
-                try merge(rows, into: &byURL)
-            }
-        }
-        guard foundHistory else { throw ImportError.notSafariHistory }
-        return mostRecent(byURL)
-    }
-
-    private func historyRows(in data: Data) throws -> [Visit]? {
-        do {
-            return try JSONDecoder().decode(ExportEnvelope.self, from: data).history
-        } catch let error as ImportError {
-            throw error
-        } catch {
-            return nil
-        }
+    struct Visit {
+        let url: String
+        let title: String?
+        let lastVisitMicroseconds: Int64
     }
 
     func merge(_ rows: [Visit], into byURL: inout [String: Record]) throws {
         for (index, row) in rows.enumerated() {
             if index.isMultiple(of: 128) { try Task.checkCancellation() }
-            guard let text = row.url, text.utf8.count <= 8_192,
-                  let visited = row.lastVisitMicroseconds, visited >= 0,
-                  var parts = URLComponents(string: text),
-                  let scheme = parts.scheme?.lowercased(),
-                  scheme == "https" || scheme == "http",
-                  let host = parts.host, !host.isEmpty,
-                  parts.user == nil, parts.password == nil
-            else { continue }
-
-            parts.scheme = scheme
-            parts.host = host.lowercased()
-            guard let url = parts.url else { continue }
+            let visited = row.lastVisitMicroseconds
+            guard visited >= 0, let url = SafariPage.url(row.url) else { continue }
             let key = url.absoluteString
             let title = row.title.map { value in
                 value.prefix(512).split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -131,7 +50,7 @@ struct SafariHistorySource: Sendable {
             let path = url.path == "/" ? "" : url.path
             let date = Date(timeIntervalSince1970: Double(record.lastVisitMicroseconds) / 1_000_000)
             return SearchItem(
-                id: "safari:" + SafariExport.stableID(for: url.absoluteString),
+                id: "safari:" + SafariPage.stableID(for: url.absoluteString),
                 title: record.title.isEmpty ? String((host + path).prefix(160)) : record.title,
                 detail: String((host + path).prefix(100)) + " · " + formatter.string(from: date),
                 url: url,
@@ -142,80 +61,9 @@ struct SafariHistorySource: Sendable {
         }
     }
 
-    struct Record: Codable {
+    struct Record {
         let url: URL
         let title: String
         let lastVisitMicroseconds: Int64
-    }
-
-    private struct ExportEnvelope: Decodable {
-        let history: [Visit]?
-
-        private enum CodingKeys: String, CodingKey {
-            case metadata, history
-        }
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            guard let metadata = try container.decodeIfPresent(Metadata.self, forKey: .metadata),
-                  metadata.dataType == "history",
-                  metadata.browserName == "Safari" || metadata.browserName == "Safari Technology Preview"
-            else {
-                history = nil
-                return
-            }
-            do {
-                history = try container.decode([Visit].self, forKey: .history)
-            } catch {
-                throw ImportError.damagedHistory
-            }
-        }
-
-        private struct Metadata: Decodable {
-            let browserName: String
-            let dataType: String
-
-            enum CodingKeys: String, CodingKey {
-                case browserName = "browser_name"
-                case dataType = "data_type"
-            }
-        }
-    }
-
-    struct Visit: Decodable {
-        let url: String?
-        let title: String?
-        let lastVisitMicroseconds: Int64?
-
-        enum CodingKeys: String, CodingKey {
-            case url, title
-            case lastVisitMicroseconds = "time_usec"
-        }
-
-        init(url: String, title: String?, lastVisitMicroseconds: Int64) {
-            self.url = url
-            self.title = title
-            self.lastVisitMicroseconds = lastVisitMicroseconds
-        }
-
-        init(from decoder: any Decoder) throws {
-            let container = try? decoder.container(keyedBy: CodingKeys.self)
-            url = try? container?.decode(String.self, forKey: .url)
-            title = try? container?.decode(String.self, forKey: .title)
-            lastVisitMicroseconds = try? container?.decode(Int64.self, forKey: .lastVisitMicroseconds)
-        }
-    }
-
-    private enum ImportError: LocalizedError {
-        case notSafariHistory, damagedHistory
-
-        var errorDescription: String? {
-            switch self {
-            case .notSafariHistory:
-                "Choose a Safari export containing History, or its extracted history JSON file."
-            case .damagedHistory:
-                "The Safari export appears to be damaged. Export History from Safari again."
-            }
-        }
     }
 }

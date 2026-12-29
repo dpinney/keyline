@@ -17,7 +17,8 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    timeout-minutes: 12
+    # Allow a slow first boot. Launch it while the Mac target compiles.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -45,7 +46,7 @@ jobs:
           KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..30}; do
+          for i in {1..60}; do
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
             if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then

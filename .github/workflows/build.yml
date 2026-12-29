@@ -144,9 +144,9 @@ jobs:
           "$RUNNER_TEMP/KeylineKeyboard"
       - name: Test search and source parsers
         run: swift test -j 2
-      - name: Measure title search on 50,000 items
+      - name: Check mixed-source reliability and measure 50,000-title search
         run: |
-          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/KeylineBenchmark"
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift UITests/SearchReliability.swift script/benchmark_search.swift -o "$RUNNER_TEMP/KeylineBenchmark"
           "$RUNNER_TEMP/KeylineBenchmark" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Test Google client configuration
         run: bash script/tests/configure_google.sh
@@ -191,11 +191,12 @@ jobs:
           KEYLINE_VERIFY_SPOTLIGHT=1 "$UNPACKED_APP/Contents/MacOS/Keyline" > "$log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..30}; do
+          for i in {1..60}; do
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
             if grep -q "Keyline Spotlight checks passed" "$log" && grep -q "Keyline local Drive checks passed" "$log"; then
               grep "Keyline input to list" "$log"
+              grep "Keyline live create, rename and removal passed" "$log"
               echo "Keyline local Drive and Spotlight checks passed in the unpacked Mac app."
               exit 0
             fi
@@ -346,7 +347,9 @@ jobs:
           KEYLINE_PHONE_PROFILE: ${{ matrix.profile }}
         run: |
           bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline-iOS" "$RUNNER_TEMP/screenshots"
-          bash script/configure_google.sh --verify "$RUNNER_TEMP/Keyline-iOS/Build/Products/Debug-iphonesimulator/Keyline.app/Info.plist"
+          config=Debug
+          if [[ "$KEYLINE_PHONE_PROFILE" = compact-release ]]; then config=Release; fi
+          bash script/configure_google.sh --verify "$RUNNER_TEMP/Keyline-iOS/Build/Products/$config-iphonesimulator/Keyline.app/Info.plist"
       - name: Upload iPhone Simulator screenshots
         if: always()
         uses: actions/upload-artifact@v7

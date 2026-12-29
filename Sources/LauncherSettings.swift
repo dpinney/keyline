@@ -157,7 +157,7 @@ struct LauncherSettings: View {
             model.account != nil ? "\(model.driveCount.formatted()) indexed"
                 : model.googleConfigured ? "Sign in with Google" : "Requires a Google client ID"
         #if os(macOS)
-        case .device: "Spotlight, apps, Mail & Safari"
+        case .device: model.platformExtras ? "Spotlight and local apps" : "Off"
         case .general: "Hotkey and suggestions"
         case .updates: "Installed \(UpdateSettings.installed)"
         #else
@@ -179,7 +179,8 @@ struct LauncherSettings: View {
     private var mailSummary: String {
         guard model.mailUsername != nil || model.fastmail.username != nil else { return "Fastmail and iCloud Mail" }
         let count = model.mailCount + model.fastmail.count
-        return count == 1 ? "1 message" : "\(count.formatted()) messages"
+        if count == 0 { return model.fastmail.busy || model.mailBusy ? "Checking mail…" : "Connected" }
+        return count == 1 ? "1 recent message" : "\(count.formatted()) recent messages"
     }
 
     private func show(_ pane: SettingsPane) {

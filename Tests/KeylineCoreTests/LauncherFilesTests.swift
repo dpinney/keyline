@@ -3,6 +3,35 @@ import XCTest
 @testable import KeylineCore
 
 final class LauncherFilesTests: XCTestCase {
+    func testInterruptedQuickLookCleanupOnlyRemovesOldPreviewFiles() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let old = try PreviewFiles.create(in: root)
+        let empty = try PreviewFiles.create(in: root)
+        let active = try PreviewFiles.create(in: root)
+        let other = try PreviewFiles.create(in: root)
+        let linked = try PreviewFiles.create(in: root)
+        let directory = root.appendingPathComponent("unrelated")
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        let untouched = directory.appendingPathComponent("Plain.txt")
+        let text = Data("Example".utf8)
+        try text.write(to: untouched)
+        try text.write(to: old.appendingPathComponent("Fastmail Message.txt"))
+        try text.write(to: active.appendingPathComponent("Card.txt"))
+        try text.write(to: other.appendingPathComponent("keep.pdf"))
+        try files.createSymbolicLink(at: linked.appendingPathComponent("link.txt"), withDestinationURL: untouched)
+        let link = root.appendingPathComponent("keyline-preview-" + UUID().uuidString)
+        try files.createSymbolicLink(at: link, withDestinationURL: directory)
+        let launch = Date().addingTimeInterval(1)
+        try files.setAttributes([.modificationDate: launch.addingTimeInterval(60)], ofItemAtPath: active.path)
+        PreviewFiles.cleanInterrupted(before: launch, in: root)
+        for folder in [old, empty] { XCTAssertFalse(files.fileExists(atPath: folder.path)) }
+        for folder in [active, directory, other, linked, link] { XCTAssertTrue(files.fileExists(atPath: folder.path)) }
+        XCTAssertEqual(try Data(contentsOf: untouched), text)
+    }
+
     private func row(_ id: String, path: String? = nil, source: SearchSource = .files) -> SearchItem {
         SearchItem(id: id, title: "Notes #1.pdf", detail: "", url: path.map { URL(fileURLWithPath: $0) },
                    source: source, icon: "doc")

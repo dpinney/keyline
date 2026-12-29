@@ -299,6 +299,60 @@ final class FastmailSourceTests: XCTestCase {
         XCTAssertFalse(try args(requests[4], 1)["fetchTextBodyValues"] as? Bool ?? false)
     }
 
+    private actor PendingPreview {
+        private var suspended: CheckedContinuation<Void, Never>?
+
+        func pause() async {
+            await withCheckedContinuation { suspended = $0 }
+        }
+
+        func waitForRequest() async throws {
+            for _ in 0..<200 {
+                if suspended != nil { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw FastmailSource.Failure.unavailable
+        }
+
+        func resume() {
+            suspended?.resume()
+            suspended = nil
+        }
+    }
+
+    func testRefreshKeepsPreviewButChangingCredentialsInvalidatesInFlightReply() async throws {
+        for changeToken in [false, true] {
+            let pending = PendingPreview()
+            let server = try MockHTTP([
+                session(), reply(query(["M1"])), reply(headers(["M1"])),
+                reply(["Email/get", ["accountId": account,
+                        "list": [["id": "M1", "preview": "One message"]]] as [String: Any], "g"]),
+                session(), reply(query([]))
+            ])
+            let service = FastmailSource(store: MemoryStore()) { request in
+                let response = try await server.send(request)
+                if let body = request.httpBody, String(decoding: body, as: UTF8.self).contains("fetchTextBodyValues") {
+                    await pending.pause()
+                }
+                return response
+            }
+            let snapshot = try await service.connect(token: token)
+            let id = try XCTUnwrap(snapshot.items.first?.id)
+            let preview = Task { try await service.preview(id, expectedNamespace: snapshot.namespace) }
+            try await pending.waitForRequest()
+            if changeToken { _ = try await service.connect(token: token + "-new") }
+            else { _ = try await service.refresh() }
+            await pending.resume()
+            do {
+                let text = try await preview.value
+                XCTAssertFalse(changeToken)
+                XCTAssertTrue(text.contains("One message"))
+            } catch is CancellationError {
+                XCTAssertTrue(changeToken)
+            }
+        }
+    }
+
     func testQuickLookGetsOnePlainTextMessageWithoutReadingAttachmentsOrChangingFlags() async throws {
         func message(_ id: String, htmlOnly: Bool = false) -> [Any] {
             let row: [String: Any] = [

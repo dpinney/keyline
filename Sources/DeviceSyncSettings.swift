@@ -155,7 +155,7 @@ struct DeviceSyncSettings: View {
                             Task { await model.disconnectPairing() }
                         }
                     } message: {
-                        Text("Removes this device’s pairing key and downloaded index. Existing learning and encrypted files in the shared folder are kept.")
+                        Text("Removes this device’s pairing key and sync data. Keeps your learning and the encrypted files in the shared folder.")
                     }
             }
         }

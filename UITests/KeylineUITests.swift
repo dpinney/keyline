@@ -1,6 +1,19 @@
 import XCTest
 
 final class KeylineUITests: XCTestCase {
+    func testSearchReliability() throws {
+        #if DEBUG
+        let result = try SearchReliability.verify(size: 5_000)
+        #else
+        let result = try SearchReliability.verify()
+        #endif
+        print(result)
+        let report = XCTAttachment(string: result)
+        report.name = "Search reliability"
+        report.lifetime = .keepAlways
+        add(report)
+    }
+
     // This test needs no fixtures, credentials or simulator-only code. Run it
     // against the Release app as well, including when built for iPhoneOS.
     @MainActor
@@ -99,7 +112,8 @@ final class KeylineUITests: XCTestCase {
         let preconfigured = signIn.waitForExistence(timeout: 5)
         if preconfigured {
             capture("Keyline-iPhone-Drive-SignIn")
-            tapButton("Public client ID", in: app, scrollIfNeeded: true)
+            XCTAssertFalse(app.buttons["Change client ID"].exists)
+            tapButton("Advanced", in: app, scrollIfNeeded: true)
             tapButton("Change client ID", in: app, scrollIfNeeded: true)
         }
         let field = app.textFields["Google iOS client ID"]
@@ -119,7 +133,7 @@ final class KeylineUITests: XCTestCase {
         tapButton("settings-drive", in: app, scrollIfNeeded: true)
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         let remove = app.buttons["Remove saved client ID"]
-        tapButton("Public client ID", in: app, scrollIfNeeded: true)
+        tapButton("Advanced", in: app, scrollIfNeeded: true)
         tapButton("Remove saved client ID", in: app, scrollIfNeeded: true)
         XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
         if preconfigured { XCTAssertTrue(signIn.waitForExistence(timeout: 5)) }

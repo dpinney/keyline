@@ -4,7 +4,8 @@ import Foundation
 // provider, Spotlight or UI time is included. Timing is diagnostic only.
 @main
 struct Benchmark {
-    static func main() {
+    static func main() throws {
+        print(try SearchReliability.verify())
         let names = ["Quarterly Budget", "Annual Report", "Engineering Notes", "Project Schedule",
                      "Photos", "Contracts", "Meeting Minutes", "Study Results", "Deployment Plan", "Invoice"]
         let rows = (0..<50_000).map { n in

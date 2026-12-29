@@ -1,75 +1,23 @@
 import Foundation
 
 struct SafariBookmarkSource: Sendable {
-    struct Entry: Codable, Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
         let title: String
         let url: String
         let folders: [String]
     }
 
     enum Failure: LocalizedError {
-        case unrecognized, empty, permission, unavailable, damaged
+        case permission, unavailable, damaged, tooLarge
 
         var errorDescription: String? {
             switch self {
-            case .unrecognized: "Choose a Safari ZIP containing Bookmarks, Bookmarks.html or Bookmarks.plist."
-            case .empty: "No web bookmarks found. The previous import is unchanged."
+            case .tooLarge: "The Safari bookmark library is too large to search."
             case .permission: "Allow Keyline to read Safari bookmarks in System Settings, then reopen Keyline."
             case .unavailable: "Open Safari and save a bookmark, then refresh."
-            case .damaged: "Couldn’t read Safari’s bookmarks file. Refresh or import a Safari export."
+            case .damaged: "Couldn’t read Safari’s bookmarks. Open Safari, then refresh."
             }
         }
-    }
-
-    private let directory: URL?
-    init(directory: URL? = nil) { self.directory = directory }
-
-    private func storageURL() throws -> URL {
-        if let directory { return directory.appendingPathComponent("bookmarks.json") }
-        return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                           appropriateFor: nil, create: true)
-            .appendingPathComponent("Keyline/Safari Bookmarks/bookmarks.json")
-    }
-
-    func load() throws -> [SearchItem] {
-        let url = try storageURL()
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        let saved = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))
-        return try Self.items(saved)
-    }
-
-    func clear() throws {
-        do { try FileManager.default.removeItem(at: storageURL()) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile { return }
-    }
-
-    func importBookmarks(url: URL) throws -> [SearchItem] {
-        let entries = try SafariExport.withReadAccess(to: url) { file -> [Entry] in
-            switch url.pathExtension.lowercased() {
-            case "zip":
-                var bookmarks: [Entry]?
-                // Safari exports a single shared tree for all profiles. Its filename is localized.
-                try SafariExport.readArchive(at: file, extensions: ["html", "htm"]) { data in
-                    guard bookmarks?.isEmpty != false else { return }
-                    do { bookmarks = try SafariBookmarkHTML.parse(data) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { return } // An unrelated HTML file can precede Bookmarks.html.
-                }
-                guard let bookmarks else { throw Failure.unrecognized }
-                return bookmarks
-            case "html", "htm":
-                return try SafariBookmarkHTML.parse(SafariExport.readFile(at: file))
-            case "plist":
-                return try SafariBookmarkPlist.parse(SafariExport.readFile(at: file, maximum: 32 * 1_024 * 1_024))
-            default: throw Failure.unrecognized
-            }
-        }
-        let valid = try Self.normalized(entries)
-        guard !valid.isEmpty else { throw Failure.empty }
-        let results = try Self.rows(valid)
-        try Task.checkCancellation()
-        try SafariExport.write(valid, to: storageURL())
-        return results
     }
 
     static func items(_ entries: [Entry]) throws -> [SearchItem] {
@@ -86,20 +34,13 @@ struct SafariBookmarkSource: Sendable {
         for (index, entry) in entries.enumerated() {
             if index.isMultiple(of: 128) { try Task.checkCancellation() }
             let raw = entry.url.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard raw.utf8.count <= 8192, !raw.contains("\\"),
-                  !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-                  var parts = URLComponents(string: raw), let scheme = parts.scheme?.lowercased(),
-                  scheme == "https" || scheme == "http", let host = parts.host, !host.isEmpty,
-                  parts.user == nil, parts.password == nil else { continue }
-            parts.scheme = scheme
-            parts.host = host.lowercased()
-            guard let url = parts.url else { continue }
+            guard let url = SafariPage.url(raw), let host = url.host else { continue }
             let title = clean(entry.title, limit: 512)
             let name = title.isEmpty ? String((host + (url.path == "/" ? "" : url.path)).prefix(160)) : title
             guard seen.insert(url.absoluteString + "\0" + name).inserted else { continue }
             let folders = entry.folders.suffix(12).map { clean($0, limit: 128) }.filter { !$0.isEmpty }
             size += folders.reduce(name.utf8.count + url.absoluteString.utf8.count) { $0 + $1.utf8.count }
-            guard output.count < 50_000, size <= 32 * 1_024 * 1_024 else { throw SafariExport.ImportError.tooLarge }
+            guard output.count < 50_000, size <= 32 * 1_024 * 1_024 else { throw Failure.tooLarge }
             output.append(Entry(title: name, url: url.absoluteString, folders: folders))
         }
         return output
@@ -116,7 +57,7 @@ struct SafariBookmarkSource: Sendable {
             let key = primary.insert(entry.url).inserted ? entry.url : entry.url + "\0" + entry.title
             let folder = entry.folders.joined(separator: " › ")
             let detail = folder.isEmpty ? host : host + " · " + folder
-            results.append(SearchItem(id: "bookmark:" + SafariExport.stableID(for: key),
+            results.append(SearchItem(id: "bookmark:" + SafariPage.stableID(for: key),
                 title: entry.title, detail: detail, url: url, source: .bookmark, icon: "bookmark.fill",
                 keywords: [entry.url, folder]))
         }
@@ -137,7 +78,7 @@ struct SafariBookmarkSource: Sendable {
         }
     }
 
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     struct Stamp: Equatable, Sendable {
         let inode: UInt64
         let size: UInt64
@@ -149,7 +90,7 @@ struct SafariBookmarkSource: Sendable {
         let stamp: Stamp
     }
 
-    func live(after previous: Stamp?, home: URL = FolderCatalog.accountHome) throws -> Snapshot? {
+    func live(after previous: Stamp?, home: URL) throws -> Snapshot? {
         let url = home.appendingPathComponent("Library/Safari/Bookmarks.plist")
         do {
             let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -158,9 +99,16 @@ struct SafariBookmarkSource: Sendable {
                   let modified = attrs[.modificationDate] as? Date else { throw Failure.damaged }
             let stamp = Stamp(inode: number.uint64Value, size: bytes.uint64Value, modified: modified)
             guard stamp != previous else { return nil }
-            let data = try SafariExport.readFile(at: url, maximum: 32 * 1_024 * 1_024)
+            let maximum = 32 * 1_024 * 1_024
+            guard stamp.size <= maximum else { throw Failure.tooLarge }
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let data = try file.read(upToCount: maximum + 1) ?? Data()
+            guard data.count <= maximum else { throw Failure.tooLarge }
             let entries = try SafariBookmarkPlist.parse(data)
             return Snapshot(items: try Self.items(entries), stamp: stamp)
+        } catch let error as Failure {
+            throw error
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {

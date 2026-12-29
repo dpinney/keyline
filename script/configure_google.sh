@@ -7,19 +7,19 @@ export LC_ALL=C
 if [[ "${1:-}" == --verify ]]; then
     # Check the built app, including configuration inherited by the simulator.
     config="${XCODE_XCCONFIG_FILE:-}"
-    [[ "$config" == "${RUNNER_TEMP:-}"/Keyline-Google.*/Google.xcconfig ]] || exit 0
-    python3 - "$config" "${2:?Expected the built Info.plist}" <<'PY'
-import plistlib, sys
+    if [[ -n "$config" && "$config" != "${RUNNER_TEMP:-}"/Keyline-Google.*/Google.xcconfig ]]; then
+        echo "Unexpected Google configuration." >&2
+        exit 1
+    fi
+    PYTHONPATH="$(cd "$(dirname "$0")" && pwd)" python3 -B - "$config" "${2:?Expected the built Info.plist}" <<'PY'
+import os, plistlib, sys
+from testflight import verify_google
 
-with open(sys.argv[1], encoding="ascii") as f:
-    client = f.readline().strip().split(" = ")[1]
-with open(sys.argv[2], "rb") as f:
-    info = plistlib.load(f)
-scheme = ".".join(reversed(client.split(".")))
-if info.get("GIDClientID") != client or not any(
-    scheme in entry.get("CFBundleURLSchemes", []) for entry in info.get("CFBundleURLTypes", [])
-):
-    sys.exit("Keyline did not embed the configured Google client and callback scheme.")
+if sys.argv[1]:
+    with open(sys.argv[1], encoding="ascii") as config:
+        os.environ["KEYLINE_GOOGLE_CLIENT_ID"] = config.readline().strip().split(" = ")[1]
+with open(sys.argv[2], "rb") as info:
+    verify_google(plistlib.load(info))
 PY
     exit 0
 fi

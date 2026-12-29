@@ -15,7 +15,7 @@ enum SettingsGroup: CaseIterable, Hashable {
 
     var panes: [SettingsPane] {
         switch self {
-        case .cloud: [.files, .mail, .personal, .drive]
+        case .cloud: [.files, .drive, .mail, .personal]
         case .local:
             #if os(macOS)
             [.device]

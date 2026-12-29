@@ -65,6 +65,7 @@ actor FastmailSource {
     private let cacheURL: URL?
     private var session: Session?
     private var recent: [String: SearchItem] = [:]
+    private var recentOrder: [String] = []
     private var busy = false
     private var revision = 0
     private var denied = false
@@ -117,6 +118,7 @@ actor FastmailSource {
                   items.allSatisfy({ $0.source == .mail && Self.emailID(from: $0.id, namespace: namespace) != nil })
             else { throw Failure.invalidResponse }
             recent = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            recentOrder = items.map(\.id)
             return Snapshot(username: saved.username, namespace: namespace, items: items)
         } catch {
             // A purged, damaged or obsolete cache is never a login failure.
@@ -195,12 +197,16 @@ actor FastmailSource {
     }
 
     private func install(_ next: Session, items: [SearchItem], replacing: Bool = false) -> Snapshot {
-        revision &+= 1
+        // Refreshing headers for the same account should not interrupt a
+        // message preview, an archive page, or a slow search in progress.
+        if replacing { revision &+= 1 }
         session = next
         denied = false
         retryAfter = nil
         let indexed = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-        if replacing || indexed != recent { cache(items, for: next.credentials) }
+        let ids = items.map(\.id)
+        if replacing || ids != recentOrder || indexed != recent { cache(items, for: next.credentials) }
+        recentOrder = ids
         recent = indexed
         return Snapshot(username: next.credentials.username, namespace: next.credentials.namespace, items: items)
     }
@@ -214,6 +220,7 @@ actor FastmailSource {
         retryAfter = nil
         session = nil
         recent.removeAll()
+        recentOrder.removeAll()
     }
 
     private func checkRate() throws {
@@ -227,6 +234,7 @@ actor FastmailSource {
             session = nil
             clearCache()
             recent.removeAll()
+            recentOrder.removeAll()
             revision &+= 1
         case .rateLimited:
             retryAfter = ContinuousClock.now + .seconds(60)
@@ -283,7 +291,8 @@ actor FastmailSource {
             return try await withSession(namespace: expectedNamespace) { try await $0.preview(email) }
         } catch Failure.missing {
             if recent.removeValue(forKey: id) != nil, let session {
-                cache(Array(recent.values), for: session.credentials)
+                recentOrder.removeAll { $0 == id }
+                cache(recentOrder.compactMap { recent[$0] }, for: session.credentials)
             }
             throw Failure.missing
         }

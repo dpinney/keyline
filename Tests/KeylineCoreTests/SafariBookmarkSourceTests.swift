@@ -1,42 +1,15 @@
 import Foundation
 import XCTest
-import ZIPFoundation
 @testable import KeylineCore
 
 final class SafariBookmarkSourceTests: XCTestCase {
     private typealias Entry = SafariBookmarkSource.Entry
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private var source: SafariBookmarkSource { SafariBookmarkSource(directory: root) }
-    private let html = """
-        <!DOCTYPE NETSCAPE-Bookmark-file-1>
-        <DL><DT><H3>BookmarksBar</H3><DL>
-        <DT><A HREF="https://portal.example/bluejay">Field Notes</A>
-        </DL></DL>
-        """
+    private let source = SafariBookmarkSource()
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: root)
         super.tearDown()
-    }
-
-    func testImportPersistsAndFailedReplacementLeavesPreviousSnapshot() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let file = root.appendingPathComponent("Bookmarks.html")
-        try Data(html.utf8).write(to: file)
-        let original = try source.importBookmarks(url: file)
-        XCTAssertEqual(original.map(\.title), ["Field Notes"])
-        XCTAssertTrue(try XCTUnwrap(original.first).detail.contains("Favorites"))
-        for replacement in ["broken", html.replacingOccurrences(of: "https:", with: "file:")] {
-            try Data(replacement.utf8).write(to: file)
-            XCTAssertThrowsError(try source.importBookmarks(url: file))
-            XCTAssertEqual(try source.load(), original)
-        }
-        try Data(html.replacingOccurrences(of: "Field Notes", with: "New Title").utf8).write(to: file)
-        XCTAssertEqual(try source.importBookmarks(url: file).map(\.title), ["New Title"])
-        XCTAssertEqual(try source.load().first?.id, original.first?.id)
-        try source.clear()
-        XCTAssertTrue(try source.load().isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testOnlyWebLinksAreIndexedAndDuplicatesKeepDistinctNames() throws {
@@ -117,29 +90,7 @@ final class SafariBookmarkSourceTests: XCTestCase {
         XCTAssertEqual(SafariBookmarkSource.uniquePages(in: [saved], retaining: selected.id), [saved])
     }
 
-    func testLocalizedZIPKeepsBookmarksAndHistorySeparate() throws {
-        let folder = root.appendingPathComponent("Safari")
-        let zip = root.appendingPathComponent("Safari.zip")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(html.utf8).write(to: folder.appendingPathComponent("Favoris.html"))
-        let history = """
-            {"metadata":{"browser_name":"Safari","data_type":"history"},
-             "history":[{"url":"https://history.example/","title":"Visited","time_usec":1000}]}
-            """
-        try Data(history.utf8).write(to: folder.appendingPathComponent("Historique.json"))
-        try Data("URL,Password\nhttps://private.example/,secret".utf8).write(to: folder.appendingPathComponent("Passwords.csv"))
-        try FileManager.default.zipItem(at: folder, to: zip, compressionMethod: .deflate)
-        try FileManager.default.removeItem(at: folder)
-        let visits = SafariHistorySource(directory: root)
-        XCTAssertEqual(try source.importBookmarks(url: zip).map(\.title), ["Field Notes"])
-        XCTAssertTrue(try visits.load().isEmpty)
-        XCTAssertEqual(try visits.importHistory(url: zip).map(\.title), ["Visited"])
-        XCTAssertEqual(try source.load().map(\.title), ["Field Notes"])
-        let cached = try Data(contentsOf: root.appendingPathComponent("bookmarks.json"))
-        XCTAssertFalse(String(decoding: cached, as: UTF8.self).contains("secret"))
-    }
-
-    #if os(macOS)
+    #if os(macOS) || os(Linux)
     func testLiveRefreshDetectsUnchangedReplacedAndDeletedFiles() throws {
         let path = root.appendingPathComponent("Library/Safari/Bookmarks.plist")
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -162,7 +113,7 @@ final class SafariBookmarkSourceTests: XCTestCase {
         XCTAssertThrowsError(try source.live(after: next.stamp, home: root)) { error in
             XCTAssertEqual(error as? SafariBookmarkSource.Failure, .unavailable)
         }
-        XCTAssertTrue(try source.load().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("bookmarks.json").path))
     }
     #endif
 }

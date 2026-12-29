@@ -32,7 +32,7 @@ MAC_REQUIRED = {
 
 
 def archive_name(client_id, *, mac=False):
-    # The public Google client is set outside Git. A variable change must
+    # A repository variable can override the built-in Google client. A change must
     # invalidate an archive even when the commit itself is unchanged.
     config = hashlib.sha256(client_id.encode()).hexdigest()
     prefix = "TestFlight-Keyline-Mac" if mac else "TestFlight-Keyline"

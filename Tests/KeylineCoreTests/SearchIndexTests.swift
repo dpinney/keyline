@@ -7,6 +7,30 @@ final class SearchIndexTests: XCTestCase {
         SearchItem(id: id ?? title, title: title, detail: "Body contains microgrid", url: nil, source: source, icon: "doc")
     }
 
+    func testRepeatedFastmailSubjectKeepsNewestFirstOfflineAndWithLiveResults() {
+        let newest = item("Budget", id: "fastmail:test:y", source: .mail)
+        let recent = item("Budget", id: "fastmail:test:z", source: .mail)
+        let older = item("Budget", id: "fastmail:test:a", source: .mail)
+        let cached = SearchIndex(items: [recent, older])
+        XCTAssertEqual(cached.search("Budget", source: .mail), [recent, older])
+        let live = [newest, recent, older]
+        XCTAssertEqual(cached.search("Budget", source: .mail, indexedTitleMatches: live), live)
+        var usage = SearchUsage()
+        usage.setPreferred(older, for: "Budget", source: .mail)
+        XCTAssertEqual(cached.search("Budget", usage: usage, source: .mail, indexedTitleMatches: live),
+                       [older, newest, recent])
+    }
+
+    func testLiteralTitleBreaksNormalizedTiesIncludingLiveArchiveSubjects() {
+        let other = item("Re: Cedar!", id: "a", source: .mail)
+        let exact = item("Re: Cedar", id: "z", source: .mail)
+        let index = SearchIndex(items: [other, exact])
+        XCTAssertEqual(index.search("  Re: Cedar ", source: .mail), [exact, other])
+        XCTAssertEqual(index.search("Re: Cedar!", source: .mail), [other, exact])
+        let cached = SearchIndex(items: [other])
+        XCTAssertEqual(cached.search("Re: Cedar", source: .mail, indexedTitleMatches: [exact]), [exact, other])
+    }
+
     func testInitialsCamelCaseDiacriticsAndFuzzyMatch() {
         let report = item("Café 2026 Research Notes")
         let script = item("runAllTests.py")
