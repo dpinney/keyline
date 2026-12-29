@@ -130,6 +130,10 @@ struct LauncherSettings: View {
                 }
             } header: {
                 Text(group.title)
+                    #if os(macOS)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    #endif
                     .textCase(nil)
                     .accessibilityIdentifier("settings-group-\(group)")
             }
