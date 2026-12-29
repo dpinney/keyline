@@ -72,13 +72,13 @@ struct LauncherSettings: View {
                 List(selection: Binding<SettingsPane?>(
                     get: { selection }, set: { if let pane = $0 { selection = pane } }
                 )) { navigation }
-                .listStyle(.sidebar)
-                .frame(width: 236)
+                .listStyle(.inset)
+                .frame(width: 246)
                 Divider()
                 detail(selection)
             }
         }
-        .frame(width: 725, height: 592)
+        .frame(width: 735, height: 608)
     }
     #else
     private var settings: some View {
@@ -112,6 +112,7 @@ struct LauncherSettings: View {
                     if pane != .updates || launcher != nil {
                         rowLabel(pane)
                             .tag(pane)
+                            .listRowSeparator(.hidden)
                             .accessibilityIdentifier("settings-\(pane.rawValue)")
                     }
                     #else
@@ -135,7 +136,7 @@ struct LauncherSettings: View {
     private func rowLabel(_ pane: SettingsPane) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(pane.title).foregroundStyle(.primary)
+                Text(pane.title)
                 Text(summary(pane)).font(.caption).foregroundStyle(.secondary)
             }
             .lineLimit(nil)
@@ -162,9 +163,9 @@ struct LauncherSettings: View {
         case .shortcuts: "Run automations by name"
         case .apps: "Open apps and websites"
         #if os(macOS)
-        case .device: "Spotlight, Apple Mail and more"
-        case .general: "Hotkey, suggestions and learning"
-        case .updates: "Version and automatic updates"
+        case .device: "Spotlight and Apple Mail"
+        case .general: "Hotkey and suggestions"
+        case .updates: "Automatic updates"
         #else
         case .general: "Suggestions and learning"
         #endif
@@ -175,7 +176,7 @@ struct LauncherSettings: View {
         let folders = model.folderRoots.count
         let pins = model.pinnedFiles.count
         guard folders > 0 else {
-            return pins > 0 ? "\(pins.formatted()) pinned" : "iCloud Drive and chosen folders"
+            return pins > 0 ? "\(pins.formatted()) pinned" : "iCloud Drive and folders"
         }
         let label = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
         return pins > 0 ? "\(label) · \(pins.formatted()) pinned" : label

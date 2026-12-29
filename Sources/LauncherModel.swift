@@ -67,6 +67,10 @@ final class LauncherModel: ObservableObject {
     }
     @Published private var driveNotice: DriveNotice?
     var driveOffline: Bool { driveNotice == .offline }
+    var showingOnlineDriveResults: Bool {
+        isGlobalSearch && source == .drive && !lookupMatches.isEmpty &&
+            results.contains { $0.source == .drive && !ranking.index.contains(id: $0.id) }
+    }
     var driveMessage: String? {
         switch driveNotice {
         case .offline:
@@ -466,9 +470,9 @@ final class LauncherModel: ObservableObject {
     }
 
     var searchPlaceholder: String {
-        if preparingDestinations { return "Find an action or destination" }
+        if preparingDestinations { return "Action or destination" }
         if isChoosingCopyFolder { return "Destination folder" }
-        if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Find an action or destination" }
+        if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Action or destination" }
         if browsing { return "Filter this folder" }
         return searchesFullText ? "Title or contents" : "Title or initials"
     }
