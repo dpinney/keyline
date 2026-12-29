@@ -518,6 +518,13 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
     private static let firstRequest = OSAllocatedUnfairLock(initialState: true)
     private static let scenario = ProcessInfo.processInfo.environment["KEYLINE_UI_DRIVE"]
 
+    private static func failOnce() -> Bool {
+        firstRequest.withLock { first in
+            defer { first = false }
+            return first
+        }
+    }
+
     @MainActor
     static func clients() -> (GoogleAuth, DriveSync)? {
         guard let scenario, ["unindexed", "online", "offline", "other"].contains(scenario) else { return nil }
@@ -528,11 +535,7 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
             guard request.url?.host == "oauth2.googleapis.com", request.httpMethod == "POST" else {
                 throw URLError(.badServerResponse)
             }
-            let offline = scenario == "offline" && firstRequest.withLock { first in
-                defer { first = false }
-                return first
-            }
-            if offline { throw URLError(.notConnectedToInternet) }
+            if scenario == "offline" && failOnce() { throw URLError(.notConnectedToInternet) }
             return (Data(#"{"access_token":"fixture","expires_in":3600,"token_type":"Bearer"}"#.utf8), 200)
         }
         return (auth, DriveSync(session: URLSession(configuration: config)))
@@ -543,7 +546,9 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     override func startLoading() {
-        guard Self.scenario != "other" else {
+        let retryQuery = Self.scenario == "unindexed" &&
+            request.url?.query?.contains("crossing") == true && Self.failOnce()
+        guard Self.scenario != "other", !retryQuery else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
@@ -570,6 +575,8 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
             case "/drive/v3/files/root": return #"{"id":"root"}"#
             case "/drive/v3/files" where value("q")?.contains("name contains 'compass'") == true:
                 return #"{"files":[{"id":"cold","name":"Annual Compass Plan","mimeType":"application/pdf"}]}"#
+            case "/drive/v3/files" where value("q")?.contains("name contains 'crossing'") == true:
+                return #"{"files":[{"id":"retry","name":"Crossing Survey","mimeType":"application/pdf"}]}"#
             default: return nil
             }
         }

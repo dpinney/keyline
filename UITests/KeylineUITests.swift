@@ -259,6 +259,17 @@ final class KeylineUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Set up sources"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Annual Compass Plan").count, 1)
         capture("Keyline-iPhone-Drive-Automatic")
+        // The connection recovers, but a complete index is still unavailable.
+        // Retry must repeat the active title request without any new typing.
+        tapButton("Clear search", in: app)
+        field.typeText("crossing")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["No matching items"].exists)
+        capture("Keyline-iPhone-Drive-Offline-Empty")
+        retry.tap()
+        XCTAssertTrue(app.buttons["Crossing Survey"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(field.value as? String, "crossing")
+        XCTAssertFalse(retry.exists)
         app.terminate()
 
         // A fresh launch should honor this account's preference. An outside

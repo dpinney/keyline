@@ -99,7 +99,7 @@ struct LauncherView: View {
         #if os(macOS)
         if model.platformExtras && model.spotlightScope != .off { return false }
         #endif
-        return !model.hasQuery || model.account == nil
+        return model.account == nil
     }
 
     private var spacing: CGFloat {
@@ -1150,16 +1150,22 @@ struct LauncherView: View {
     private var emptySearch: some View {
         if let progress = searchProgress {
             ProgressView(progress).controlSize(.small)
-        } else if let issue = model.lookupStatus ?? fileIndexStatus {
-            Text(issue).foregroundStyle(.secondary)
         } else if includesDrive && model.driveOffline {
             retryDrive
             Text(model.driveCount > 0 ? "Only saved Drive titles are available." : "No Drive titles are saved yet.")
                 .foregroundStyle(.secondary)
+            if let issue = model.lookupStatus ?? fileIndexStatus {
+                Text(issue).foregroundStyle(.secondary)
+            }
+        } else if let issue = model.lookupStatus ?? fileIndexStatus {
+            Text(issue).foregroundStyle(.secondary)
         } else if includesDrive && model.driveBusy {
             ProgressView("Updating Drive titles…").controlSize(.small)
-        } else if includesDrive && model.account != nil && model.driveMessage != nil && !model.manualOnlineSources.isEmpty {
+        } else if includesDrive && model.driveMessage != nil && model.manualOnlineSources.contains(.drive) {
             Text("The Drive index is incomplete.").foregroundStyle(.secondary)
+        } else if includesDrive && model.account != nil && model.driveMessage != nil && !model.hasQuery {
+            Text("Type a filename to check Drive online.").foregroundStyle(.secondary)
+            Button("Check Drive index") { settings(.drive) }
         } else if includesDrive && model.driveCoveragePartial {
             Text("Some shared drives couldn’t be searched.").foregroundStyle(.secondary)
         } else if (model.source == .files || model.source == nil), let warning = model.folderWarning {
@@ -1183,7 +1189,7 @@ struct LauncherView: View {
                     .font(.headline)
             } else if model.showingHome {
                 emptyHome
-            } else if model.source == .files && !model.hasQuery {
+            } else if model.source == .files && !model.hasQuery && model.account == nil {
                 #if os(macOS)
                 Text("Search Files").font(.headline)
                 Text(model.platformExtras && model.spotlightScope != .off
@@ -1342,6 +1348,8 @@ struct LauncherView: View {
                 EmptyView()
             } else if let progress = searchProgress {
                 ProgressView().controlSize(.small).accessibilityLabel(progress)
+            } else if includesDrive && model.driveOffline {
+                retryDrive
             } else if let message = model.lookupStatus {
                 Text(message).foregroundStyle(.secondary)
             } else if let message = fileIndexStatus {
@@ -1363,8 +1371,6 @@ struct LauncherView: View {
                 } else {
                     Text("Online results").foregroundStyle(.secondary)
                 }
-            } else if includesDrive && model.driveOffline {
-                retryDrive
             } else if includesDrive, let message = model.driveMessage, model.source != .drive || model.account != nil {
                 Button("Drive needs attention") { settings(.drive) }
                     .buttonStyle(.plain)

@@ -24,14 +24,6 @@ final class FastmailModel {
 
     func contains(_ id: String) -> Bool { ids.contains(id) || matches.contains { $0.id == id } }
 
-    // Older messages need not occupy the recent header window. Verify the
-    // account namespace before accepting a learned ID from the other device.
-    func canResolve(_ id: String) -> Bool {
-        guard id.hasPrefix("fastmail:"), let example = recent.first?.id,
-              let end = example.lastIndex(of: ":") else { return false }
-        return id.hasPrefix(String(example[...end]))
-    }
-
     func replace(_ items: [SearchItem]) async -> Bool {
         guard items != recent else { return false }
         index = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
@@ -44,6 +36,13 @@ final class FastmailModel {
 }
 
 extension LauncherModel {
+    // Tab clears live results. Authorize an older hit against the active
+    // account even before the first page of recent headers has arrived.
+    func canResolveFastmail(_ id: String) -> Bool {
+        guard !fastmailStore.needsToken, let namespace = fastmail.namespace else { return false }
+        return FastmailSource.emailID(from: id, namespace: namespace) != nil
+    }
+
     func connectFastmail(token: String) async -> Bool {
         guard !fastmail.busy else { return false }
         fastmail.busy = true
