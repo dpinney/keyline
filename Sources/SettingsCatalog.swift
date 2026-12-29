@@ -56,7 +56,7 @@ enum SettingsPane: String, CaseIterable, Hashable {
         switch self {
         case .files: "Files & Folders"
         case .mail: "Mail Accounts"
-        case .personal: "Calendar, Contacts & Reminders"
+        case .personal: "Permissions"
         case .sync: "Device Sync"
         case .drive: "Google Drive"
         case .safari: "Safari Imports"

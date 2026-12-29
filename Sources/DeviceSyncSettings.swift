@@ -90,7 +90,7 @@ struct DeviceSyncSettings: View {
                 Text(notice).foregroundStyle(.secondary).font(.footnote)
             }
         } header: {
-            Text("Device Sync")
+            Text(status.connected ? "Paired with \(model.peerLabel)" : "Pair with your \(model.peerLabel)")
         } footer: {
             if status.connected {
                 Text("Use Tab or the arrow on a shared result to continue on \(model.peerLabel). Offers expire after 24 hours. The other device must have access to the same item.")
@@ -132,7 +132,7 @@ struct DeviceSyncSettings: View {
                 Text(issue).foregroundStyle(.secondary).font(.footnote)
             }
             Toggle("Shortcuts (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
-            if (model.deviceOptions.bookmarks && model.bookmarkCount == 0) ||
+            if status.connected, (model.deviceOptions.bookmarks && model.bookmarkCount == 0) ||
                 (model.deviceOptions.history && model.safariCount == 0) {
                 HStack {
                     Button("Safari Imports") { show(.safari) }
@@ -142,7 +142,7 @@ struct DeviceSyncSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
-            Text("Send to iPhone")
+            Text(status.connected ? "Send to iPhone" : "Send to iPhone after pairing")
         } footer: {
             Text("Keyline sends indexed pages, Shortcut names and Tab input types. Install the same Shortcuts on your phone.")
         }
@@ -177,6 +177,8 @@ struct DeviceSyncSettings: View {
             if status.macLearning == false {
                 Text("Enable learning sync on your Mac, too.").foregroundStyle(.secondary)
             }
+        } header: {
+            Text(status.connected ? "Search preferences" : "After pairing")
         } footer: {
             Text("Sync shares enabled source names and ranking for matching items. Paths, contact details, mail contents, Full Text queries and destination history stay local.")
         }

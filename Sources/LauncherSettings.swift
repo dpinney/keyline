@@ -73,7 +73,7 @@ struct LauncherSettings: View {
                     get: { selection }, set: { if let pane = $0 { selection = pane } }
                 )) { navigation }
                 .listStyle(.sidebar)
-                .frame(width: 228)
+                .frame(width: 236)
                 Divider()
                 detail(selection)
             }
@@ -90,7 +90,7 @@ struct LauncherSettings: View {
                 .toolbar { done }
                 .navigationDestination(for: SettingsPane.self) { pane in
                     detail(pane)
-                        .navigationTitle(pane == .personal ? "Permissions" : pane.title)
+                        .navigationTitle(pane.title)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar { done }
                 }
@@ -133,21 +133,23 @@ struct LauncherSettings: View {
                     .textCase(nil)
                     .accessibilityIdentifier("settings-group-\(group)")
             }
+            .headerProminence(.increased)
         }
     }
 
     private func rowLabel(_ pane: SettingsPane) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(pane.title).fixedSize(horizontal: false, vertical: true)
+                Text(pane.title).foregroundStyle(.primary)
                 Text(summary(pane)).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif
         } icon: {
-            Image(systemName: pane.icon)
+            Image(systemName: pane.icon).foregroundStyle(.tint)
         }
     }
 
@@ -155,8 +157,7 @@ struct LauncherSettings: View {
         switch pane {
         case .files: fileSummary
         case .mail: mailSummary
-        case .personal:
-            "Manage access on this device"
+        case .personal: "Calendar, Contacts & Reminders"
         case .sync:
             model.pairing.connected ? "Paired with \(model.peerLabel)" : "Pair with your \(model.peerLabel)"
         case .drive:
@@ -166,7 +167,7 @@ struct LauncherSettings: View {
         case .shortcuts: "Add shortcuts by name"
         case .apps: "Custom links and shortcuts"
         #if os(macOS)
-        case .device: model.platformExtras ? "On · Spotlight and local apps" : "Off · Spotlight and local apps"
+        case .device: "Spotlight, Apple Mail and more"
         case .general: "Hotkey, suggestions and learning"
         case .updates: "Version and automatic updates"
         #else
