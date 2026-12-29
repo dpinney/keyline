@@ -1,4 +1,4 @@
-"""Select a tested, unsigned iPhone archive for an internal TestFlight upload."""
+"""Select an exact, tested Apple archive for an internal TestFlight upload."""
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from testflight import require_dispatch
+from testflight import google_client, require_dispatch
 
 
 REPOSITORY = "dpinney/keyline"
@@ -23,11 +23,20 @@ REQUIRED = {
 }
 
 
-def archive_name(client_id):
+MAC_REQUIRED = {
+    "macos": {"Test search and source parsers", "Archive native Mac app for both channels",
+              "Exercise local Drive and Spotlight in the packaged Mac app",
+              "Retain the Mac Xcode archive with symbols"},
+    "Test local signing and automatic restart": {"Rehearse signed Mac update"},
+}
+
+
+def archive_name(client_id, *, mac=False):
     # The public Google client is set outside Git. A variable change must
     # invalidate an archive even when the commit itself is unchanged.
     config = hashlib.sha256(client_id.encode()).hexdigest()
-    return f"TestFlight-Keyline-{config}.xcarchive.zip"
+    prefix = "TestFlight-Keyline-Mac" if mac else "TestFlight-Keyline"
+    return f"{prefix}-{config}.xcarchive.zip"
 
 
 def github(path):
@@ -37,7 +46,7 @@ def github(path):
     return json.loads(data)
 
 
-def select(sha, read=github, *, client_id=""):
+def select(sha, read=github, *, client_id="", mac=False):
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise SystemExit("Expected the full main commit.")
     runs = read(f"workflows/build.yml/runs?branch=main&event=push&head_sha={sha}&per_page=1")["workflow_runs"]
@@ -63,7 +72,7 @@ def select(sha, read=github, *, client_id=""):
     if any(step["name"] == "Run portable checks only" and step["conclusion"] == "success"
            for job in jobs for step in job.get("steps", [])):
         return None
-    for name, steps in REQUIRED.items():
+    for name, steps in (MAC_REQUIRED if mac else REQUIRED).items():
         matches = [job for job in jobs if job["name"] == name]
         if len(matches) != 1:
             raise SystemExit(f"Expected one completed job for {name}.")
@@ -72,11 +81,11 @@ def select(sha, read=github, *, client_id=""):
                 or job["status"] != "completed" or job["conclusion"] != "success"
                 or not steps.issubset(step["name"] for step in job["steps"] if step["conclusion"] == "success")):
             raise SystemExit(f"Could not verify {name}.")
-        if name.startswith("iPhone UI") and "xcode-27" not in job["labels"]:
+        if (name.startswith("iPhone UI") or name == "macos") and "xcode-27" not in job["labels"]:
             return None
 
     artifacts = read(f"runs/{run_id}/artifacts?per_page=100")["artifacts"]
-    expected_name = archive_name(client_id)
+    expected_name = archive_name(client_id, mac=mac)
     matches = [item for item in artifacts if item["name"] == expected_name]
     if not matches:
         return None
@@ -112,21 +121,27 @@ def verify_download(directory, run_id, expected):
 
 
 if __name__ == "__main__":
-    client_id = os.environ.get("KEYLINE_GOOGLE_CLIENT_ID", "")
-    if sys.argv[1:] == ["--name"]:
-        print(f"filename={archive_name(client_id)}")
+    mac = sys.argv[1:2] == ["--mac"]
+    args = sys.argv[2:] if mac else sys.argv[1:]
+    client_id = google_client()
+    if args == ["--name"]:
+        print(f"filename={archive_name(client_id, mac=mac)}")
         sys.exit(0)
-    require_dispatch()
-    if sys.argv[1:] == ["--select"]:
-        result = select(os.environ["GITHUB_SHA"], client_id=client_id)
+    require_dispatch(mac)
+    if args == ["--select"]:
+        result = select(os.environ["GITHUB_SHA"], client_id=client_id, mac=mac)
         if result:
             run_id, digest = result
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 print(f"run_id={run_id}\ndigest={digest}", file=output)
-            print(f"Using the verified iPhone archive from main run {run_id}.")
+            print(f"Using the verified {'Mac' if mac else 'iPhone'} archive from main run {run_id}.")
+        elif mac:
+            raise SystemExit("No tested Mac archive for this main commit and Google client.")
         else:
             print("No current archive available. Building and testing both iPhone profiles.")
-    elif sys.argv[1:] == ["--verify"]:
+    elif args == ["--verify"]:
+        if mac and not os.environ.get("SOURCE_RUN"):
+            raise SystemExit("Missing Mac source run.")
         print(verify_download("incoming", os.environ["SOURCE_RUN"], os.environ["EXPECTED_SHA256"]))
     else:
         raise SystemExit("Choose --name, --select or --verify.")

@@ -426,6 +426,9 @@ private struct UpdateSettings: View {
                     Text("Keyline checks and restarts while the launcher is hidden.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+            } else if launcher.usesTestFlight {
+                Text("Open TestFlight to update Keyline or manage automatic updates.")
+                    .foregroundStyle(.secondary)
             } else {
                 Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
             }

@@ -167,7 +167,8 @@ class TestFlightTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Google Drive"):
                     testflight.check_archive(self.archive)
                 verify.assert_not_called()
-                info["GIDClientID"] = client or "unconfigured.apps.googleusercontent.com"
+                info["GIDClientID"] = testflight.google_client()
+                info["CFBundleURLTypes"] = [{"CFBundleURLSchemes": [".".join(reversed(info["GIDClientID"].split(".")))]}]
                 (app / "Info.plist").write_bytes(plistlib.dumps(info))
                 testflight.check_archive(self.archive)
                 verify.assert_called_once_with(app)
@@ -184,6 +185,55 @@ class TestFlightTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "iPhoneOS"):
                 testflight.check_archive(self.archive)
         self.run_xcode.assert_not_called()
+
+    def test_mac_accepts_only_native_archive_without_updater(self):
+        contents = self.archive / "Products/Applications/Keyline.app/Contents"
+        contents.mkdir(parents=True)
+        props = {"ApplicationPath": "Applications/Keyline.app"}
+        (self.archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": props}))
+        for file in [contents / "MacOS/Keyline", contents / "Resources/AppIcon.icns",
+                     self.archive / "dSYMs/Keyline.app.dSYM/Contents/Resources/DWARF/Keyline"]:
+            file.parent.mkdir(exist_ok=True, parents=True)
+            file.write_bytes(b"test")
+        client = testflight.google_client()
+        scheme = ".".join(reversed(client.split(".")))
+        self.assertIn("KEYLINE_GOOGLE_URL_SCHEME = " + scheme,
+                      (testflight.CONFIG / "Defaults.xcconfig").read_text())
+        valid = dict(CFBundleIdentifier="org.pinney.keyline", CFBundleSupportedPlatforms=["MacOSX"],
+                     CFBundleVersion="32", CFBundleShortVersionString="0.12.0", KeylineTestFlight=True,
+                     ITSAppUsesNonExemptEncryption=False, LSApplicationCategoryType="public.app-category.utilities",
+                     GIDClientID=client, CFBundleURLTypes=[dict(CFBundleURLSchemes=[scheme])])
+        def save(**changes):
+            (contents / "Info.plist").write_bytes(plistlib.dumps(dict(valid, **changes)))
+        for change in [dict(KeylineLocalUpdates=True), dict(KeylineTestFlight=False),
+                       dict(CFBundleSupportedPlatforms=["iPhoneOS"]), dict(CFBundleURLTypes=[])]:
+            save(**change)
+            with self.assertRaises(SystemExit):
+                testflight.check_mac_archive(self.archive)
+        save()
+        testflight.check_mac_archive(self.archive)
+        (contents / "Helpers").mkdir()
+        with self.assertRaises(SystemExit):
+            testflight.check_mac_archive(self.archive)
+
+    @patch.object(testflight, "prepare_mac_access")
+    def test_mac_and_phone_cannot_cross_dispatch(self, prepare):
+        with self.assertRaises(SystemExit):
+            testflight.upload(self.archive, mac=True)
+        self.write_inputs(mac_testflight="true", testflight="true")
+        with self.assertRaises(SystemExit):
+            testflight.upload(self.archive, mac=True)
+        self.write_inputs(mac_testflight="true")
+        with self.assertRaises(SystemExit):
+            testflight.upload(self.archive)
+        def inspect(args, check):
+            options = plistlib.loads(Path(args[args.index("-exportOptionsPlist") + 1]).read_bytes())
+            self.assertIs(options["testFlightInternalTestingOnly"], True)
+            self.assertEqual(options["destination"], "upload")
+        self.run_xcode.side_effect = inspect
+        testflight.upload(self.archive, mac=True)
+        prepare.assert_called_once()
+        self.run_xcode.assert_called_once()
 
 
 if __name__ == "__main__":

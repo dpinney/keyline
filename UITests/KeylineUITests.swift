@@ -117,16 +117,17 @@ final class KeylineUITests: XCTestCase {
         tapButton("settings-drive", in: app, scrollIfNeeded: true)
         // Exercise the same editor on a preconfigured build. Never start
         // Google authorization or submit real credentials from CI.
-        let change = app.buttons["Change client ID"]
-        let preconfigured = change.waitForExistence(timeout: 3)
-        if preconfigured { change.tap() }
+        let signIn = app.buttons["Sign in with Google"]
+        let preconfigured = signIn.waitForExistence(timeout: 5)
+        if preconfigured {
+            capture("Keyline-iPhone-Drive-SignIn")
+            tapButton("Public client ID", in: app, scrollIfNeeded: true)
+            tapButton("Change client ID", in: app, scrollIfNeeded: true)
+        }
         let field = app.textFields["Google iOS client ID"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         capture("Keyline-iPhone-Drive")
         field.tap()
-        if preconfigured, let current = field.value as? String {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
-        }
         field.typeText("12345-abc")
         let save = app.buttons["Save client ID"]
         save.tap()
@@ -134,16 +135,16 @@ final class KeylineUITests: XCTestCase {
         field.tap()
         field.typeText(".apps.googleusercontent.com")
         save.tap()
-        let signIn = app.buttons["Sign in with Google"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         app.terminate()
         launchSettings(app)
         tapButton("settings-drive", in: app, scrollIfNeeded: true)
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         let remove = app.buttons["Remove saved client ID"]
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        remove.tap()
+        tapButton("Public client ID", in: app, scrollIfNeeded: true)
+        tapButton("Remove saved client ID", in: app, scrollIfNeeded: true)
         XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        if preconfigured { XCTAssertTrue(signIn.waitForExistence(timeout: 5)) }
         backToSettings(app)
         tapButton("settings-mail", in: app)
         XCTAssertTrue(app.buttons["Connect iCloud Mail…"].waitForExistence(timeout: 8))

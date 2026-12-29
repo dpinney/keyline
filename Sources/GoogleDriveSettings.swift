@@ -43,7 +43,7 @@ struct GoogleDriveSettings: View {
                 Button("Disconnect Drive", role: .destructive) { Task { await model.disconnectDrive() } }
                     .disabled(model.driveBusy)
             } else if model.googleConfigured && !changingClient {
-                Text("Sign in on each device to find filenames while Drive is still indexing.")
+                Text("Find filenames in My Drive and shared drives, including while your index is building.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Sign in with Google", systemImage: "person.crop.circle") {
                     Task { await model.connectDrive() }
@@ -76,7 +76,7 @@ struct GoogleDriveSettings: View {
                 if model.account == nil {
                     Button("Change client ID") {
                         changingClient = true
-                        clientInput = id
+                        clientInput = ""
                     }
                     .disabled(model.driveBusy)
                     if model.usingImportedClient {

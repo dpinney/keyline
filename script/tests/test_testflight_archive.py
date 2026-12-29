@@ -61,6 +61,20 @@ class TestedArchive(unittest.TestCase):
     def test_exact_successful_push(self):
         self.assertEqual(select(self.sha, self.read), (123, self.digest))
 
+    def test_mac_requires_its_own_passed_checks_and_archive(self):
+        from testflight_archive import MAC_REQUIRED
+        for name, steps in MAC_REQUIRED.items():
+            job = dict(self.jobs[0], name=name,
+                       steps=[{"name": step, "conclusion": "success"} for step in steps])
+            self.jobs.append(job)
+        self.assertIsNone(select(self.sha, self.read, mac=True))
+        self.artifact["name"] = archive_name("", mac=True)
+        self.assertIsNone(select(self.sha, self.read))
+        self.assertEqual(select(self.sha, self.read, mac=True), (123, self.digest))
+        self.jobs[-1]["steps"][0]["conclusion"] = "skipped"
+        with self.assertRaises(SystemExit):
+            select(self.sha, self.read, mac=True)
+
     def test_portable_only_push_forces_fresh_tests_and_never_reuses_an_archive(self):
         marker = {"name": "Run portable checks only", "conclusion": "skipped"}
         self.jobs.append({"name": "Check build options and iPhone fixtures", "steps": [marker]})

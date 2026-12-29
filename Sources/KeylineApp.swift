@@ -38,8 +38,10 @@ struct KeylineApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { launcher.checkForUpdate() }
-                    .disabled(launcher.checkingUpdate)
+                if !launcher.usesTestFlight {
+                    Button("Check for Updates…") { launcher.checkForUpdate() }
+                        .disabled(launcher.checkingUpdate)
+                }
             }
             CommandMenu("Search") {
                 Button("Show Keyline") { launcher.show() }
