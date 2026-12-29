@@ -16,7 +16,7 @@ run_tests() {
     local phase="${2:-$config}" action=test
     local log="$work/$phase.log" result="$work/$phase.xcresult"
     local screens="$output/$profile/$phase"
-    local tests=(testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
+    local tests=(testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
     local options=(-onlyUsePackageVersionsFromResolvedFile)
     if [[ "$phase" == Planning ]]; then
         action=test-without-building
@@ -28,13 +28,13 @@ run_tests() {
         done
     else
         options+=("-skip-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
-        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
+        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
         -parallel-testing-enabled NO -resultBundlePath "$result" \
         "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES "$action" \
-        2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-)' || status=$?
+        2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-|Keyline reliability)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"
         # When XCTest restarts a runner, its screen recording may be incomplete
@@ -78,6 +78,7 @@ PYTHON
     for test in "${tests[@]}"; do
         grep -q "Test Case .* $test.*passed" "$log" || { echo "::error::$test did not pass on $model"; return 1; }
     done
+    grep -m1 "Keyline reliability |" "$log" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
     echo "$phase UI tests passed on $model ($runtime, $profile). Total passed: ${#tests[@]}." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 

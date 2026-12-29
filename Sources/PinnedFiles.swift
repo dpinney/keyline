@@ -90,7 +90,22 @@ actor PinnedFiles {
         resourceIDs.removeValue(forKey: removed.id)
     }
 
-    // Manual refresh only. Skip temporarily unavailable files and avoid
+    // Register a bounded number of individual document presenters. Resolve
+    // their bookmarks off the actor so the pinned title list stays immediate.
+    func observationURLs() async -> [URL] {
+        let pins = Array(((try? load()) ?? []).prefix(32))
+        let work = Task.detached(priority: .utility) {
+            var urls: [URL] = []
+            for pin in pins {
+                if Task.isCancelled { break }
+                if let file = try? Self.resolved(pin).file { urls.append(file.rootURL) }
+            }
+            return urls
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
+    // Skip temporarily unavailable files and avoid
     // blocking other pin operations while a provider resolves bookmarks.
     func refresh() async throws -> Bool {
         let snapshot = try load()

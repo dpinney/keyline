@@ -191,7 +191,7 @@ struct SendChoice: Sendable {
         case .contacts: detail = "View contact"
         case .calendar: detail = "View event"
         case .reminders: detail = "View reminder"
-        case .mail: detail = "View in Mail"
+        case .mail: detail = item.id.hasPrefix("fastmail:") ? "View in Fastmail" : "View in Mail"
         case .apps, .shortcuts:
             guard item.url != nil else { return [] }
             if item.shortcutName != nil {
@@ -204,6 +204,8 @@ struct SendChoice: Sendable {
         var rows: [Self] = [.command("open", "Open", detail, "arrow.up.right.square", .subject(.open))]
         if input.isFile && !item.isFolder {
             rows.append(.command("quick-look", "Quick Look", "Preview this file", "eye", .subject(.quickLook)))
+        } else if item.source == .mail && item.id.hasPrefix("fastmail:") {
+            rows.append(.command("quick-look", "Quick Look", "Preview message text", "eye", .subject(.quickLook)))
         }
         return rows
     }

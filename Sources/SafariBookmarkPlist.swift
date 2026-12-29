@@ -7,7 +7,7 @@ enum SafariBookmarkPlist {
 
         var errorDescription: String? {
             switch self {
-            case .invalid: "Choose a valid Safari Bookmarks.plist file."
+            case .invalid: "Safari’s bookmarks file is unreadable."
             case .tooLarge: "The Safari bookmark library is too large or deeply nested."
             }
         }

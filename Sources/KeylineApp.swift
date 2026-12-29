@@ -31,6 +31,7 @@ struct KeylineApp: App {
                     Task { await model.refreshSafariBookmarks() }
                     Task { await model.refreshLiveSafariHistory() }
                     Task { await model.refreshShortcuts() }
+                    Task { await model.refreshApplicationsIfDue() }
                     Task { await model.refreshAppleMail() }
                 }
         }
@@ -38,8 +39,10 @@ struct KeylineApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { launcher.checkForUpdate() }
-                    .disabled(launcher.checkingUpdate)
+                if !launcher.usesTestFlight {
+                    Button("Check for Updates…") { launcher.checkForUpdate() }
+                        .disabled(launcher.checkingUpdate)
+                }
             }
             CommandMenu("Search") {
                 Button("Show Keyline") { launcher.show() }
@@ -102,7 +105,13 @@ private struct LauncherLifecycle: ViewModifier {
         defer { try? FileManager.default.removeItem(at: root) }
         let title = "Hazel Fixture.txt"
         try Data("violetcanyon".utf8).write(to: root.appendingPathComponent(title))
+        let refresh = Task {
+            await Task.yield()
+            await model.reloadFolders(refreshContents: true)
+        }
         await model.addFolder(root)
+        guard model.folderRoots.first?.title == root.lastPathComponent else { throw CocoaError(.fileReadNoSuchFile) }
+        await refresh.value
         model.source = .files
         model.query = "violetcanyon"
         guard model.results.isEmpty, !model.spotlightSearching else { throw CocoaError(.fileReadUnknown) }
@@ -112,13 +121,13 @@ private struct LauncherLifecycle: ViewModifier {
             throw CocoaError(.fileReadNoSuchFile)
         }
         model.toggleFullText()
+        try await model.verifyFileChanges(in: root)
+        FileHandle.standardOutput.write(Data("Keyline live create, rename and removal passed\n".utf8))
         let timing = try await model.measureEdits(["h", "ha", "haz", "haze", "hazel", "h", "hf"])
         FileHandle.standardOutput.write(Data("Keyline \(timing)\n".utf8))
-        guard let file = model.selected, file.title == title,
-              await model.addShortcutNames("Juniper Review") == 1,
-              let shortcut = model.shortcutCatalog.saved.first(where: { $0.name == "Juniper Review" }),
-              model.shortcutInput(for: shortcut.name) == .off else { throw CocoaError(.fileReadCorruptFile) }
-        model.setShortcutInput(.text, for: shortcut.name)
+        guard let file = model.selected, file.title == title, model.liveFilters.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         for (filter, expected) in [("open", SendChoice.SubjectAction.open), ("ql", .quickLook)] {
             guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
             model.editorText = filter
@@ -133,16 +142,10 @@ private struct LauncherLifecycle: ViewModifier {
             }
         }
         guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
-        model.editorText = "jr"
+        model.editorText = "clipboard"
         try await waitForLauncher()
-        guard let action = model.selected, action.title == shortcut.name,
-              model.hasNextStep(action), model.advanceDestination(action) else { throw CocoaError(.fileReadCorruptFile) }
-        model.editorText = "title only"
-        try await waitForLauncher()
-        guard model.selected?.id == "send:title", model.goBack(), model.query == "jr",
-              model.selected?.id == action.id, model.cancelSend(), model.query == "hf",
+        guard model.selected?.id == "send:clipboard", model.cancelSend(), model.query == "hf",
               model.selected?.id == file.id else { throw CocoaError(.fileReadUnknown) }
-        await model.forgetShortcut(shortcut.id)
         await model.forget(rootItem)
         model.reset()
         FileHandle.standardOutput.write(Data("Keyline shared search and Tab checks passed\n".utf8))
@@ -162,6 +165,16 @@ private struct LauncherLifecycle: ViewModifier {
     @MainActor
     private func verifyLocalDrive() async throws {
         guard !model.hasFileGrants, model.account == nil else { throw CocoaError(.fileWriteFileExists) }
+        model.source = .apps
+        model.query = "Finder"
+        guard model.liveFilters.contains(.apps), model.results.contains(where: {
+            $0.source == .apps && $0.id == "app:com.apple.finder" && $0.url?.isFileURL == true
+        }), !model.liveFilters.contains(.safari), !model.liveFilters.contains(.bookmark),
+        model.liveFilters.contains(.shortcuts) == (model.shortcutCount > 0)
+        else { throw CocoaError(.fileReadUnknown) }
+        let library = model.shortcutCatalog.refreshedAt != nil ? "readable" : "unavailable"
+        FileHandle.standardOutput.write(Data("Keyline installed app checks passed · Shortcuts library \(library)\n".utf8))
+        model.reset()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("GoogleDrive-Keyline-\(UUID().uuidString)", isDirectory: true)
         let folder = root.appendingPathComponent("My Drive/Reports", isDirectory: true)
@@ -342,6 +355,10 @@ private struct LauncherLifecycle: ViewModifier {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
+                #if os(iOS)
+                if phase == .background { model.observeFiles(false) }
+                if phase == .active { model.observeFiles(true) }
+                #endif
                 guard phase == .active else { return }
                 Task { await model.foregrounded() }
             }
@@ -374,9 +391,6 @@ private struct LauncherLifecycle: ViewModifier {
             }
         #endif
         #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: .shortcutNamesChanged)) { _ in
-                Task { await model.reloadShortcutNames() }
-            }
             .onReceive(NotificationCenter.default.publisher(for: .showKeyline)) { _ in
                 model.launchSearch()
             }
@@ -387,28 +401,6 @@ private struct LauncherLifecycle: ViewModifier {
 #if os(iOS)
 private extension Notification.Name {
     static let showKeyline = Notification.Name("Keyline.open")
-    static let shortcutNamesChanged = Notification.Name("Keyline.shortcutNamesChanged")
-}
-
-// Pair with Get My Shortcuts → Get Name. Only the titles are passed to
-// Keyline. Running this action never launches a shortcut from the list.
-struct AddKeylineShortcutNames: AppIntent {
-    static var title: LocalizedStringResource = "Add Shortcut Names to Keyline"
-    static var description = IntentDescription("Add names from Get My Shortcuts and Get Name to the local search index.")
-
-    @Parameter(title: "Names")
-    var names: [String]
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<Int> {
-        var catalog = ShortcutCatalog.load()
-        let count = try catalog.add(names)
-        if count > 0 {
-            try catalog.save()
-            NotificationCenter.default.post(name: .shortcutNamesChanged, object: nil)
-        }
-        return .result(value: count)
-    }
 }
 
 struct SearchKeyline: AppIntent {

@@ -24,119 +24,65 @@ enum ShortcutInput: String, CaseIterable, Sendable {
     }
 }
 
-/// Local names, identifiers and declared input types only. Search and
-/// preview never invoke a shortcut.
-struct ShortcutCatalog: Codable, Equatable, Sendable {
-    struct Entry: Codable, Identifiable, Equatable, Sendable {
+/// The list lives only in memory. Persist preferences separately so neither
+/// a pasted name nor an old library can become an executable result on launch.
+struct ShortcutCatalog: Sendable {
+    struct Entry: Identifiable, Equatable, Sendable {
         let id: UUID
         let name: String
-        // Optional so earlier peers and local catalogs remain readable.
-        var tabInput: String? = nil
+    }
+
+    private struct Preferences: Codable {
+        var inputs: [String: String]?
+        var automatic: Bool?
     }
 
     enum Failure: LocalizedError {
-        case invalid, unavailable
+        case unavailable
 
         var errorDescription: String? {
-            switch self {
-            case .invalid: "Use one shortcut name per line, up to 1,024 bytes per name."
-            case .unavailable: "Couldn’t read the Shortcuts library. Open Shortcuts, then refresh or add names below."
-            }
+            "Couldn’t read the Shortcuts library. Open Shortcuts, then refresh."
         }
     }
 
     private static let storageKey = "keyline.shortcutCatalog.v1"
-    private(set) var saved: [Entry] = []
-    private var inputs: [String: String]?
+    private var preferences = Preferences(automatic: true)
+    private(set) var library: [Entry] = []
+    private(set) var refreshedAt: Date?
+    var automatic: Bool { preferences.automatic ?? false }
+
+    static func liveSettings(from defaults: UserDefaults = .standard) -> Self {
+        var result = Self()
+        if let data = defaults.data(forKey: storageKey + ".settings") ?? defaults.data(forKey: storageKey),
+           let preferences = try? JSONDecoder().decode(Preferences.self, from: data) {
+            result.preferences = preferences
+        }
+        return result
+    }
+
+    func saveSettings(to defaults: UserDefaults = .standard) throws {
+        defaults.set(try JSONEncoder().encode(preferences), forKey: Self.storageKey + ".settings")
+    }
 
     mutating func setInput(_ policy: ShortcutInput, for name: String) throws {
-        let name = try Self.checkedName(name)
-        if inputs == nil { inputs = [:] }
-        inputs?[name] = policy.rawValue
+        guard library.contains(where: { $0.name == name }) else { throw Failure.unavailable }
+        if preferences.inputs == nil { preferences.inputs = [:] }
+        preferences.inputs?[name] = policy.rawValue
     }
 
-    func input(for name: String, fromMac: ShortcutInput? = nil) -> ShortcutInput {
-        if let raw = inputs?[name] { return ShortcutInput(rawValue: raw) ?? .off }
-        // This is the one built-in two-line integration. It is available
-        // only if the user has added 1THT or it exists in the shared catalog.
-        return fromMac ?? (name.lowercased() == "1tht" ? .text : .off)
+    func input(for name: String) -> ShortcutInput {
+        if let raw = preferences.inputs?[name] { return ShortcutInput(rawValue: raw) ?? .off }
+        return name.lowercased() == "1tht" ? .text : .off
     }
 
-    var sharedEntries: [Entry] {
-        entries.map { entry in
-            Entry(id: entry.id, name: entry.name, tabInput: inputs?[entry.name])
-        }
-    }
-
-    #if os(macOS)
-    private(set) var library: [Entry] = []
-    private(set) var automatic = true
-    private(set) var refreshedAt: Date?
-    #endif
-
-    static func load(from defaults: UserDefaults = .standard) -> Self {
-        guard let data = defaults.data(forKey: storageKey),
-              let catalog = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return catalog
-    }
-
-    func save(to defaults: UserDefaults = .standard) throws {
-        defaults.set(try JSONEncoder().encode(self), forKey: Self.storageKey)
-    }
-
-    private static func checkedName(_ raw: String) throws -> String {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.utf8.count <= 1024, ApplicationSource.shortcutURL(named: name) != nil
-        else { throw Failure.invalid }
-        return name
-    }
-
-    var entries: [Entry] {
-        #if os(macOS)
-        guard !library.isEmpty else { return saved }
-        guard !saved.isEmpty else { return library }
-        let detected = Set(library.map(\.name))
-        return library + saved.filter { !detected.contains($0.name) }
-        #else
-        return saved
-        #endif
-    }
-
-    @discardableResult
-    mutating func add(_ names: [String], includingLibrary: Bool = true) throws -> Int {
-        var known = Set((includingLibrary ? entries : saved).map(\.name))
-        var newEntries: [Entry] = []
-        for name in names {
-            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            let title = try Self.checkedName(name)
-            if known.insert(title).inserted {
-                newEntries.append(Entry(id: UUID(), name: title))
-            }
-        }
-        saved.append(contentsOf: newEntries)
-        saved.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return newEntries.count
-    }
-
-    mutating func remove(_ id: UUID) {
-        if let name = saved.first(where: { $0.id == id })?.name { inputs?.removeValue(forKey: name) }
-        saved.removeAll { $0.id == id }
-    }
-
-    // Existing app launchers can have a custom label. Preserve both names
-    // when they differ, and prefer the old learned ID for identical rows.
-    func items(alongside apps: [SearchItem]) -> [SearchItem] {
-        var names = Set(apps.compactMap { item -> String? in
-            guard item.shortcutName == item.title else { return nil }
-            return item.title
-        })
-        var seen = Set<UUID>()
-        return entries.compactMap { entry in
-            guard names.insert(entry.name).inserted, seen.insert(entry.id).inserted,
+    var items: [SearchItem] {
+        var names = Set<String>()
+        return library.compactMap { entry -> SearchItem? in
+            guard names.insert(entry.name).inserted,
                   let url = ApplicationSource.shortcutURL(named: entry.name) else { return nil }
             return SearchItem(id: "shortcut:\(entry.id.uuidString)", title: entry.name,
                               detail: "Run Apple Shortcut", url: url, source: .shortcuts, icon: "square.stack.3d.up")
-        }
+        }.sorted(by: SearchItem.folderOrder)
     }
 
     static func editorURL(for name: String) -> URL? {
@@ -146,13 +92,14 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
         return parts.url
     }
 
-    #if os(macOS)
     mutating func setAutomatic(_ enabled: Bool) {
-        automatic = enabled
-        if !enabled {
-            library = []
-            refreshedAt = nil
-        }
+        preferences.automatic = enabled
+        if !enabled { clearLibrary() }
+    }
+
+    mutating func clearLibrary() {
+        library = []
+        refreshedAt = nil
     }
 
     mutating func replaceLibrary(with entries: [Entry]) {
@@ -161,9 +108,7 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
         refreshedAt = Date()
     }
 
-    // 'shortcuts list --show-identifiers' ends each line with " (UUID)".
-    // Reject a malformed snapshot atomically so a failed sync can't erase
-    // cached titles or change a learned shortcut to point somewhere else.
+    // Each line of shortcuts list --show-identifiers ends with " (UUID)".
     static func parseList(_ text: String) throws -> [Entry] {
         var seen = Set<UUID>()
         return try text.split(whereSeparator: \.isNewline).compactMap { raw in
@@ -172,11 +117,14 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
                 throw Failure.unavailable
             }
             guard seen.insert(id).inserted else { return nil }
-            let title = try checkedName(String(raw[..<separator.lowerBound]))
+            let title = String(raw[..<separator.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, title.utf8.count <= 1024,
+                  ApplicationSource.shortcutURL(named: title) != nil else { throw Failure.unavailable }
             return Entry(id: id, name: title)
         }
     }
 
+    #if os(macOS)
     static func readLibrary() async throws -> [Entry] {
         try await Task.detached(priority: .utility) {
             let process = Process()

@@ -20,6 +20,12 @@ final class DestinationTests: XCTestCase {
                                   canPlan: plans, peer: peer)
     }
 
+    func testFastmailOffersOpenAndExplicitQuickLook() {
+        let row = SearchItem(id: "fastmail:account:M1", title: "Note", detail: "",
+                             url: URL(string: "https://app.fastmail.com/mail/show/M1"), source: .mail, icon: "envelope")
+        XCTAssertEqual(actions(ActionInput(row)).primary.prefix(2).map(\.row.id), ["send:open", "send:quick-look"])
+    }
+
     func testOpenAndQuickLookTargetOneResolvedDocumentOnly() throws {
         let input = ActionInput(file, file: URL(fileURLWithPath: "/tmp/Budget.pdf"))
         let primary = actions(input).primary
@@ -179,20 +185,24 @@ final class DestinationTests: XCTestCase {
         XCTAssertFalse(actions(plain).primary.contains { $0.row.id == "send:1tht" })
     }
 
-    func testOnlyDeclaredCompatibleShortcutsAppearAndLocalChoiceOverridesMac() throws {
+    func testOnlyCompatibleShortcutsFromTheCurrentLibraryAppear() throws {
         let names = ["Email Review", "Read Site", "Convert File", "Launch Only", "1THT"]
         var catalog = ShortcutCatalog()
-        try catalog.add(names)
-        let items = catalog.items(alongside: [])
+        let entries = names.map { ShortcutCatalog.Entry(id: UUID(), name: $0) }
+        catalog.replaceLibrary(with: entries)
+        let items = catalog.items
         XCTAssertEqual(catalog.input(for: names[3]), .off)
-        XCTAssertEqual(catalog.input(for: names[3], fromMac: .web), .web)
-        try catalog.setInput(.off, for: names[3])
-        XCTAssertEqual(catalog.input(for: names[3], fromMac: .web), .off)
         try catalog.setInput(.text, for: names[0])
         try catalog.setInput(.web, for: names[1])
         try catalog.setInput(.file, for: names[2])
-        let restored = try JSONDecoder().decode(ShortcutCatalog.self, from: JSONEncoder().encode(catalog))
-        XCTAssertEqual(restored.sharedEntries.first { $0.name == "Convert File" }?.tabInput, "file")
+        let suite = "KeylineTest-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try catalog.saveSettings(to: defaults)
+        var restored = ShortcutCatalog.liveSettings(from: defaults)
+        XCTAssertTrue(restored.items.isEmpty)
+        restored.replaceLibrary(with: entries)
+        XCTAssertEqual(restored.input(for: "Convert File"), .file)
         let rules = Dictionary(uniqueKeysWithValues: names.map { ($0, restored.input(for: $0)) })
         let web = SearchItem(id: "drive:folder", title: "Board", detail: "", url: URL(string: "https://example.org"),
                              source: .drive, icon: "doc")
@@ -210,9 +220,9 @@ final class DestinationTests: XCTestCase {
                                          canCompose: false, canPlan: [], peer: nil)
         XCTAssertTrue(unknown.shortcuts.isEmpty)
         XCTAssertFalse(unknown.primary.contains { $0.row.id == "send:1tht" })
-        let removed = try XCTUnwrap(restored.saved.first { $0.name == "Convert File" })
-        catalog.remove(removed.id)
-        XCTAssertEqual(catalog.input(for: removed.name), .off)
+        restored.replaceLibrary(with: entries.filter { $0.name != "Convert File" })
+        XCTAssertFalse(restored.items.contains { $0.title == "Convert File" })
+        XCTAssertThrowsError(try restored.setInput(.text, for: "Convert File"))
     }
 
     func testOriginalLinkRequiresExplicitCopyAndStaysOutOfOtherActions() throws {

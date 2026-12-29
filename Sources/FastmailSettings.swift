@@ -12,7 +12,9 @@ struct FastmailSettings: View {
                 editor
             } else if let username = model.fastmail.username {
                 Label(username, systemImage: "envelope")
-                Text("\(model.fastmail.count.formatted()) recent messages indexed across folders")
+                Text("\(model.fastmail.count.formatted()) recent headers across folders")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Choose Mail to search older messages. Keyline encrypts recent headers on this device and fetches message text only for Quick Look.")
                     .font(.footnote).foregroundStyle(.secondary)
                 AutomaticSearchControl(model: model, provider: .fastmail)
                 Button("Refresh Fastmail", systemImage: "arrow.clockwise") {

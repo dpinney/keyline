@@ -41,7 +41,26 @@ final class LauncherModel: ObservableObject {
             updateSearch()
         }
     }
+    #if os(macOS)
     @Published private(set) var platformExtras = UserDefaults.standard.bool(forKey: "platformExtras")
+    #else
+    let platformExtras = false
+    #endif
+
+    // The Local menu only lists direct readers. No presets or copied catalogs.
+    var liveFilters: [SearchSource] {
+        #if os(macOS)
+        guard platformExtras else { return [] }
+        var sources = [SearchSource]()
+        if appsCount > 0 { sources.append(.apps) }
+        if liveSafariBookmarks && bookmarkCount > 0 { sources.append(.bookmark) }
+        if liveSafariHistory && safariCount > 0 { sources.append(.safari) }
+        if shortcutCatalog.automatic && shortcutCount > 0 { sources.append(.shortcuts) }
+        return sources
+        #else
+        return []
+        #endif
+    }
     @Published private(set) var suggestsDestinations = !UserDefaults.standard.bool(forKey: "disableTabSuggestions")
     @Published private var destinationHistory = DestinationHistory.load()
     private var suggestionRevision = 0
@@ -93,12 +112,7 @@ final class LauncherModel: ObservableObject {
 
     var needsSourceSetup: Bool {
         !initialLoad && !driveBusy && !mailBusy && !fastmail.busy && !refreshingFiles &&
-            enabledSharedSources.isEmpty && !platformExtras && !pairing.connected &&
-            searchableBookmarks == 0 && searchableHistory == 0 && shortcutCount == 0 && appShortcuts.isEmpty
-    }
-
-    private var incompleteDrive: Bool {
-        driveCache == nil || driveCoveragePartial || driveBusy || driveCache?.snapshot.isProvisional == true || driveNotice != nil
+            enabledSharedSources.isEmpty && !platformExtras && !pairing.connected
     }
 
     // Offer the explicit filters for accounts which haven't received this
@@ -108,9 +122,7 @@ final class LauncherModel: ObservableObject {
               query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }
         var manual = Set<SearchSource>()
         if account != nil, !driveOffline,
-           source == .files || localLaunchQuery || !automaticallySearches(.drive),
-           OnlineLookup(source: .drive, fullText: false, query: query, incompleteDrive: incompleteDrive,
-                        results: results).drive {
+           source == .files || localLaunchQuery || !automaticallySearches(.drive) {
             manual.insert(.drive)
         }
         if source == nil,
@@ -124,8 +136,7 @@ final class LauncherModel: ObservableObject {
     private var lookupPlan: OnlineLookup {
         let allowed = !localLaunchQuery && source == nil && !searchesFullText
             ? Set(OnlineAccount.allCases.filter { automaticallySearches($0) }) : []
-        return OnlineLookup(source: source, fullText: searchesFullText, query: query,
-                            incompleteDrive: incompleteDrive, results: results, automatic: allowed)
+        return OnlineLookup(source: source, fullText: searchesFullText, query: query, automatic: allowed)
     }
     #if os(macOS)
     @Published private(set) var spotlightScope = SpotlightScope(defaults: .standard)
@@ -190,10 +201,9 @@ final class LauncherModel: ObservableObject {
         do {
             var next = shortcutCatalog
             try next.setInput(rule, for: name)
-            try next.save()
+            try next.saveSettings()
             shortcutCatalog = next
             rebuildShortcutItems()
-            indexChangedForPairing()
         } catch { actionError = error.localizedDescription }
     }
 
@@ -226,7 +236,6 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var safariLiveMessage: String?
     @Published private(set) var safariNeedsPermission = false
     #endif
-    @Published private(set) var appShortcuts: [ApplicationShortcut] = []
     @Published private(set) var folderRoots: [SearchItem] = []
     @Published private(set) var pinnedFiles: [SearchItem] = []
     @Published private(set) var folderBusy = false
@@ -299,28 +308,25 @@ final class LauncherModel: ObservableObject {
     private var folderRevision = 0
     private var folderScan: Task<[SearchItem], Error>?
     private let folderCache = FolderTitleCache()
+    private lazy var observation = FolderObservation { [weak self] kind in self?.scheduleFileChange(kind) }
+    private var pinObservation: Task<Void, Never>?
+    private var fileChanges = Set<FolderObservation.Kind>()
+    private var fileChangeTask: Task<Void, Never>?
     private var folderIndex: Task<SearchIndex, Never>?
     private let mail = MailSource()
-    private let safari = SafariHistorySource()
     private let bookmarks = SafariBookmarkSource()
     private var bookmarkIndex: SearchIndex?
-    private var localBookmarks: [SearchItem] = []
     private var deviceExchange: DeviceExchange?
     private var deviceFolder: SyncFolder?
     private var deviceIndex: ReceivedIndex?
-    private var deviceRevision = 0
-    private var shortcutAliases: [String: String] = [:]
     private var pendingLearning: SearchUsage?
     @Published private var handoff: DeviceHandoff?
     private var handoffTask: Task<Void, Never>?
     @Published private(set) var incomingItem: SearchItem?
     private var devicePending = DeviceRefreshQueue()
-    private var deviceDebounce: Task<Void, Never>?
     private var lastDeviceCheck: ContinuousClock.Instant?
     @Published private(set) var pairing = DeviceSyncStatus()
     @Published private(set) var deviceOptions = DeviceSyncOptions.saved
-    var searchableBookmarks: Int { bookmarkCount + pairing.bookmarks }
-    var searchableHistory: Int { safariCount + pairing.history }
     private let localText = LocalTextSearch()
     private var driveCache: DriveCache? {
         didSet {
@@ -572,16 +578,13 @@ final class LauncherModel: ObservableObject {
     func start() async {
         guard startup == .idle else { return }
         startup = .loadingSettings
-        // Even a large Shortcuts library should leave the first keystroke
-        // free of file reads and JSON decoding.
-        let saved = await Task.detached(priority: .userInitiated) { [storage] in
-            let usage = (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
-            return (usage: usage, shortcuts: ShortcutCatalog.load(), apps: ApplicationSource.loadShortcuts())
+        Task.detached(priority: .utility) { [launch = Date()] in PreviewFiles.cleanInterrupted(before: launch) }
+        ranking.usage = await Task.detached(priority: .userInitiated) { [storage] in
+            (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
         }.value
-        ranking.usage = saved.usage
-        // An App Intent can import names while the initial read is in flight.
-        if shortcutCatalog == ShortcutCatalog() { shortcutCatalog = saved.shortcuts }
-        appShortcuts = saved.apps
+        #if os(macOS)
+        shortcutCatalog = ShortcutCatalog.liveSettings()
+        #endif
         startup = .loadingSources
         if hasQuery { rank() }
         #if os(macOS)
@@ -596,9 +599,11 @@ final class LauncherModel: ObservableObject {
         async let restore: Void = restoreDrive()
         async let restoreMail: Void = refreshMail()
         async let restoreFastmail: Void = refreshFastmail()
-        // Keep provider access off the first keystroke. On Mac publish only
-        // after the two Safari sources have finished their initial read.
-        async let restoreBrowsing: Void = restoreBrowsingSources()
+        #if os(macOS)
+        Task { await refreshSafariBookmarks() }
+        Task { await refreshLiveSafariHistory() }
+        #endif
+        async let pairingReady: Void = restorePairing()
         // Slow file providers must not hold up Contacts, Calendar or Drive.
         async let personal: Void = refreshAppleSources(restoreCache: true)
         if await updatePins() { await rebuild() }
@@ -607,20 +612,7 @@ final class LauncherModel: ObservableObject {
         await restore
         await restoreMail
         await restoreFastmail
-        await restoreBrowsing
-    }
-
-    private func restoreBrowsingSources() async {
-        async let bookmarksReady: Void = startSafariBookmarks()
-        async let historyReady: Void = startSafariHistory()
-        #if os(iOS)
-        await restorePairing()
-        #endif
-        await bookmarksReady
-        await historyReady
-        #if os(macOS)
-        await restorePairing()
-        #endif
+        await pairingReady
     }
 
     func foregrounded() async {
@@ -637,10 +629,11 @@ final class LauncherModel: ObservableObject {
         Task { await refreshShortcuts() }
         Task { await refreshAppleMail() }
         Task { await refreshSafariBookmarks() }
+        Task { await refreshLiveSafariHistory() }
+        Task { await refreshApplicationsIfDue() }
         // Refocusing the launcher must never restart a long provider scan.
         let interval: TimeInterval = 300
         #else
-        await reloadShortcutNames()
         let interval: TimeInterval = 60
         #endif
         let due = !folderBusy && (folderRefreshedAt.map { Date().timeIntervalSince($0) > interval } ?? true)
@@ -1072,7 +1065,7 @@ final class LauncherModel: ObservableObject {
         #if os(macOS)
         if item.mailRowID != nil { return useAppleMail && appleMailStamp != nil }
         #endif
-        if item.id.hasPrefix("fastmail:") { return fastmailStore.contains(item.id) }
+        if item.id.hasPrefix("fastmail:") { return canResolveFastmail(item.id) && fastmailStore.contains(item.id) }
         guard let mailPrefix else { return false }
         return item.id.hasPrefix(mailPrefix)
     }
@@ -1081,64 +1074,27 @@ final class LauncherModel: ObservableObject {
         mailAvailable(item) || canResolveFastmail(item.id)
     }
 
-    private func startSafariBookmarks() async {
-        #if os(macOS)
-        if liveSafariBookmarks {
-            await refreshSafariBookmarks()
-            return
-        }
-        #endif
-        await updateImportedBookmarks(restoring: true) { try $0.load() }
-    }
-
-    func importSafariBookmarks(_ url: URL) async {
-        await updateImportedBookmarks { try $0.importBookmarks(url: url) }
-    }
-
-    func clearSafariBookmarks() async {
-        await updateImportedBookmarks { source in
-            try source.clear()
-            return []
-        }
-    }
-
-    private func updateImportedBookmarks(restoring: Bool = false,
-        _ read: @escaping @Sendable (SafariBookmarkSource) throws -> [SearchItem]) async {
-        #if os(macOS)
-        guard !liveSafariBookmarks else { return }
-        #endif
-        guard !bookmarkBusy else { return }
-        bookmarkBusy = true
-        defer { bookmarkBusy = false }
-        do {
-            let source = bookmarks
-            let items = try await Task.detached(priority: .userInitiated) { try read(source) }.value
-            await applyBookmarks(items)
-        } catch {
-            if restoring { await applyBookmarks([]) }
-            actionError = error.localizedDescription
-        }
-    }
-
+    #if os(macOS)
     private func applyBookmarks(_ items: [SearchItem]) async {
         guard bookmarkIndex != nil || !items.isEmpty else { return }
         bookmarkIndex = items.isEmpty ? nil : await Task.detached(priority: .userInitiated) {
             SearchIndex(items: items)
         }.value
-        localBookmarks = items
         bookmarkCount = items.count
-        indexChangedForPairing()
         await rebuild()
     }
 
-    #if os(macOS)
     func setLiveSafariBookmarks(_ enabled: Bool) async {
         guard !bookmarkBusy, liveSafariBookmarks != enabled else { return }
         liveBookmarksEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "liveSafariBookmarks")
         bookmarkStamp = nil
         bookmarkIssue = nil
-        await startSafariBookmarks()
+        if enabled { await refreshSafariBookmarks() }
+        else {
+            if source == .bookmark { source = nil }
+            await applyBookmarks([])
+        }
     }
 
     func refreshSafariBookmarks(force: Bool = false) async {
@@ -1148,7 +1104,7 @@ final class LauncherModel: ObservableObject {
         let reader = bookmarks
         let previous = force ? nil : bookmarkStamp
         do {
-            let snapshot = try await Task.detached { try reader.live(after: previous) }.value
+            let snapshot = try await Task.detached { try reader.live(after: previous, home: FolderCatalog.accountHome) }.value
             guard let snapshot else { return }
             bookmarkIssue = nil
             bookmarkStamp = snapshot.stamp
@@ -1157,65 +1113,6 @@ final class LauncherModel: ObservableObject {
             bookmarkStamp = nil
             bookmarkIssue = error as? SafariBookmarkSource.Failure ?? .damaged
             await applyBookmarks([])
-        }
-    }
-    #endif
-
-    func importSafariHistory(_ url: URL) async {
-        #if os(macOS)
-        guard !liveSafariHistory else { return }
-        #endif
-        guard !safariBusy else { return }
-        safariBusy = true
-        defer { safariBusy = false }
-        do {
-            let source = safari
-            let items = try await Task.detached(priority: .userInitiated) {
-                try source.importHistory(url: url)
-            }.value
-            await applySafariItems(items)
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-
-    func clearSafariHistory() async {
-        #if os(macOS)
-        guard !liveSafariHistory else { return }
-        #endif
-        guard !safariBusy else { return }
-        safariBusy = true
-        defer { safariBusy = false }
-        do {
-            let source = safari
-            try await Task.detached { try source.clear() }.value
-            await applySafariItems([])
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-
-    private func startSafariHistory() async {
-        #if os(macOS)
-        if liveSafariHistory {
-            await refreshLiveSafariHistory()
-            return
-        }
-        #endif
-        await restoreSafariHistory()
-    }
-
-    private func restoreSafariHistory() async {
-        guard !safariBusy else { return }
-        safariBusy = true
-        defer { safariBusy = false }
-        do {
-            let source = safari
-            let items = try await Task.detached { try source.load() }.value
-            await applySafariItems(items)
-        } catch {
-            await applySafariItems([])
-            actionError = error.localizedDescription
         }
     }
 
@@ -1227,11 +1124,9 @@ final class LauncherModel: ObservableObject {
             SearchIndex(items: items)
         }
         safariCount = items.count
-        indexChangedForPairing()
         await rebuild()
     }
 
-    #if os(macOS)
     func setLiveSafariHistory(_ enabled: Bool) async {
         guard !safariBusy, liveSafariHistory != enabled else { return }
         liveHistoryEnabled = enabled
@@ -1239,7 +1134,11 @@ final class LauncherModel: ObservableObject {
         safariLastChecked = nil
         safariLiveMessage = nil
         safariNeedsPermission = false
-        await startSafariHistory()
+        if enabled { await refreshLiveSafariHistory() }
+        else {
+            if source == .safari { source = nil }
+            await applySafariItems([])
+        }
     }
 
     func refreshLiveSafariHistory(force: Bool = false) async {
@@ -1259,7 +1158,7 @@ final class LauncherModel: ObservableObject {
             let issue = error as? SafariLiveHistorySource.ReadError
             safariNeedsPermission = issue == .permissionDenied
             safariLiveMessage = error.localizedDescription
-            if issue != .databaseBusy { await applySafariItems([]) }
+            await applySafariItems([])
         }
     }
     #endif
@@ -1387,6 +1286,7 @@ final class LauncherModel: ObservableObject {
         await rebuild()
     }
 
+    #if os(macOS)
     func setPlatformExtras(_ enabled: Bool) async {
         guard !changingSources, !safariBusy, !bookmarkBusy, enabled != platformExtras else { return }
         changingSources = true
@@ -1394,7 +1294,20 @@ final class LauncherModel: ObservableObject {
         if !isGlobalSearch || navigationLoading { reset() }
         platformExtras = enabled
         UserDefaults.standard.set(enabled, forKey: "platformExtras")
-        #if os(macOS)
+        if !enabled {
+            liveReaderTask?.cancel()
+            if let source, SettingsGroup.local.filters.contains(source) { self.source = nil }
+            bookmarkIndex = nil
+            bookmarkCount = 0
+            safariItems = []
+            safariIndex?.cancel()
+            safariIndex = nil
+            safariCount = 0
+            shortcutCatalog.clearLibrary()
+            appItems = []
+            appsCount = 0
+            rebuildShortcutItems()
+        }
         cancelSpotlight()
         shortcutRevision += 1
         shortcutBusy = false
@@ -1415,93 +1328,75 @@ final class LauncherModel: ObservableObject {
         await clearAppleMail()
         async let personalFolders: Void = reloadFolders()
         async let mailRefresh: Void = refreshAppleMail(force: true)
-        async let bookmarkRefresh: Void = startSafariBookmarks()
-        async let historyRefresh: Void = startSafariHistory()
+        async let bookmarkRefresh: Void = refreshSafariBookmarks()
+        async let historyRefresh: Void = refreshLiveSafariHistory()
         async let shortcutRefresh: Void = refreshShortcuts(force: true)
-        #endif
         await reloadApplications()
-        #if os(macOS)
         await personalFolders
         await mailRefresh
         await bookmarkRefresh
         await historyRefresh
         await shortcutRefresh
-        indexChangedForPairing()
-        #endif
         updateSearch()
     }
 
-    var activeShortcuts: ShortcutCatalog {
-        #if os(macOS)
-        var result = shortcutCatalog
-        if !platformExtras { result.setAutomatic(false) }
-        return result
-        #else
-        return shortcutCatalog
-        #endif
+    private var appsCheckedAt: ContinuousClock.Instant?
+    private var liveReaderTask: Task<Void, Never>?
+
+    private func checkLiveReaders() {
+        liveReaderTask?.cancel()
+        guard platformExtras, hasQuery, isGlobalSearch,
+              source == nil || SettingsGroup.local.filters.contains(where: { $0 == source }) else { return }
+        // Re-check the source after typing stops, even if the launcher has
+        // remained open while the local library changed.
+        liveReaderTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard let self, platformExtras else { return }
+            if source == nil || source == .bookmark { await refreshSafariBookmarks() }
+            if !Task.isCancelled && (source == nil || source == .safari) { await refreshLiveSafariHistory() }
+            if !Task.isCancelled && (source == nil || source == .apps) { await refreshApplicationsIfDue() }
+            if !Task.isCancelled && (source == nil || source == .shortcuts) { await refreshShortcuts() }
+        }
     }
+
+    func refreshApplicationsIfDue() async {
+        guard platformExtras, appsCheckedAt.map({ ContinuousClock.now - $0 > .seconds(5) }) ?? true else { return }
+        await reloadApplications()
+    }
+    #endif
 
     func reloadApplications(reindex: Bool = true) async {
         appRefreshRevision += 1
         let revision = appRefreshRevision
-        let items = await ApplicationSource.items(custom: appShortcuts, platformExtras: platformExtras)
+        #if os(macOS)
+        appsCheckedAt = .now
+        #endif
+        let items = await ApplicationSource.items(platformExtras: platformExtras)
         guard revision == appRefreshRevision, !Task.isCancelled else { return }
+        guard items != appItems else { return }
         appItems = items
         appsCount = items.count
-        rebuildShortcutItems()
         if reindex { await rebuild() }
     }
 
     private func rebuildShortcutItems() {
-        shortcutAliases = deviceIndex?.shortcutAliases(local: shortcutCatalog.saved) ?? [:]
-        shortcutItems = activeShortcuts.items(alongside: appItems)
-        if let deviceIndex {
-            shortcutItems += deviceIndex.shortcutItems(excluding: shortcutItems + appItems)
-        }
-        let launchers = shortcutItems + appItems.filter { $0.shortcutName != nil }
-        shortcutCount = launchers.count
-        var shared: [String: ShortcutInput] = [:]
-        for entry in deviceIndex?.shortcuts ?? [] {
-            if let raw = entry.tabInput { shared[entry.name] = ShortcutInput(rawValue: raw) ?? .off }
-        }
+        #if os(macOS)
+        shortcutItems = platformExtras ? shortcutCatalog.items : []
+        #else
+        shortcutItems = []
+        #endif
+        shortcutCount = shortcutItems.count
         // Resolve capabilities once per catalog change. Tab should not
         // inspect thousands of ordinary launchers on the main actor.
         var policies: [String: ShortcutInput] = [:]
-        textDestinations = launchers.filter { launcher in
+        textDestinations = shortcutItems.filter { launcher in
             guard let name = launcher.shortcutName else { return false }
-            let policy = shortcutCatalog.input(for: name, fromMac: shared[name])
+            let policy = shortcutCatalog.input(for: name)
             guard policy != .off else { return false }
             policies[name] = policy
             return true
         }
         shortcutInputs = policies
-    }
-
-    private func storeShortcuts(_ next: ShortcutCatalog) async throws {
-        try next.save()
-        shortcutCatalog = next
-        indexChangedForPairing()
-        rebuildShortcutItems()
-        await rebuild()
-    }
-
-    func addShortcutNames(_ text: String) async -> Int? {
-        do {
-            var next = shortcutCatalog
-            let added = try next.add(text.components(separatedBy: .newlines), includingLibrary: platformExtras)
-            if added > 0 { try await storeShortcuts(next) }
-            return added
-        } catch {
-            actionError = error.localizedDescription
-            return nil
-        }
-    }
-
-    func forgetShortcut(_ id: UUID) async {
-        var next = shortcutCatalog
-        next.remove(id)
-        do { try await storeShortcuts(next) }
-        catch { actionError = error.localizedDescription }
     }
 
     #if os(macOS)
@@ -1512,14 +1407,18 @@ final class LauncherModel: ObservableObject {
         var next = shortcutCatalog
         next.setAutomatic(enabled)
         do {
-            try await storeShortcuts(next)
+            try next.saveSettings()
+            shortcutCatalog = next
+            if !enabled && source == .shortcuts { source = nil }
+            rebuildShortcutItems()
+            await rebuild()
             if enabled { await refreshShortcuts(force: true) }
         } catch { actionError = error.localizedDescription }
     }
 
     func refreshShortcuts(force: Bool = false) async {
         guard ready, platformExtras, shortcutCatalog.automatic, !shortcutBusy else { return }
-        guard force || shortcutCheckedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        guard force || shortcutCheckedAt.map({ Date().timeIntervalSince($0) >= 5 }) ?? true else { return }
         shortcutRevision += 1
         let revision = shortcutRevision
         shortcutCheckedAt = Date()
@@ -1531,70 +1430,26 @@ final class LauncherModel: ObservableObject {
             var next = shortcutCatalog
             next.replaceLibrary(with: detected)
             shortcutMessage = nil
-            if shortcutCatalog.library != detected {
-                try await storeShortcuts(next)
-            } else {
-                try next.save()
-                shortcutCatalog = next
-            }
+            let changed = shortcutCatalog.library != detected
+            shortcutCatalog = next
+            if !changed { return }
         } catch {
             guard revision == shortcutRevision else { return }
             shortcutMessage = ShortcutCatalog.Failure.unavailable.localizedDescription
+            shortcutCatalog.clearLibrary()
         }
-    }
-    #else
-    func reloadShortcutNames() async {
-        let updated = ShortcutCatalog.load()
-        guard updated != shortcutCatalog else { return }
-        shortcutCatalog = updated
         rebuildShortcutItems()
         await rebuild()
     }
     #endif
 
-    @discardableResult
-    func addAppShortcut(name: String, destination: String) async -> Bool {
-        do {
-            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            var next = appShortcuts
-            let previous = next.firstIndex { $0.name.compare(cleanName, options: .caseInsensitive) == .orderedSame }
-            let shortcut = try ApplicationSource.makeShortcut(
-                name: name, destination: destination, id: previous.map { next[$0].id } ?? UUID()
-            )
-            if let previous {
-                next[previous] = shortcut
-            } else {
-                next.append(shortcut)
-            }
-            next.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            try ApplicationSource.saveShortcuts(next)
-            appShortcuts = next
-            await reloadApplications()
-            return true
-        } catch {
-            actionError = error.localizedDescription
-            return false
-        }
-    }
-
-    func removeAppShortcut(_ id: UUID) async {
-        do {
-            let next = appShortcuts.filter { $0.id != id }
-            try ApplicationSource.saveShortcuts(next)
-            appShortcuts = next
-            await reloadApplications()
-        } catch {
-            actionError = error.localizedDescription
-        }
-    }
-
     func addFolder(_ url: URL, writable: Bool = false) async {
         do {
-            try await folders.add(url, writable: writable)
+            let granted = try await folders.add(url, writable: writable)
             #if os(macOS)
             scheduleSpotlight()
             #endif
-            await reloadFolders()
+            await reloadFolders(granted: granted)
         } catch {
             actionError = error.localizedDescription
         }
@@ -1612,6 +1467,16 @@ final class LauncherModel: ObservableObject {
 
     private func updatePins() async -> Bool {
         let snapshot = await pins.snapshot()
+        pinObservation?.cancel()
+        if snapshot.rows.isEmpty {
+            observation.replace([], for: .pins)
+        } else {
+            pinObservation = Task { [weak self, pins] in
+                let urls = await pins.observationURLs()
+                guard !Task.isCancelled else { return }
+                self?.observation.replace(urls, for: .pins)
+            }
+        }
         guard fileLocations.pins != snapshot.paths || pinnedFiles != snapshot.rows else { return false }
         fileLocations.pins = snapshot.paths
         pinnedFiles = snapshot.rows
@@ -1635,6 +1500,7 @@ final class LauncherModel: ObservableObject {
                 folderScan?.cancel()
                 folderRevision += 1
                 try await folders.remove(grant)
+                observation.replace(Array(await folders.observedFolders.values), for: .folders)
                 fileLocations.roots.removeValue(forKey: grant)
                 if !isGlobalSearch { reset() }
                 folderItems.removeAll { FolderCatalog.grantID(for: $0) == grant }
@@ -2255,6 +2121,58 @@ final class LauncherModel: ObservableObject {
         await files
     }
 
+    func observeFiles(_ active: Bool) {
+        guard observation.active != active else { return }
+        observation.setActive(active)
+        if active {
+            // File providers may have changed while iOS suspended us.
+            if !folderRoots.isEmpty { scheduleFileChange(.folders) }
+            if !pinnedFiles.isEmpty { scheduleFileChange(.pins) }
+        } else {
+            fileChangeTask?.cancel()
+            fileChangeTask = nil
+            fileChanges.removeAll()
+        }
+    }
+
+    private func scheduleFileChange(_ kind: FolderObservation.Kind) {
+        guard observation.active else { return }
+        fileChanges.insert(kind)
+        guard fileChangeTask == nil else { return }
+        // Collect a burst into one scan. A later notification during that
+        // scan requests one more pass, without canceling an in-flight read.
+        fileChangeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                guard let self, observation.active else { return }
+                if refreshingFiles { continue }
+                let changes = fileChanges
+                fileChanges.removeAll()
+                await localText.clear()
+                guard !Task.isCancelled else { return }
+                // Clearing the text cache and refreshing pins can suspend.
+                // A user-initiated refresh may have started in the meantime.
+                if refreshingFiles {
+                    fileChanges.formUnion(changes)
+                    continue
+                }
+                if changes.contains(.pins) {
+                    await refreshPinnedDocuments()
+                    if !changes.contains(.folders) { refreshLookup(for: .files) }
+                }
+                if changes.contains(.folders), !folderRoots.isEmpty, !Task.isCancelled {
+                    if folderBusy { fileChanges.insert(.folders) }
+                    else { await reloadFolders(refreshContents: true) }
+                }
+                guard !Task.isCancelled else { return }
+                if fileChanges.isEmpty {
+                    fileChangeTask = nil
+                    return
+                }
+            }
+        }
+    }
+
     func refreshFileSources() async {
         async let driveRefresh: Void = refreshDrive(force: true)
         async let pairedRefresh: Void = refreshPairing(immediate: true)
@@ -2284,7 +2202,8 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func reloadFolders(restoreCache: Bool = false, refreshContents: Bool = false) async {
+    func reloadFolders(restoreCache: Bool = false, refreshContents: Bool = false,
+                       granted: AppleFolderSource.Roots? = nil) async {
         folderScan?.cancel()
         folderRevision += 1
         let revision = folderRevision
@@ -2296,7 +2215,11 @@ final class LauncherModel: ObservableObject {
                 folderRefreshedAt = Date()
             }
         }
-        let roots = await folders.rootSnapshot()
+        // A grant is committed before its scan starts. Publish it in this
+        // actor turn, even if a later refresh takes over the scan.
+        let roots: AppleFolderSource.Roots
+        if let granted { roots = granted }
+        else { roots = await folders.rootSnapshot() }
         guard revision == folderRevision else { return }
         let previousRoots = fileLocations.roots
         fileLocations.roots = roots.paths
@@ -2321,6 +2244,7 @@ final class LauncherModel: ObservableObject {
             let fresh = try await scan.value
             let warning = await folders.scanWarning
             let updatedRoots = await folders.rootSnapshot()
+            let observed = await folders.observedFolders
             #if os(macOS)
             let localCount = await folders.localDriveCount
             let limit = platformExtras ? FolderCatalog.macScanLimit : FolderCatalog.scanLimit
@@ -2335,6 +2259,7 @@ final class LauncherModel: ObservableObject {
                 return (rows, rows != previous)
             }.value
             guard revision == folderRevision else { return }
+            observation.replace(Array(observed.values), for: .folders)
             fileLocations.roots = updatedRoots.paths
             folderRoots = updatedRoots.rows
             folderWarning = warning
@@ -2502,6 +2427,7 @@ final class LauncherModel: ObservableObject {
         #if os(macOS)
         scheduleSpotlight()
         scheduleAppleMailSearch()
+        checkLiveReaders()
         #endif
         cancelFastmailSearch()
         scheduleLookup()
@@ -2512,6 +2438,20 @@ final class LauncherModel: ObservableObject {
         guard fastmail.username != nil, !localLaunchQuery || source == .mail || searchesFullText else { return }
         searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText),
                        allowInAll: lookupPlan.fastmail)
+    }
+
+    func retireFastmailActions() {
+        if let origin = page.send?.origin, origin.id.hasPrefix("fastmail:"), !canResolveFastmail(origin.id) {
+            planDraft = nil
+            _ = cancelSend()
+        } else if navigationLoad == .send, let id = selectedID, id.hasPrefix("fastmail:"), !canResolveFastmail(id) {
+            cancelNavigationLoad()
+        }
+    }
+
+    func rebuildFastmailIndex() async {
+        rankFastmailResults()
+        await rebuild()
     }
 
     func rankFastmailResults() {
@@ -2717,7 +2657,6 @@ final class LauncherModel: ObservableObject {
         let prepared = await currentDrive?.value
         var reusable: [SearchIndex] = []
         if let prepared { reusable.append(prepared.0) }
-        if let shared = deviceIndex?.index { reusable.append(shared) }
         if let history = await currentSafari?.value { reusable.append(history) }
         if let bookmarkIndex { reusable.append(bookmarkIndex) }
         if let mailIndex = fastmailStore.index { reusable.append(mailIndex) }
@@ -2794,6 +2733,29 @@ final class LauncherModel: ObservableObject {
         measuring = nil
     }
 
+    // Called only with a disposable, already-authorized test directory.
+    func verifyFileChanges(in root: URL) async throws {
+        source = .files
+        query = "oregonprobe"
+        let added = root.appendingPathComponent("OregonProbe New.txt")
+        let renamed = root.appendingPathComponent("OregonProbe Moved.txt")
+        func wait(for title: String?) async throws {
+            for _ in 0..<200 {
+                if !folderBusy, results.map(\.title) == (title.map { [$0] } ?? []) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        try Data("Live title fixture".utf8).write(to: added)
+        try await wait(for: added.lastPathComponent)
+        try FileManager.default.moveItem(at: added, to: renamed)
+        try await wait(for: renamed.lastPathComponent)
+        try FileManager.default.removeItem(at: renamed)
+        try await wait(for: nil)
+        guard query == "oregonprobe" else { throw CocoaError(.fileReadUnknown) }
+        query = ""
+    }
+
     func measureEdits(_ edits: [String]) async throws -> String {
         var values = [Double]()
         defer { measuring = nil }
@@ -2838,7 +2800,8 @@ final class LauncherModel: ObservableObject {
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
-            let ordered = LauncherRanking.stabilize(rows, keeping: previous, old: results, learned: target)
+            let displayed = fastmailStore.expanded ? fastmailStore.expandedResults(after: rows) : rows
+            let ordered = LauncherRanking.stabilize(displayed, keeping: previous, old: results, learned: target)
             if ordered != results { results = ordered }
         case .folders(_, let contents, let browserIndex, let send, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
@@ -2868,18 +2831,13 @@ final class LauncherModel: ObservableObject {
         #endif
         // A hidden provider should not block Return in shared search. Retain
         // the assignment so it works again if its owner opts back in.
+        if let id = target, !ranking.index.contains(id: id),
+           ["app:", "safari:", "bookmark:", "shortcut:"].contains(where: id.hasPrefix) {
+            target = nil
+        }
         if !platformExtras, let id = target {
-            if id.hasPrefix("spotlight:") || id.hasPrefix("mail:local:") ||
-               (id.hasPrefix("app:") && !id.hasPrefix("app:link:") &&
-                !ApplicationSource.sharedApps.contains(where: { $0.id == id })) {
-                target = nil
-            }
+            if id.hasPrefix("spotlight:") || id.hasPrefix("mail:local:") { target = nil }
             #if os(macOS)
-            if id.hasPrefix("shortcut:"), !ranking.index.contains(id: id),
-               let uuid = UUID(uuidString: String(id.dropFirst("shortcut:".count))),
-               shortcutCatalog.library.contains(where: { $0.id == uuid }) {
-                target = nil
-            }
             if id.hasPrefix("file:"), source == .drive || !ranking.index.contains(id: id),
                usage.learnedDesktopDrive(for: query, source: source, fullText: searchesFullText) {
                 target = nil
@@ -2910,7 +2868,7 @@ final class LauncherModel: ObservableObject {
 
     private func sendLearningChanges() {
         guard deviceOptions.learning, let exchange = deviceExchange else { return }
-        let current = usage.translatingShortcuts(shortcutAliases)
+        let current = usage
         let options = deviceOptions
         Task {
             guard deviceExchange === exchange, deviceOptions == options else { return }
@@ -3074,7 +3032,6 @@ extension LauncherModel {
         // Detach first, then serialize cleanup behind any file operation.
         deviceExchange = nil
         pairing.busy = true
-        deviceDebounce?.cancel()
         devicePending = DeviceRefreshQueue()
         do {
             try await exchange.disconnect()
@@ -3107,27 +3064,11 @@ extension LauncherModel {
         }
     }
 
-    private func indexChangedForPairing() {
-        guard Self.publishesIndex else { return }
-        deviceRevision += 1
-        guard deviceExchange != nil else { return }
-        // A single change notification can update multiple sources together.
-        deviceDebounce?.cancel()
-        deviceDebounce = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            await self?.refreshPairing(immediate: true)
-        }
-    }
-
     private func installIndex(_ index: ReceivedIndex) async {
         deviceIndex = index
-        pairing.bookmarks = index.bookmarkCount
-        pairing.history = index.historyCount
-        pairing.shortcuts = index.shortcuts.count
         pairing.indexDate = index.updated
         pairing.macLearning = index.options.learning
-        rebuildShortcutItems()
-        await rebuild()
+        resolveHandoff()
     }
 
     @discardableResult
@@ -3135,8 +3076,7 @@ extension LauncherModel {
         guard deviceOptions.learning, let incoming = pendingLearning else { return false }
         let index = ranking.index
         var merged = usage
-        let localIDs = Dictionary(shortcutAliases.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        merged.mergePaired(incoming.translatingShortcuts(localIDs)) { id in
+        merged.mergePaired(incoming) { id in
             index.contains(id: id) || canResolveFastmail(id)
         }
         guard !merged.hasSamePairedRecords(as: usage) else { return false }
@@ -3150,11 +3090,6 @@ extension LauncherModel {
     }
 
     func periodicPairing(force: Bool = false) async {
-        #if os(macOS)
-        if deviceOptions.bookmarks { await refreshSafariBookmarks(force: force) }
-        if deviceOptions.history { await refreshLiveSafariHistory(force: force) }
-        if deviceOptions.shortcuts { await refreshShortcuts(force: force) }
-        #endif
         await refreshPairing(immediate: true, force: force)
     }
 
@@ -3191,13 +3126,8 @@ extension LauncherModel {
     }
 
     private func synchronize(_ exchange: DeviceExchange, force: Bool) async {
-        let offer: DeviceOffer? = Self.publishesIndex ? DeviceOffer(
-            revision: deviceRevision, bookmarks: localBookmarks, history: safariItems,
-            shortcuts: activeShortcuts.sharedEntries
-        ) : nil
         let settings = deviceOptions
-        let shared = usage.translatingShortcuts(shortcutAliases)
-        let update = await exchange.refresh(offer: offer, options: settings, usage: shared, force: force, sources: enabledSharedSources)
+        let update = await exchange.refresh(options: settings, usage: usage, force: force, sources: enabledSharedSources)
         guard deviceExchange === exchange else { return }
         if settings == deviceOptions {
             pairing.peerSources = settings.learning ? update.peerSources : nil

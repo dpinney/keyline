@@ -54,7 +54,7 @@ enum TestFlightStatus {
         url.host = "api.appstoreconnect.apple.com"
         url.path = route
         url.queryItems = selection.map { URLQueryItem(name: $0.name, value: $0.value) } + [
-            URLQueryItem(name: "limit", value: "5"),
+            URLQueryItem(name: "limit", value: "10"),
             URLQueryItem(name: "sort", value: "-uploadedDate")
         ]
         guard let result = url.url else { throw Failure.configuration }
@@ -88,7 +88,8 @@ enum TestFlightStatus {
             let testing = field(detail["internalBuildState"])
             let compliance = attributes["usesNonExemptEncryption"] is Bool ? "answered" : "unspecified"
             let expired = attributes["expired"] as? Bool == true ? " · expired" : ""
-            return "Keyline \(version) (\(buildNumber)) · processing \(processing) · internal \(testing) · encryption \(compliance)\(expired)"
+            let platform = field(release["platform"])
+            return "Keyline \(version) (\(buildNumber)) · processing \(processing) · internal \(testing) · encryption \(compliance)\(expired) · platform \(platform)"
         }
     }
 
@@ -148,10 +149,12 @@ enum TestFlightStatus {
          "relationships":{"preReleaseVersion":{"data":{"type":"preReleaseVersions","id":"1"}},
           "buildBetaDetail":{"data":{"type":"buildBetaDetails","id":"2"}}}}],
          "included":[{"id":"2","type":"buildBetaDetails","attributes":{"internalBuildState":"MISSING_EXPORT_COMPLIANCE"}},
-          {"id":"1","type":"preReleaseVersions","attributes":{"version":"1.2.0"}}]}
+          {"id":"1","type":"preReleaseVersions","attributes":{"version":"1.2.0","platform":"MAC_OS"}}]}
         """
         let rows = try summary(Data(fixture.utf8))
-        precondition(rows == ["Keyline 1.2.0 (5) · processing VALID · internal MISSING_EXPORT_COMPLIANCE · encryption unspecified"])
+        precondition(rows == ["Keyline 1.2.0 (5) · processing VALID · internal MISSING_EXPORT_COMPLIANCE · encryption unspecified · platform MAC_OS"])
+        let phone = try summary(Data(fixture.replacingOccurrences(of: "MAC_OS", with: "IOS").utf8))
+        precondition(phone.first?.hasSuffix("platform IOS") == true)
         precondition(field("VALID\nunsafe") == "UNKNOWN")
         let signer = P256.Signing.PrivateKey()
         let jwt = try authorization(issuer: UUID().uuidString, id: "TEST123456", key: signer)

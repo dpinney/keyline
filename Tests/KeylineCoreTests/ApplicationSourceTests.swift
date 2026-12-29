@@ -3,16 +3,26 @@ import XCTest
 @testable import KeylineCore
 
 final class ApplicationSourceTests: XCTestCase {
-    func testNamedShortcutEncodesTheExactNameAndKeepsAnExistingID() throws {
-        let id = UUID()
-        let item = try ApplicationSource.makeShortcut(name: "Launch Maps", destination: "Maps + café & dinner", id: id)
-        let components = try XCTUnwrap(URLComponents(url: item.url, resolvingAgainstBaseURL: false))
-
-        XCTAssertEqual(item.id, id)
-        XCTAssertEqual(components.scheme, "shortcuts")
-        XCTAssertEqual(components.host, "run-shortcut")
-        XCTAssertEqual(components.queryItems, [URLQueryItem(name: "name", value: "Maps + café & dinner")])
-        XCTAssertTrue(item.url.absoluteString.contains("%2B"))
-        XCTAssertThrowsError(try ApplicationSource.makeShortcut(name: "file", destination: "file:///tmp/test.app"))
+    func testLegacyNamesMustBeDiscoveredLocallyBeforeTheyCanRun() throws {
+        let suite = "Keyline.tests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = Data("""
+        {"saved":[{"id":"\(UUID())","name":"Manual name"}],"automatic":true,
+         "library":[{"id":"\(UUID())","name":"Yesterday"}],"inputs":{"Live name":"text"}}
+        """.utf8)
+        let key = "keyline.shortcutCatalog.v1"
+        defaults.set(old, forKey: key)
+        var settings = ShortcutCatalog.liveSettings(from: defaults)
+        XCTAssertTrue(settings.items.isEmpty)
+        XCTAssertEqual(settings.input(for: "Live name"), .text)
+        XCTAssertThrowsError(try settings.setInput(.text, for: "Manual name"))
+        settings.replaceLibrary(with: [.init(id: UUID(), name: "Live name")])
+        XCTAssertEqual(settings.items.map(\.title), ["Live name"])
+        try settings.saveSettings(to: defaults)
+        XCTAssertTrue(ShortcutCatalog.liveSettings(from: defaults).items.isEmpty)
+        settings.clearLibrary()
+        XCTAssertTrue(settings.items.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: key), old)
     }
 }

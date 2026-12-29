@@ -78,31 +78,21 @@ final class ShortcutSourceTests: XCTestCase {
         XCTAssertTrue(catalog.search("run", source: .shortcuts).isEmpty)
     }
 
-    func testCustomLaunchersCrossListAndKeepTheirLearnedTargets() throws {
-        let title = "Morning Report"
-        let run = item(title, ApplicationSource.shortcutURL(named: title))
-        let legacy = item("Monthly Report", ApplicationSource.shortcutURL(named: "Personal Report"), source: .apps)
-        XCTAssertEqual(legacy.shortcutName, "Personal Report")
-        let generic = item("Media Reader", URL(string: "https://example.org"), source: .apps)
-        let filler = (0..<600).map { item("Media Record \($0)", nil, source: .apps) }
-        let index = SearchIndex(items: [run, legacy, generic] + filler)
-        for text in ["", "mr", "report"] {
-            XCTAssertEqual(Set(index.search(text, source: .shortcuts)), [legacy, run])
-        }
-        XCTAssertEqual(index.search("report", source: .apps), [legacy])
-        XCTAssertEqual(Set(index.search("report")), [legacy, run])
+    func testOldAppLinksDoNotRepresentShortcutsEvenWithLearnedNames() throws {
+        let run = item("Morning Report", ApplicationSource.shortcutURL(named: "Morning Report"))
+        let legacy = item("Monthly Report", ApplicationSource.shortcutURL(named: "Private"), source: .apps)
+        XCTAssertNil(legacy.shortcutName)
+        XCTAssertNil(ApplicationSource.shortcutRunURL(for: legacy))
+        let index = SearchIndex(items: [run, legacy])
         var usage = SearchUsage()
         usage.recordOpen(legacy, query: "mine")
         usage.recordOpen(run, query: "work")
-        usage.recordOpen(generic, query: "read")
-        let copy = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
-        XCTAssertEqual(copy.learnedID(for: "mine", source: .shortcuts, fullText: false), legacy.id)
-        XCTAssertEqual(copy.learnedID(for: "mine", source: .apps, fullText: false), legacy.id)
-        XCTAssertEqual(copy.learnedID(for: "work", source: .shortcuts, fullText: false), run.id)
-        XCTAssertNil(copy.learnedID(for: "work", source: .apps, fullText: false))
-        XCTAssertNil(copy.learnedID(for: "read", source: .shortcuts, fullText: false))
-        XCTAssertEqual(index.search("mine", usage: copy, source: .shortcuts).first, legacy)
-        XCTAssertEqual(Set(index.search("", usage: copy, source: .shortcuts)), [legacy, run])
+        for text in ["", "mr", "report", "work"] {
+            XCTAssertEqual(index.search(text, usage: usage, source: .shortcuts), [run])
+        }
+        XCTAssertNil(usage.learnedID(for: "mine", source: .shortcuts, fullText: false))
+        XCTAssertEqual(usage.learnedID(for: "work", source: .shortcuts, fullText: false), run.id)
+        XCTAssertNil(usage.learnedID(for: "work", source: .apps, fullText: false))
     }
 
     func testShortcutNamesCountsAndForgetMarkersStayLocal() throws {
@@ -121,53 +111,43 @@ final class ShortcutSourceTests: XCTestCase {
         XCTAssertFalse(json.contains("remember"))
     }
 
-    func testCatalogAddsLiteralTitlesOnceAndPreservesLaunchers() throws {
+    func testDirectLibraryDeduplicatesNamesAndPreservesLiteralTitles() throws {
         var catalog = ShortcutCatalog()
-        XCTAssertEqual(try catalog.add(["1THT", "1THT ", "  ", "Plan:Today", "Make Report", "A+B & #? 📎"]), 4)
-        XCTAssertEqual(try catalog.add(["1THT"]), 0)
-        let custom = item("1THT", ApplicationSource.shortcutURL(named: "1THT"), source: .apps)
-        let alias = item("Report", ApplicationSource.shortcutURL(named: "Make Report"), source: .apps)
-        let rows = catalog.items(alongside: [custom, alias])
-        XCTAssertEqual(Set(rows.map(\.title)), ["Make Report", "Plan:Today", "A+B & #? 📎"])
+        let samples = ["1THT", "1THT ", "Plan:Today", "Make Report", "A+B & #? 📎"]
+        let list = samples.map { "\($0) (\(UUID()))" }.joined(separator: "\n")
+        catalog.replaceLibrary(with: try ShortcutCatalog.parseList(list))
+        let rows = catalog.items
+        XCTAssertEqual(rows.map(\.title), ["1THT", "A+B & #? 📎", "Make Report", "Plan:Today"])
         XCTAssertTrue(rows.allSatisfy { $0.shortcutName == $0.title && $0.url?.host == "run-shortcut" })
         let editor = try XCTUnwrap(ShortcutCatalog.editorURL(for: "A+B & #? 📎"))
         XCTAssertEqual(editor.host, "open-shortcut")
         XCTAssertEqual(URLComponents(url: editor, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "A+B & #? 📎")
-        let suite = "ShortcutCatalog-" + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        try catalog.save(to: defaults)
-        XCTAssertEqual(ShortcutCatalog.load(from: defaults), catalog)
-        XCTAssertThrowsError(try catalog.add(["Extra", "Bad\u{0}Name"]))
-        XCTAssertEqual(ShortcutCatalog.load(from: defaults), catalog)
-        catalog.remove(try XCTUnwrap(catalog.saved.first?.id))
-        XCTAssertEqual(catalog.saved.count, 3)
+        XCTAssertThrowsError(try ShortcutCatalog.parseList("Bad\u{0}Name (\(UUID()))"))
+        XCTAssertThrowsError(try ShortcutCatalog.parseList("   (\(UUID()))"))
+        XCTAssertThrowsError(try ShortcutCatalog.parseList(String(repeating: "a", count: 1025) + " (\(UUID()))"))
     }
 
-    #if os(macOS)
     func testLibraryRenameUpdatesTheNameAndPreservesLearning() throws {
         let id = UUID()
         var catalog = ShortcutCatalog()
         let initial = try ShortcutCatalog.parseList("Make (report) (\(id))\r\nMake (report) (\(id))\n")
         XCTAssertEqual(initial.count, 1)
         catalog.replaceLibrary(with: initial)
-        let first = try XCTUnwrap(catalog.items(alongside: []).first)
+        let first = try XCTUnwrap(catalog.items.first)
         XCTAssertEqual(first.title, "Make (report)")
         var usage = SearchUsage()
         usage.recordOpen(first, query: "daily", source: .shortcuts)
         let changed = try ShortcutCatalog.parseList("Update Notes (\(id))\n")
         catalog.replaceLibrary(with: changed)
-        let updated = catalog.items(alongside: [])
+        let updated = catalog.items
         let index = SearchIndex(items: updated)
         XCTAssertEqual(index.search("daily", usage: usage, source: .shortcuts).first?.id, first.id)
         XCTAssertEqual(index.search("un").first?.shortcutName, "Update Notes")
         XCTAssertTrue(index.search("make").isEmpty)
         XCTAssertThrowsError(try ShortcutCatalog.parseList("Unrecognized response"))
         XCTAssertTrue(try ShortcutCatalog.parseList("").isEmpty)
-        _ = try catalog.add(["My Manual Shortcut"])
         catalog.setAutomatic(false)
         catalog.replaceLibrary(with: changed)
-        XCTAssertEqual(catalog.items(alongside: []).map(\.title), ["My Manual Shortcut"])
+        XCTAssertTrue(catalog.items.isEmpty)
     }
-    #endif
 }

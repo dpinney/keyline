@@ -70,7 +70,7 @@ struct AutomaticSearchControl: View {
 
     private var explanation: String {
         switch provider {
-        case .drive: "If a filename is missing or Drive is still indexing, All sends your search to Google after you pause."
+        case .drive: "All sends your search to Google after you pause, even when a saved filename matches."
         case .iCloudMail: "To find older subjects, All sends your search to iCloud Mail after you pause."
         case .fastmail: "To find older subjects, All sends your search to Fastmail after you pause."
         }

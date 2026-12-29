@@ -55,8 +55,9 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
 
     // Launch Services gives the updater its own process. The launcher keeps
     // its sandbox. No credential, path or download URL crosses this boundary.
+    let usesTestFlight = Bundle.main.object(forInfoDictionaryKey: "KeylineTestFlight") as? Bool == true
     var canUpdate: Bool {
-        Bundle.main.object(forInfoDictionaryKey: "KeylineLocalUpdates") as? Bool == true &&
+        !usesTestFlight && Bundle.main.object(forInfoDictionaryKey: "KeylineLocalUpdates") as? Bool == true &&
             Bundle.main.bundleURL.path == "/Applications/Keyline.app"
     }
     @Published private(set) var automaticUpdates = UserDefaults.standard.object(forKey: "automaticUpdates") as? Bool ?? true
@@ -123,7 +124,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     }
 
     func checkForUpdate(_ kind: String = "manual") {
-        guard !checkingUpdate else { return }
+        guard !usesTestFlight, !checkingUpdate else { return }
         guard canUpdate else {
             NSWorkspace.shared.open(URL(string: "https://github.com/dpinney/keyline/releases/latest")!)
             return

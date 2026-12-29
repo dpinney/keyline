@@ -16,7 +16,6 @@ struct SearchUsage: Codable, Equatable, Sendable {
         // drop the same abbreviation without exporting device-specific queries.
         var pairedResetID: String?
         var desktopDrive: Bool?
-        var shortcutLauncher: Bool?
         var mailRowID: Int64?
 
         var hasTarget: Bool { !itemID.isEmpty }
@@ -230,7 +229,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
         case .contacts: id.hasPrefix("contact:")
         case .reminders: id.hasPrefix("reminder:")
         case .apps: id.hasPrefix("app:")
-        case .shortcuts: id.hasPrefix("shortcut:") || preferences[key]?.shortcutLauncher == true
+        case .shortcuts: id.hasPrefix("shortcut:")
         case .mail: id.hasPrefix("mail:") || id.hasPrefix("fastmail:")
         case .safari: id.hasPrefix("safari:")
         case .bookmark: id.hasPrefix("bookmark:")
@@ -281,7 +280,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {
-        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
+        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:"].contains(where: id.hasPrefix)
     }
 
     // Encrypted device pairing is separate from legacy iCloud KVS. Only
@@ -290,37 +289,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     static func portable(_ id: String) -> Bool {
         id.hasPrefix("drive:") || id.hasPrefix("fastmail:") ||
         (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
-        id.hasPrefix("reminder:server:") || id.hasPrefix("safari:") ||
-        id.hasPrefix("bookmark:") || id.hasPrefix("shortcut:") ||
-        ["app:com.apple.maps", "app:com.apple.shortcuts", "app:compose-email", "app:compose-message",
-         "app:com.google.chrome"].contains(id)
-    }
-
-    // A previously pasted shortcut name on the phone has its own UUID.
-    // Translate only at the pairing boundary so disconnecting leaves it intact.
-    func translatingShortcuts(_ aliases: [String: String]) -> Self {
-        guard !aliases.isEmpty else { return self }
-        var result = self
-        for (original, translated) in aliases where original != translated {
-            if let star = result.stars?.removeValue(forKey: original) {
-                let merged = Star.newer(star, result.stars?[translated] ?? star)
-                result.stars?[translated] = merged
-            }
-            if let recent = result.recentOpens?.removeValue(forKey: original) {
-                let merged = max(recent, result.recentOpens?[translated] ?? 0)
-                result.recentOpens?[translated] = merged
-            }
-            if let counts = result.countsByItem.removeValue(forKey: original) {
-                result.countsByItem[translated, default: [:]].merge(counts, uniquingKeysWith: max)
-            }
-        }
-        result.preferences = preferences.mapValues { pref in
-            var next = pref
-            if let alias = aliases[pref.itemID] { next.itemID = alias }
-            if let reset = pref.pairedResetID, let alias = aliases[reset] { next.pairedResetID = alias }
-            return next
-        }
-        return result
+        id.hasPrefix("reminder:server:")
     }
 
     func pairedLearning(include: (String) -> Bool) -> Self {
@@ -372,7 +341,6 @@ struct SearchUsage: Codable, Equatable, Sendable {
     private mutating func makePreference(_ item: SearchItem, key: String, explicit: Bool) -> Preference {
         Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit,
                    resetStamp: preferences[key]?.resetStamp, desktopDrive: item.desktopDrive,
-                   shortcutLauncher: item.source == .apps && item.shortcutName != nil ? true : nil,
                    mailRowID: item.mailRowID)
     }
 
@@ -394,13 +362,13 @@ struct SearchIndex: Sendable {
         let compact: [UInt32]
         let titleMask: UInt64
         let keywords: [[UInt32]]?
-        let shortcutLauncher: Bool
         let extensionLength: UInt8
+        let symbols: UInt16
 
         init(_ item: SearchItem) {
             self.item = item
-            shortcutLauncher = item.source == .apps && item.shortcutName != nil
             extensionLength = Self.fileExtensionLength(item)
+            symbols = SearchText.symbols(item.title)
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
             // Store each scalar once, with the position of its word. Avoid
@@ -444,7 +412,10 @@ struct SearchIndex: Sendable {
 
         func precedes(_ other: Entry) -> Bool {
             if sortTitle != other.sortTitle { return sortTitle < other.sortTitle }
-            // Prefer the later arrival when several messages share a subject.
+            // JMAP supplies newest first. Keep that order for identical
+            // subjects on disk and offline instead of sorting opaque IDs.
+            if item.id.hasPrefix("fastmail:"), other.item.id.hasPrefix("fastmail:") { return false }
+            // Apple Mail supplies the row number for the same tie.
             if let lhs = item.mailRowID, let rhs = other.item.mailRowID, lhs != rhs { return lhs > rhs }
             return item.id < other.item.id
         }
@@ -461,6 +432,7 @@ struct SearchIndex: Sendable {
         let quality: Int
         var favorite = false
         var recent = false
+        var archiveOrder = 0
 
         func precedes(_ other: Self) -> Bool {
             if tier != other.tier { return tier.rawValue > other.tier.rawValue }
@@ -468,6 +440,7 @@ struct SearchIndex: Sendable {
             if opens != other.opens { return opens > other.opens }
             if recent != other.recent { return recent }
             if quality != other.quality { return quality > other.quality }
+            if archiveOrder != other.archiveOrder { return archiveOrder > other.archiveOrder }
             return index < other.index
         }
     }
@@ -479,7 +452,22 @@ struct SearchIndex: Sendable {
         let source: SearchSource
         let keywords: Bool
         let desktopDrive: Bool
-        let shortcutLauncher: Bool
+        let first: UInt8
+        let symbols: UInt16
+        let singleExtra: UInt8
+
+        init(_ entry: Entry) {
+            mask = entry.titleMask
+            source = entry.item.source
+            keywords = entry.keywords != nil
+            desktopDrive = entry.item.desktopDrive == true
+            symbols = entry.symbols
+            first = UInt8(clamping: entry.compact.first ?? 0)
+            // Zero sends short titles and one-letter filenames to the
+            // exact / filename tiers in the normal matcher.
+            let extra = entry.compact.count - 1
+            singleExtra = extra > Int(entry.extensionLength) ? UInt8(min(100, extra)) : 0
+        }
     }
 
     private let filters: [Filter]
@@ -554,8 +542,7 @@ struct SearchIndex: Sendable {
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
             offsets[entry.item.id] = offset
-            filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil,
-                                  desktopDrive: entry.item.desktopDrive == true, shortcutLauncher: entry.shortcutLauncher))
+            filters.append(Filter(entry))
             if sorted.count >= 512 {
                 // Include both word prefixes and leading initials. One common
                 // extension (e.g. .pdf) otherwise puts every row in the P bucket.
@@ -614,7 +601,8 @@ struct SearchIndex: Sendable {
         let words = SearchText.words(query).map(SearchText.scalars)
         let compact = words.flatMap { $0 }
         // A literal punctuation or emoji query should find that symbol, never an unrelated favorite.
-        let literal = compact.isEmpty ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let literal = compact.isEmpty ? trimmed : ""
         if compact.isEmpty && literal.isEmpty { return popular(usage: usage, source: source, limit: limit) }
 
         // Tab uses local aliases without inheriting full-text preferences.
@@ -624,8 +612,12 @@ struct SearchIndex: Sendable {
         var seen = Set<String>()
         var replaced = Set<Int>()
         let provided = fullText ? indexedTitleMatches + contentMatches : indexedTitleMatches
+        var archiveOrder: [String: Int] = [:]
         let additional = provided.compactMap { item -> Entry? in
             guard seen.insert(item.id).inserted else { return nil }
+            if item.source == .mail && item.id.hasPrefix("fastmail:") {
+                archiveOrder[item.id] = provided.count - archiveOrder.count
+            }
             if let offset = offsetsByID[item.id] {
                 // A cloud rename can arrive ahead of the changes feed. Score
                 // and open the current title, without mutating the saved index.
@@ -654,8 +646,7 @@ struct SearchIndex: Sendable {
         @inline(__always)
         func consider(_ entry: Entry, at index: Int) {
             if !replaced.isEmpty && replaced.contains(index) { return }
-            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true,
-                                            shortcutLauncher: entry.shortcutLauncher) { return }
+            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { return }
             let match: (tier: MatchTier, quality: Int)?
             if index == scopedOffset || (index >= entries.count && entry.item.id == scopedID) {
                 match = (.preference, 0)
@@ -665,7 +656,9 @@ struct SearchIndex: Sendable {
                 match = (entry.item.title == literal ? .exact : .strong, 0)
             } else if !compact.isEmpty, entry.titleMask & queryMask == queryMask,
                       let titleMatch = Self.match(entry, words: words, compact: compact) {
-                match = titleMatch
+                // Punctuation and case fold away in the compact title. Break
+                // ties for a pasted subject without overriding learned choices.
+                match = titleMatch.0 == .exact && entry.item.title == trimmed ? (.exact, 1) : titleMatch
             } else if !indexedTitleIDs.isEmpty, indexedTitleIDs.contains(entry.item.id) {
                 match = (.indexedTitle, 0)
             } else if canCorrect,
@@ -688,7 +681,14 @@ struct SearchIndex: Sendable {
             let candidate = RankedEntry(index: index, tier: match.tier,
                                         opens: checkUsage ? usage.openCount(for: entry.item) : 0,
                                         quality: match.quality, favorite: checkUsage && usage.isFavorite(entry.item.id),
-                                        recent: checkUsage && usage.isRecent(entry.item.id))
+                                        recent: checkUsage && usage.isRecent(entry.item.id),
+                                        archiveOrder: entry.item.source == .mail && !archiveOrder.isEmpty
+                                            ? archiveOrder[entry.item.id] ?? 0 : 0)
+            add(candidate)
+        }
+
+        @inline(__always)
+        func add(_ candidate: RankedEntry) {
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
@@ -712,14 +712,16 @@ struct SearchIndex: Sendable {
             }
         } else {
             let hasExternal = !provided.isEmpty
+            let single = compact.count == 1 ? compact[0] : 0
+            let symbols = SearchText.symbols(literal)
             @inline(__always)
             func visit(_ index: Int) {
                 let filter = filters[index]
-                if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive,
-                                                shortcutLauncher: filter.shortcutLauncher) { return }
+                if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive) { return }
                 if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
                    index != scopedOffset, index != globalOffset, !hasExternal,
                    !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
+                if filter.symbols & symbols != symbols, index != scopedOffset, index != globalOffset, !hasExternal { return }
                 consider(entries[index], at: index)
             }
 
@@ -732,7 +734,23 @@ struct SearchIndex: Sendable {
             }
             if limit <= 128, let bucket,
                let offsets = wordStarts[bucket], offsets.count >= limit {
-                for offset in offsets { visit(offset) }
+                // The bucket proves a word starts with this letter. Score
+                // ordinary titles from the compact filters only. Keep the
+                // regular path for exact names, files like A.txt and boosts.
+                if single > 0, single < 128, !hasExternal, let boosted {
+                    for index in offsets {
+                        let row = filters[index]
+                        if let source, !source.includes(row.source, desktopDrive: row.desktopDrive) { continue }
+                        if row.singleExtra == 0 || index == scopedOffset || index == globalOffset || boosted.contains(index) {
+                            visit(index)
+                        } else {
+                            let quality = Self.wordQuality(prefix: row.first == single, extra: Int(row.singleExtra))
+                            add(RankedEntry(index: index, tier: .strong, opens: 0, quality: quality))
+                        }
+                    }
+                } else {
+                    for index in offsets { visit(index) }
+                }
                 if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
                     for offset in Set([scopedOffset, globalOffset].compactMap({ $0 }))
                         where !results.contains(where: { $0.index == offset }) {
@@ -764,8 +782,7 @@ struct SearchIndex: Sendable {
         for id in usage.quickIDs {
             guard let index = offsetsByID[id] else { continue }
             let row = entries[index]
-            if let source, !source.includes(row.item.source, desktopDrive: row.item.desktopDrive == true,
-                                            shortcutLauncher: row.shortcutLauncher) { continue }
+            if let source, !source.includes(row.item.source, desktopDrive: row.item.desktopDrive == true) { continue }
             results.append(row.item)
             if results.count == limit { return results }
         }
@@ -774,8 +791,7 @@ struct SearchIndex: Sendable {
             guard !quick.contains(id) else { return nil }
             guard let index = offsetsByID[id] else { return nil }
             let item = entries[index].item
-            if let source, !source.includes(item.source, desktopDrive: item.desktopDrive == true,
-                                            shortcutLauncher: entries[index].shortcutLauncher) { return nil }
+            if let source, !source.includes(item.source, desktopDrive: item.desktopDrive == true) { return nil }
             return RankedEntry(index: index, tier: .strong, opens: usage.openCount(for: item), quality: 0)
         }.sorted { $0.precedes($1) }
         results += opened.prefix(limit - results.count).map { entries[$0.index].item }
@@ -783,8 +799,7 @@ struct SearchIndex: Sendable {
 
         let shown = Set(results.map(\.id))
         for entry in entries {
-            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true,
-                                            shortcutLauncher: entry.shortcutLauncher) { continue }
+            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { continue }
             if shown.contains(entry.item.id) { continue }
             results.append(entry.item)
             if results.count == limit { break }
@@ -873,16 +888,21 @@ struct SearchIndex: Sendable {
     }
 
     @inline(__always)
+    private static func wordQuality(prefix: Bool, extra: Int) -> Int {
+        (prefix ? 500 : 300) - extra
+    }
+
+    @inline(__always)
     private static func match(_ entry: Entry, words: [[UInt32]], compact: [UInt32]) -> (MatchTier, Int)? {
         guard compact.count <= entry.compact.count else { return nil }
         let extra = min(entry.compact.count - compact.count, 100)
         if matchesPrefix(entry.compact, at: 0, compact) {
             if extra == 0 { return (.exact, 0) }
             if extra == Int(entry.extensionLength) { return (.filename, 0) }
-            return (.strong, 500 - extra)
+            return (.strong, wordQuality(prefix: true, extra: extra))
         }
         if compact.count == 1, let first = compact.first {
-            if entry.wordOffsets.contains(where: { entry.compact[$0] == first }) { return (.strong, 300 - extra) }
+            if entry.wordOffsets.contains(where: { entry.compact[$0] == first }) { return (.strong, wordQuality(prefix: false, extra: extra)) }
             guard let offset = entry.compact.firstIndex(of: first) else { return nil }
             return (.fuzzy, 400 - min(offset, 100) - extra)
         }
@@ -898,7 +918,7 @@ struct SearchIndex: Sendable {
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
             guard queryWord.count <= end - start, matchesPrefix(entry.compact, at: start, queryWord) else { continue }
             nextWord += 1
-            if nextWord == words.count { return (.strong, 300 - extra) }
+            if nextWord == words.count { return (.strong, wordQuality(prefix: false, extra: extra)) }
         }
 
         var matched = 0
@@ -952,6 +972,21 @@ private enum SearchText {
 
     static func scalars(_ text: String) -> [UInt32] {
         text.unicodeScalars.map(\.value)
+    }
+
+    // A punctuation query has no letters for the usual mask. Normalize
+    // canonical equivalents and verify possible matches with String.contains.
+    static func symbols(_ text: String) -> UInt16 {
+        let normalized = text.utf8.allSatisfy { $0 < 128 } ? text : text.decomposedStringWithCanonicalMapping
+        var mask: UInt16 = 0
+        for byte in normalized.utf8 {
+            switch byte {
+            case 0...32, 48...57, 65...90, 97...122: continue
+            case 128...255: mask |= 1 << 15
+            default: mask |= 1 << (byte & 15)
+            }
+        }
+        return mask
     }
 
     static func mask(of letters: [UInt32]) -> UInt64 {

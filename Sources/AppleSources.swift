@@ -244,6 +244,9 @@ actor AppleFolderSource {
     #if os(macOS)
     private(set) var localDriveCount = 0
     #endif
+    // Retain the resolved bookmark URLs so presenters use the original
+    // security scopes. Never watch a path reconstructed from the cache.
+    private(set) var observedFolders: [UUID: URL] = [:]
     private(set) var unavailablePaths: [UUID: FolderCatalog.UnavailablePaths] = [:]
 
     private func invalidateScan() {
@@ -252,13 +255,16 @@ actor AppleFolderSource {
         activeScan = nil
     }
 
-    func rootSnapshot() -> (rows: [SearchItem], paths: [UUID: String]) {
+    typealias Roots = (rows: [SearchItem], paths: [UUID: String])
+
+    func rootSnapshot() -> Roots {
         let folders = savedFolders()
         return (folders.map { rootItem(for: $0) },
                 Dictionary(folders.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first }))
     }
 
-    func add(_ url: URL, writable: Bool = false) throws {
+    @discardableResult
+    func add(_ url: URL, writable: Bool = false) throws -> Roots {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -287,6 +293,7 @@ actor AppleFolderSource {
         }
         try save(folders)
         invalidateScan()
+        return rootSnapshot()
     }
 
     func folderNames() -> [String] {
@@ -317,6 +324,7 @@ actor AppleFolderSource {
     func remove(_ grant: UUID) throws {
         try save(savedFolders().filter { $0.id != grant })
         invalidateScan()
+        observedFolders.removeValue(forKey: grant)
         unavailablePaths.removeValue(forKey: grant)
         scanWarning = nil
     }
@@ -325,6 +333,7 @@ actor AppleFolderSource {
         invalidateScan()
         UserDefaults.standard.removeObject(forKey: Self.storageKey)
         bookmarks = []
+        observedFolders.removeAll()
         unavailablePaths.removeAll()
         scanWarning = nil
     }
@@ -345,6 +354,7 @@ actor AppleFolderSource {
         var boundedFolders: [String] = []
         var partialFolders: [String] = []
         var staleFolders: [String] = []
+        var watching: [UUID: URL] = [:]
         var unavailable: [UUID: FolderCatalog.UnavailablePaths] = [:]
         var refreshedBookmark = false
 
@@ -401,6 +411,15 @@ actor AppleFolderSource {
                     work.cancel()
                 }
                 guard revision == scanRevision else { throw CancellationError() }
+                #if os(macOS)
+                // A discovery grant may be an entire home folder or disk.
+                // Never monitor unrelated activity across such a grant.
+                if FolderCatalog.supportsSharedScan(in: root, home: FolderCatalog.accountHome) {
+                    watching[folders[index].id] = root
+                }
+                #else
+                watching[folders[index].id] = root
+                #endif
                 if scan.truncated { boundedFolders.append(folders[index].name) }
                 if scan.partial { partialFolders.append(folders[index].name) }
                 if !scan.unavailable.isEmpty { unavailable[folders[index].id] = scan.unavailable }
@@ -427,6 +446,7 @@ actor AppleFolderSource {
 
         try Task.checkCancellation()
         if refreshedBookmark { try save(folders) }
+        observedFolders = watching
         unavailablePaths = unavailable
         #if os(macOS)
         localDriveCount = driveCount

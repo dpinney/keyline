@@ -31,22 +31,22 @@ archive="$1"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 ditto -x -k "$archive" "$root/candidate"
 next="$(version "$root/candidate/Keyline.app")"
-baseline=0.10.2
+baseline=0.11.0
 old="$baseline"
 # Until the next version is chosen, only the disposable base's version
 # fields change. Exercise the published launcher and updater either way.
-if [[ "$next" == "$baseline" ]]; then old=0.10.1; fi
+if [[ "$next" == "$baseline" ]]; then old=0.10.2; fi
 previous="$RUNNER_TEMP/Keyline-$baseline.zip"
 scripts=script/mac
 if [[ -f "$previous" ]]; then
-    [[ "$(digest "$previous")" == 35c85a9a921e8b742681754cfa60a6a226fad63bd5aa1423e819338c2921bd59 ]] || fail "Wrong baseline."
+    [[ "$(digest "$previous")" == 9e4b409adee8c6c2704705ab80a07df23cfb39cafb839c3bae2ad88fedc498dd ]] || fail "Wrong baseline."
     ditto -x -k "$previous" "$root/base"
     verify "$root/base/Keyline.app" org.pinney.keyline Keyline
     [[ "$(version "$root/base/Keyline.app")" == "$baseline" ]]
     scripts="$root/previous-sources"
     mkdir "$scripts"
     for name in Installation.swift Updater.swift GitHubRelease.swift; do
-        git show "045839d25cd4d844249b7f2943eb23deb4d45fa5:script/mac/$name" > "$scripts/$name"
+        git show "fffdac2de2fcdfc543807bb6fb3db89676b1e859:script/mac/$name" > "$scripts/$name"
     done
     echo "Rehearsing $old → $next with published $baseline launcher and updater code."
 else

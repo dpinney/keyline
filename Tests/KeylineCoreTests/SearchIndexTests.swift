@@ -7,6 +7,30 @@ final class SearchIndexTests: XCTestCase {
         SearchItem(id: id ?? title, title: title, detail: "Body contains microgrid", url: nil, source: source, icon: "doc")
     }
 
+    func testRepeatedFastmailSubjectKeepsNewestFirstOfflineAndWithLiveResults() {
+        let newest = item("Budget", id: "fastmail:test:y", source: .mail)
+        let recent = item("Budget", id: "fastmail:test:z", source: .mail)
+        let older = item("Budget", id: "fastmail:test:a", source: .mail)
+        let cached = SearchIndex(items: [recent, older])
+        XCTAssertEqual(cached.search("Budget", source: .mail), [recent, older])
+        let live = [newest, recent, older]
+        XCTAssertEqual(cached.search("Budget", source: .mail, indexedTitleMatches: live), live)
+        var usage = SearchUsage()
+        usage.setPreferred(older, for: "Budget", source: .mail)
+        XCTAssertEqual(cached.search("Budget", usage: usage, source: .mail, indexedTitleMatches: live),
+                       [older, newest, recent])
+    }
+
+    func testLiteralTitleBreaksNormalizedTiesIncludingLiveArchiveSubjects() {
+        let other = item("Re: Cedar!", id: "a", source: .mail)
+        let exact = item("Re: Cedar", id: "z", source: .mail)
+        let index = SearchIndex(items: [other, exact])
+        XCTAssertEqual(index.search("  Re: Cedar ", source: .mail), [exact, other])
+        XCTAssertEqual(index.search("Re: Cedar!", source: .mail), [other, exact])
+        let cached = SearchIndex(items: [other])
+        XCTAssertEqual(cached.search("Re: Cedar", source: .mail, indexedTitleMatches: [exact]), [exact, other])
+    }
+
     func testInitialsCamelCaseDiacriticsAndFuzzyMatch() {
         let report = item("Café 2026 Research Notes")
         let script = item("runAllTests.py")
@@ -34,6 +58,45 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(merged.search("ebc", limit: 1), [person])
         XCTAssertEqual(merged.search("ebcp", limit: 1), [report])
         XCTAssertEqual(provider.search("✨"), [symbols])
+    }
+
+    func testOneLetterRanksMatchFullScanWithScopesAndLearnedChoices() {
+        let exact = item("P")
+        let file = item("P.pdf", source: .files)
+        let starred = item("Field Plan")
+        let preferred = item("Unrelated", source: .files)
+        var rows = [exact, file, starred, preferred]
+        for i in 0..<900 {
+            let title = i.isMultiple(of: 2) ? "Plan \(i).pdf" : "Résumé photo \(i)"
+            rows.append(item(title, source: i.isMultiple(of: 3) ? .files : .drive))
+        }
+        let index = SearchIndex(items: rows)
+        var usage = SearchUsage()
+        usage.setFavorite(true, for: starred)
+        usage.recordOpen(rows[899], query: "ph")
+        usage.setPreferred(preferred, for: "p", source: .files)
+        for scope in [nil, .drive, .files] as [SearchSource?] {
+            for query in ["p", "P", "é", "r", "1", "7", "m"] {
+                let all = index.search(query, usage: usage, source: scope, limit: rows.count)
+                for limit in [1, 7, 32] {
+                    XCTAssertEqual(index.search(query, usage: usage, source: scope, limit: limit),
+                                   Array(all.prefix(limit)), query)
+                }
+            }
+        }
+        XCTAssertEqual(index.search("P", usage: usage, limit: 3), [exact, file, starred])
+        XCTAssertEqual(index.search("p", usage: usage, source: .files, limit: 1), [preferred])
+    }
+
+    func testLiteralFilterPreservesUnicodeAndExternalMatches() {
+        let items = [item("A+B"), item("Résumé [+]"), item("Cost\u{037e} Plan"),
+                     item("Log; note"), item("📄 🚀"), item("Ordinary")]
+        let index = SearchIndex(items: items)
+        for query in ["+", "[+]", "[", ";", "\u{037e}", "🚀", "📄", "?"] {
+            XCTAssertEqual(Set(index.search(query)), Set(items.filter { $0.title.contains(query) }), query)
+        }
+        let body = items.last!
+        XCTAssertEqual(index.search("#", fullText: true, contentMatches: [body]), [body])
     }
 
     func testFileNameWithoutExtensionBeatsPopularPrefixesButRespectsExplicitLearning() {

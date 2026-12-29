@@ -108,14 +108,7 @@ final class SafariLiveHistoryTests: XCTestCase {
             XCTAssertEqual(live.map(\.source), [.safari, .safari])
             XCTAssertEqual(live.first?.url?.absoluteString, "https://example.com/report")
 
-            let exportURL = home.appendingPathComponent("History.json")
-            try Data("""
-                {"metadata":{"data_type":"history","browser_name":"Safari"},"history":[
-                {"url":"https://example.com/report","title":"Published report","time_usec":1703000199000000}]}
-                """.utf8).write(to: exportURL)
-            let importer = SafariHistorySource(directory: home.appendingPathComponent("index", isDirectory: true))
-            let imported = try importer.importHistory(url: exportURL)
-            XCTAssertEqual(live.first, imported.first)
+            XCTAssertEqual(live.first?.id, "safari:ce1a9a78298cdb56")
         }
     }
 

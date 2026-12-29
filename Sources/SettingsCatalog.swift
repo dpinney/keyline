@@ -11,14 +11,16 @@ enum SettingsGroup: CaseIterable, Hashable {
         }
     }
 
+    static var visible: [Self] { allCases.filter { !$0.panes.isEmpty } }
+
     var panes: [SettingsPane] {
         switch self {
-        case .cloud: [.files, .mail, .personal, .drive]
+        case .cloud: [.files, .drive, .mail, .personal]
         case .local:
             #if os(macOS)
-            [.device, .safari, .apps, .shortcuts]
+            [.device]
             #else
-            [.safari, .apps, .shortcuts]
+            []
             #endif
         case .preferences:
             #if os(macOS)
@@ -32,7 +34,12 @@ enum SettingsGroup: CaseIterable, Hashable {
     var filters: [SearchSource] {
         switch self {
         case .cloud: [.files, .drive, .calendar, .contacts, .mail, .reminders]
-        case .local: [.bookmark, .safari, .apps, .shortcuts]
+        case .local:
+            #if os(macOS)
+            [.bookmark, .safari, .apps, .shortcuts]
+            #else
+            []
+            #endif
         case .preferences: []
         }
     }
@@ -40,7 +47,7 @@ enum SettingsGroup: CaseIterable, Hashable {
 
 enum SettingsPane: String, CaseIterable, Hashable {
     case files, mail, personal, sync
-    case drive, safari, shortcuts, apps
+    case drive
     case general
     #if os(macOS)
     case device, updates
@@ -51,10 +58,13 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .files: self = .files
         case .drive: self = .drive
         case .mail: self = .mail
-        case .bookmark, .safari: self = .safari
+        case .bookmark, .safari, .shortcuts, .apps:
+            #if os(macOS)
+            self = .device
+            #else
+            return nil
+            #endif
         case .contacts, .calendar, .reminders: self = .personal
-        case .apps: self = .apps
-        case .shortcuts: self = .shortcuts
         case .sample: self = .general
         case nil: return nil
         }
@@ -67,9 +77,6 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .personal: "Apple Sources"
         case .sync: "Device Sync"
         case .drive: "Google Drive"
-        case .safari: "Safari Imports"
-        case .shortcuts: "Apple Shortcuts"
-        case .apps: "Apps & Links"
         case .general: "General"
         #if os(macOS)
         case .device: "Mac-Only Sources"
@@ -85,9 +92,6 @@ enum SettingsPane: String, CaseIterable, Hashable {
         case .personal: "calendar"
         case .sync: "lock.icloud"
         case .drive: "externaldrive"
-        case .safari: "safari"
-        case .shortcuts: "square.stack.3d.up"
-        case .apps: "arrow.up.forward.app"
         case .general: "slider.horizontal.3"
         #if os(macOS)
         case .device: "macbook"

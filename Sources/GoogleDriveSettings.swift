@@ -43,7 +43,7 @@ struct GoogleDriveSettings: View {
                 Button("Disconnect Drive", role: .destructive) { Task { await model.disconnectDrive() } }
                     .disabled(model.driveBusy)
             } else if model.googleConfigured && !changingClient {
-                Text("Sign in on each device to find filenames while Drive is still indexing.")
+                Text("Find filenames in My Drive and shared drives, including while your index is building.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Sign in with Google", systemImage: "person.crop.circle") {
                     Task { await model.connectDrive() }
@@ -69,21 +69,22 @@ struct GoogleDriveSettings: View {
         }
         if let id = model.googleClientID, !changingClient {
             Section {
-                DisclosureGroup("Public client ID") {
+                DisclosureGroup("Advanced") {
+                    Text("Public Google client ID")
                     Text(id).font(.footnote.monospaced()).textSelection(.enabled)
                     ShareLink(item: id) { Label("Share ID with another device", systemImage: "square.and.arrow.up") }
-                }
-                if model.account == nil {
-                    Button("Change client ID") {
-                        changingClient = true
-                        clientInput = id
+                    if model.account == nil {
+                        Button("Change client ID") {
+                            changingClient = true
+                            clientInput = ""
+                        }
+                        .disabled(model.driveBusy)
+                        if model.usingImportedClient {
+                            Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
+                                .disabled(model.driveBusy)
+                        }
+                        if let clientError { Text(clientError).font(.footnote) }
                     }
-                    .disabled(model.driveBusy)
-                    if model.usingImportedClient {
-                        Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
-                            .disabled(model.driveBusy)
-                    }
-                    if let clientError { Text(clientError).font(.footnote) }
                 }
             }
         } else {

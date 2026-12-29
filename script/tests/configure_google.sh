@@ -11,7 +11,22 @@ mkdir "$RUNNER_TEMP" Configuration
 echo 'KEEP_ME = YES' > Configuration/Local.xcconfig
 
 bash "$script"
-bash "$script" --verify missing.plist
+PYTHONPATH="$(dirname "$script")" python3 -B - <<'PY'
+import plistlib
+from testflight import google_client
+
+client = google_client()
+scheme = ".".join(reversed(client.split(".")))
+with open("default.plist", "wb") as f:
+    plistlib.dump({"GIDClientID": client, "CFBundleURLTypes": [{"CFBundleURLSchemes": [scheme]}]}, f)
+with open("empty.plist", "wb") as f:
+    plistlib.dump({}, f)
+PY
+bash "$script" --verify default.plist
+if bash "$script" --verify empty.plist > log 2>&1; then
+    echo "Missing built-in sign-in configuration was accepted." >&2
+    exit 1
+fi
 test ! -e "$GITHUB_ENV"
 
 id="123456789-Abc09.apps.googleusercontent.com"

@@ -188,6 +188,63 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertTrue(MockGoogle.queue.isEmpty)
     }
 
+    func testCrowdedSearchRanksFilenameAndKnownSharedDriveBeforeTrimming() async throws {
+        let cached = """
+        {"accountID":"acct-a","updatedAt":0,"coverageIsPartial":false,"lastFullIndex":0,"cursor":"start","files":{
+            "prev":{"id":"prev","name":"Projects","mimeType":"application/vnd.google-apps.folder","driveId":"team"}
+        }}
+        """
+        let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(cached.utf8))
+        let broad = "trashed = false and (name contains 'Budget' or (fullText contains 'Budget'))"
+        let names = "trashed = false and name contains 'Budget'"
+        func page(_ start: Int) -> String {
+            let entries = (start..<start+100).map {
+                #"{"id":"a\#($0)","name":"Notes \#($0)","mimeType":"text/plain"}"#
+            }.joined(separator: ",")
+            return #"{"nextPageToken":"p\#(start)","incompleteSearch":true,"files":[\#(entries)]}"#
+        }
+        MockGoogle.queue = [
+            .init("files", ["corpora":"allDrives", "q":broad], page(0)),
+            .init("files", ["corpora":"allDrives", "q":broad, "pageToken":"p0"], page(100)),
+            .init("files", ["corpora":"allDrives", "q":names], #"{"files":[{"id":"z1","name":"Budget draft","mimeType":"application/pdf"}]}"#),
+            .init("files", ["corpora":"user", "q":names], #"{"files":[{"id":"z1","name":"Budget draft","mimeType":"application/pdf"}]}"#),
+            .init("files", ["corpora":"drive", "q":names, "driveId":"team"], #"{"files":[{"id":"z2","name":"Budget","mimeType":"text/plain","driveId":"team","parents":["prev"]}]}"#)
+        ]
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockGoogle.self]
+        let sync = DriveSync(session: URLSession(configuration: configuration))
+        let hits = try await sync.search("Budget", fullText: false, snapshot: snapshot,
+                                         expectedPermissionID: "acct-a", accessToken: "A")
+        XCTAssertTrue(hits.coverageIsPartial)
+        XCTAssertEqual(hits.items.map(\.title), ["Budget", "Budget draft"])
+        XCTAssertTrue(hits.items[0].detail.hasSuffix("Projects"))
+        XCTAssertTrue(MockGoogle.queue.isEmpty)
+    }
+
+    func testSupplementalDriveFailurePreservesMatchesButNeverHidesRevocation() async throws {
+        let partial = #"{"incompleteSearch":true,"files":[{"id":"z1","name":"Budget","mimeType":"text/plain"}]}"#
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockGoogle.self]
+        let sync = DriveSync(session: URLSession(configuration: configuration))
+        for status in [403, 401] {
+            MockGoogle.queue = [
+                .init("about", [:], #"{"user":{"permissionId":"acct-a"}}"#),
+                .init("files", ["corpora":"allDrives"], partial),
+                .init("files", ["corpora":"user"], status: status, #"{"error":{"message":"No access"}}"#)
+            ]
+            do {
+                let hits = try await sync.search("Budget", fullText: false, snapshot: nil,
+                                                 expectedPermissionID: "acct-a", accessToken: "A")
+                XCTAssertEqual(status, 403)
+                XCTAssertTrue(hits.coverageIsPartial)
+                XCTAssertEqual(hits.items.map(\.title), ["Budget"])
+            } catch let error as DriveSyncError where error.isUnauthorized {
+                XCTAssertEqual(status, 401)
+            }
+            XCTAssertTrue(MockGoogle.queue.isEmpty)
+        }
+    }
+
     func testFolderShortcutsAndOlderOfflineCache() throws {
         let json = """
         {"accountID":"acct-a","updatedAt":0,"coverageIsPartial":false,"lastFullIndex":0,"cursor":"start","files":{

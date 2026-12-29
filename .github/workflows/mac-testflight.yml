@@ -1,0 +1,64 @@
+name: Native Mac TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      mac_testflight:
+        description: "Upload this commit's tested native Mac archive for internal testing"
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: keyline-mac-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Upload native Mac to TestFlight Internal Only
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'dpinney/keyline' && github.ref == 'refs/heads/main' && inputs.mac_testflight
+    runs-on: xcode-27
+    environment: testflight
+    timeout-minutes: 20
+    env:
+      KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            script
+            Configuration
+      - name: Locate the verified Mac archive for this main commit
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B script/testflight_archive.py --mac --name >> "$GITHUB_OUTPUT"
+          python3 -B script/testflight_archive.py --mac --select | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.archive.outputs.run_id }}
+          name: ${{ steps.archive.outputs.filename }}
+          path: incoming
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Check the digest, bundle and capabilities without Apple credentials
+        env:
+          SOURCE_RUN: ${{ steps.archive.outputs.run_id }}
+          EXPECTED_SHA256: ${{ steps.archive.outputs.digest }}
+        run: |
+          zip="$(python3 -B script/testflight_archive.py --mac --verify)"
+          /usr/bin/ditto -x -k "$zip" "$RUNNER_TEMP"
+          python3 -B script/testflight.py "$RUNNER_TEMP/Keyline-Mac.xcarchive" --mac
+          codesign --verify --deep --strict "$RUNNER_TEMP/Keyline-Mac.xcarchive/Products/Applications/Keyline.app"
+      - name: Cloud sign and upload native Mac to Apple
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: python3 -B script/testflight.py "$RUNNER_TEMP/Keyline-Mac.xcarchive" --mac --upload

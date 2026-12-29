@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// All optional local indexes are controlled here. Turning off the master
-/// switch keeps each provider's preferences, grants and manual imports.
+/// switch hides all of them while retaining the user's preferences.
 struct MacSourceSettings: View {
     @ObservedObject var model: LauncherModel
     let addFolder: () -> Void
@@ -18,26 +18,22 @@ struct MacSourceSettings: View {
             .accessibilityIdentifier("mac-sources")
             .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
         } footer: {
-            Text("Adds Spotlight, installed apps, Open With and local Drive discovery. Apple Mail, live Safari and Shortcuts have separate switches.")
+            Text("Search installed apps and files on this Mac. You can also enable Mail, Safari and Shortcuts.")
         }
         if model.platformExtras {
             Group {
                 SpotlightSettings(model: model)
                 Section {
+                    Label("\(model.appsCount.formatted()) installed apps", systemImage: "app")
                     AppleMailSettings(model: model)
                     LiveSafariSettings(model: model)
                     automaticShortcuts
                 } header: {
-                    Text("Local app data")
+                    Text("Search on this Mac")
                 } footer: {
                     Text("Mail and Safari may require Full Disk Access. If macOS offers folder access, choose only the Mail or Safari folder.")
                 }
                 localFiles
-                Section("Installed apps") {
-                    Button("Refresh installed apps", systemImage: "arrow.clockwise") {
-                        Task { await model.reloadApplications() }
-                    }
-                }
             }
             .disabled(model.changingSources)
         }
@@ -45,7 +41,7 @@ struct MacSourceSettings: View {
 
     @ViewBuilder
     private var automaticShortcuts: some View {
-        Toggle("Index my shortcuts", isOn: Binding(
+        Toggle("Search my Shortcuts library", isOn: Binding(
             get: { model.shortcutCatalog.automatic },
             set: { value in Task { await model.setShortcutIndexing(value) } }
         ))
@@ -58,11 +54,11 @@ struct MacSourceSettings: View {
             }
             if let message = model.shortcutMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
+                Button("Try Shortcuts again", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshShortcuts(force: true) }
+                }
+                .disabled(model.shortcutBusy)
             }
-            Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
-                Task { await model.refreshShortcuts(force: true) }
-            }
-            .disabled(model.shortcutBusy)
         }
     }
 
@@ -97,17 +93,17 @@ private struct LiveSafariSettings: View {
                    let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                     Link("Open Full Disk Access settings", destination: url)
                 }
-                Text("To use an export, turn this off and open Safari Imports.")
-                    .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Label("\(model.bookmarkCount.formatted()) indexed", systemImage: "bookmark.fill")
                 Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
-                Task { await model.refreshSafariBookmarks(force: true) }
+            if model.bookmarkIssue != nil {
+                Button("Try bookmarks again", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshSafariBookmarks(force: true) }
+                }
+                .disabled(model.bookmarkBusy)
             }
-            .disabled(model.bookmarkBusy)
         }
 
         Toggle("Search live Safari history", isOn: Binding(
@@ -132,10 +128,12 @@ private struct LiveSafariSettings: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Button("Refresh Safari history", systemImage: "arrow.clockwise") {
-                Task { await model.refreshLiveSafariHistory(force: true) }
+            if model.safariLiveMessage != nil {
+                Button("Try history again", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshLiveSafariHistory(force: true) }
+                }
+                .disabled(model.safariBusy)
             }
-            .disabled(model.safariBusy)
         }
     }
 }
