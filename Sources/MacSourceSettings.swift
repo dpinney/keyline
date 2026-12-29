@@ -23,9 +23,15 @@ struct MacSourceSettings: View {
         if model.platformExtras {
             Group {
                 SpotlightSettings(model: model)
-                AppleMailSettings(model: model)
-                LiveSafariSettings(model: model)
-                automaticShortcuts
+                Section {
+                    AppleMailSettings(model: model)
+                    LiveSafariSettings(model: model)
+                    automaticShortcuts
+                } header: {
+                    Text("Local app data")
+                } footer: {
+                    Text("Mail and Safari may require Full Disk Access. If macOS offers folder access, choose only the Mail or Safari folder.")
+                }
                 localFiles
                 Section("Installed apps") {
                     Button("Refresh installed apps", systemImage: "arrow.clockwise") {
@@ -37,27 +43,26 @@ struct MacSourceSettings: View {
         }
     }
 
+    @ViewBuilder
     private var automaticShortcuts: some View {
-        Section("Apple Shortcuts") {
-            Toggle("Index my shortcuts", isOn: Binding(
-                get: { model.shortcutCatalog.automatic },
-                set: { value in Task { await model.setShortcutIndexing(value) } }
-            ))
-            if model.shortcutCatalog.automatic {
-                if model.shortcutBusy {
-                    ProgressView("Reading shortcut names…").controlSize(.small)
-                } else if let checked = model.shortcutCatalog.refreshedAt {
-                    Text("\(model.shortcutCatalog.library.count.formatted()) found · Checked \(checked.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let message = model.shortcutMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshShortcuts(force: true) }
-                }
-                .disabled(model.shortcutBusy)
+        Toggle("Index my shortcuts", isOn: Binding(
+            get: { model.shortcutCatalog.automatic },
+            set: { value in Task { await model.setShortcutIndexing(value) } }
+        ))
+        if model.shortcutCatalog.automatic {
+            if model.shortcutBusy {
+                ProgressView("Reading shortcut names…").controlSize(.small)
+            } else if let checked = model.shortcutCatalog.refreshedAt {
+                Text("\(model.shortcutCatalog.library.count.formatted()) found · Checked \(checked.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+            if let message = model.shortcutMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("Refresh Shortcuts", systemImage: "arrow.clockwise") {
+                Task { await model.refreshShortcuts(force: true) }
+            }
+            .disabled(model.shortcutBusy)
         }
     }
 
@@ -80,67 +85,57 @@ private struct LiveSafariSettings: View {
     @ObservedObject var model: LauncherModel
 
     var body: some View {
-        Section("Safari bookmarks") {
-            Toggle("Search live Safari bookmarks", isOn: Binding(
-                get: { model.liveSafariBookmarks },
-                set: { enabled in Task { await model.setLiveSafariBookmarks(enabled) } }
-            ))
-            .disabled(model.bookmarkBusy)
-            if model.liveSafariBookmarks {
-                if let issue = model.bookmarkIssue {
-                    Text(issue.localizedDescription).foregroundStyle(.secondary)
-                    if issue == .permission,
-                       let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                        Link("Open Full Disk Access settings", destination: url)
-                    }
-                    Text("To use an export, turn this off and open Safari Imports.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    Label("\(model.bookmarkCount.formatted()) indexed", systemImage: "bookmark.fill")
-                    Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
-                        .font(.footnote).foregroundStyle(.secondary)
+        Toggle("Search live Safari bookmarks", isOn: Binding(
+            get: { model.liveSafariBookmarks },
+            set: { enabled in Task { await model.setLiveSafariBookmarks(enabled) } }
+        ))
+        .disabled(model.bookmarkBusy)
+        if model.liveSafariBookmarks {
+            if let issue = model.bookmarkIssue {
+                Text(issue.localizedDescription).foregroundStyle(.secondary)
+                if issue == .permission,
+                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                    Link("Open Full Disk Access settings", destination: url)
                 }
-                Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshSafariBookmarks(force: true) }
-                }
-                .disabled(model.bookmarkBusy)
+                Text("To use an export, turn this off and open Safari Imports.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("Live search reads this Mac’s Safari bookmarks without changing them. macOS may ask for access.")
+                Label("\(model.bookmarkCount.formatted()) indexed", systemImage: "bookmark.fill")
+                Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Button("Refresh bookmarks", systemImage: "arrow.clockwise") {
+                Task { await model.refreshSafariBookmarks(force: true) }
+            }
+            .disabled(model.bookmarkBusy)
         }
-        Section("Safari history") {
-            Toggle("Search live Safari history", isOn: Binding(
-                get: { model.liveSafariHistory },
-                set: { enabled in Task { await model.setLiveSafariHistory(enabled) } }
-            ))
-            .disabled(model.safariBusy)
 
-            if model.liveSafariHistory {
-                if model.safariBusy && model.safariCount == 0 && model.safariLiveMessage == nil {
-                    ProgressView("Reading Safari history").controlSize(.small)
-                } else if model.safariCount > 0 || model.safariLiveMessage == nil {
-                    Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
-                }
-                if let message = model.safariLiveMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                if model.safariNeedsPermission,
-                   let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                    Link("Open Full Disk Access settings", destination: settings)
-                    Text("Add Keyline.app in Privacy & Security. If macOS offers folder-specific access, select Safari’s history folders.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Button("Refresh Safari history", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshLiveSafariHistory(force: true) }
-                }
-                .disabled(model.safariBusy)
-            } else {
-                Text("Read Safari’s current history on this Mac. macOS may ask you to grant Full Disk Access.")
+        Toggle("Search live Safari history", isOn: Binding(
+            get: { model.liveSafariHistory },
+            set: { enabled in Task { await model.setLiveSafariHistory(enabled) } }
+        ))
+        .disabled(model.safariBusy)
+
+        if model.liveSafariHistory {
+            if model.safariBusy && model.safariCount == 0 && model.safariLiveMessage == nil {
+                ProgressView("Reading Safari history").controlSize(.small)
+            } else if model.safariCount > 0 || model.safariLiveMessage == nil {
+                Label("\(model.safariCount.formatted()) pages indexed", systemImage: "clock.arrow.circlepath")
+            }
+            if let message = model.safariLiveMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            if model.safariNeedsPermission,
+               let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                Link("Open Full Disk Access settings", destination: settings)
+                Text("Add Keyline.app in Privacy & Security. If macOS offers folder-specific access, select Safari’s history folders.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Button("Refresh Safari history", systemImage: "arrow.clockwise") {
+                Task { await model.refreshLiveSafariHistory(force: true) }
+            }
+            .disabled(model.safariBusy)
         }
     }
 }
@@ -149,40 +144,37 @@ private struct AppleMailSettings: View {
     @ObservedObject var model: LauncherModel
 
     var body: some View {
-        Section("Apple Mail") {
-            Toggle("Search local Apple Mail", isOn: Binding(
-                get: { model.useAppleMail },
-                set: { enabled in Task { await model.setAppleMail(enabled) } }
-            ))
-            Text("Search subjects in the Mail app. Full Text also checks senders and message previews.")
-                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if model.useAppleMail {
-                if model.appleMailBusy {
-                    ProgressView("Updating local Mail index…").controlSize(.small)
-                } else if model.appleMailCount > 0 || model.appleMailIssue == nil {
-                    Label("\(model.appleMailCount.formatted()) recent messages indexed", systemImage: "envelope")
+        Toggle("Search local Apple Mail", isOn: Binding(
+            get: { model.useAppleMail },
+            set: { enabled in Task { await model.setAppleMail(enabled) } }
+        ))
+        .help("Search subjects in Mail on this Mac. Full Text also checks senders and message previews.")
+        if model.useAppleMail {
+            Text("Keyline reads the Mail index in memory. Full Text also checks senders and message previews.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if model.appleMailBusy {
+                ProgressView("Updating local Mail index…").controlSize(.small)
+            } else if model.appleMailCount > 0 || model.appleMailIssue == nil {
+                Label("\(model.appleMailCount.formatted()) recent messages indexed", systemImage: "envelope")
+            }
+            if model.appleMailOlder {
+                Text("Type two or more characters to also search older subjects by phrase.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let issue = model.appleMailIssue {
+                Text(issue.localizedDescription).foregroundStyle(.secondary)
+            }
+            if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable || issue == .unavailable {
+                if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                    Link("Open Full Disk Access settings", destination: settings)
                 }
-                if model.appleMailOlder {
-                    Text("Type two or more characters to also search older subjects by phrase.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let issue = model.appleMailIssue {
-                    Text(issue.localizedDescription).foregroundStyle(.secondary)
-                }
-                if let issue = model.appleMailIssue, issue == .permission || issue == .unreadable || issue == .unavailable {
-                    if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                        Link("Open Full Disk Access settings", destination: settings)
-                    }
-                    Text("Add Keyline.app. If offered, allow just ~/Library/Mail. Otherwise Full Disk Access is a broad permission. Quit and reopen Keyline after changing access.")
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Button("Refresh Apple Mail", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshAppleMail(force: true) }
-                }.disabled(model.appleMailBusy)
-            } else {
-                Text("Keyline reads Mail’s index in memory. macOS may require Full Disk Access. Choose only the Mail folder when offered.")
+                Text("Add Keyline.app. If offered, allow just ~/Library/Mail. Otherwise Full Disk Access is a broad permission. Quit and reopen Keyline after changing access.")
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            Button("Refresh Apple Mail", systemImage: "arrow.clockwise") {
+                Task { await model.refreshAppleMail(force: true) }
+            }
+            .disabled(model.appleMailBusy)
         }
     }
 }
@@ -196,7 +188,7 @@ private struct SpotlightSettings: View {
     @State private var check: Task<Void, Never>?
 
     var body: some View {
-        Section("Spotlight filenames") {
+        Section {
             Picker("Search scope", selection: Binding(
                 get: { model.spotlightScope },
                 set: { scope in resetCheck(); model.setSpotlightScope(scope) }
@@ -206,45 +198,51 @@ private struct SpotlightSettings: View {
                 }
             }
             .pickerStyle(.segmented)
+            if model.spotlightScope != .off {
+                filenameCheck
+            }
+        } header: {
+            Text("Spotlight filenames")
+        } footer: {
+            Text(model.spotlightScope == .off
+                 ? "Keyline still searches the files and folders you’ve added."
+                 : "Spotlight matches names only. Full Text can look inside documents you’ve added to Keyline.")
+        }
+    }
+
+    private var filenameCheck: some View {
+        DisclosureGroup("Test a filename") {
             if model.spotlightScope == .home {
                 Label(FolderCatalog.accountHome.path, systemImage: "house")
                     .textSelection(.enabled)
             }
-            Text(model.spotlightScope == .off
-                 ? "Keyline still searches folders and files you’ve added."
-                 : "Spotlight matches file and folder names only. Full Text can search inside documents you’ve added to Keyline.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        if model.spotlightScope != .off {
-            DisclosureGroup("Test a filename") {
-                HStack {
-                    TextField("Part of a filename", text: $filename)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { runCheck() }
-                        .onChange(of: filename) { _, _ in resetCheck() }
-                    Button("Check") { runCheck() }
-                        .disabled(checking || trimmed.isEmpty)
-                }
-                if checking {
-                    ProgressView("Checking Spotlight…").controlSize(.small)
-                } else if let feedback {
-                    Text(feedback).font(.footnote).foregroundStyle(.secondary)
-                    ForEach(matches) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).lineLimit(1).truncationMode(.middle)
-                            Text(item.detail).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
-                        }
-                        .textSelection(.enabled)
-                        .help(item.url?.path ?? item.title)
-                    }
-                } else {
-                    Text("Check the Mac’s filename index alone. This query stays on your Mac.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+            HStack {
+                TextField("Part of a filename", text: $filename)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { runCheck() }
+                    .onChange(of: filename) { _, _ in resetCheck() }
+                Button("Check") { runCheck() }
+                    .disabled(checking || trimmed.isEmpty)
             }
-            .onDisappear { resetCheck() }
+            if checking {
+                ProgressView("Checking Spotlight…").controlSize(.small)
+            } else if let feedback {
+                Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                ForEach(matches) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).lineLimit(1).truncationMode(.middle)
+                        Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .textSelection(.enabled)
+                    .help(item.url?.path ?? item.title)
+                }
+            } else {
+                Text("Check the Mac’s filename index alone. This query stays on your Mac.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
+        .onDisappear { resetCheck() }
     }
 
     private var trimmed: String { filename.trimmingCharacters(in: .whitespacesAndNewlines) }
