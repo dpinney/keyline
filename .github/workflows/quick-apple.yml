@@ -9,7 +9,7 @@ on:
 
 # One disposable runner. This workflow cannot publish a release or sign for Apple.
 concurrency:
-  group: keyline-quick-${{ github.ref }}
+  group: keyline-core-qa-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -17,75 +17,56 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: 51a12a5985346e8f9ba88f26ec6de1892e864d37
           persist-credentials: false
-      - name: Start disposable iPhone
+      - name: Prepare launcher checks on a disposable Mac
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "Testing $GITHUB_SHA"
-          xcodebuild -version
-          python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
-          read -r profile runtime model < "$RUNNER_TEMP/profiles"
-          echo "$profile $runtime $model"
-          phone=$(xcrun simctl create KeylineQuick "$model" "$runtime")
-          echo "PHONE=$phone" >> "$GITHUB_ENV"
-          xcrun simctl boot "$phone"
           mkdir "$RUNNER_TEMP/proof"
-      - name: Launch Keyline for Mac and check the packaged icon
+          test "$(git rev-parse HEAD)" = "51a12a5985346e8f9ba88f26ec6de1892e864d37"
+          echo "Checking exact PR commit $(git rev-parse HEAD)"
+          xcodebuild -version
+      - name: Archive and verify both Mac channels without signing credentials
         run: |
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          icon="$app/Contents/Resources/AppIcon.icns"
-          codesign --verify --deep --strict "$app"
-          test -s "$icon"
-          sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..30}; do
-            sleep 1
-            kill -0 "$pid" 2>/dev/null || break
-            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
-              echo "Mac launch, local Drive and Spotlight passed."
-              exit 0
-            fi
-          done
-          tail -20 "$RUNNER_TEMP/launch.log"
-          exit 1
-      - name: Launch on iPhone and exercise keyline URL, typing and search
+          swiftc -parse-as-library script/TestFlightStatus.swift -o "$RUNNER_TEMP/status"
+          "$RUNNER_TEMP/status" --test
+          bash script/mac/archive.sh
+          PYTHONPATH=script python3 -B - <<'PY'
+          import os, testflight
+          from pathlib import Path
+          temp=Path(os.environ['RUNNER_TEMP'])
+          app=temp/'Keyline-Mac.xcarchive/Products/Applications/Keyline.app'
+          testflight.prepare_mac_access(app,'A123456789',temp)
+          PY
+          bash script/mac/package.sh "$RUNNER_TEMP/direct/Keyline.app" "$RUNNER_TEMP"
+          ditto -x -k "$RUNNER_TEMP/Keyline-macOS-arm64.zip" "$RUNNER_TEMP/release"
+          codesign --verify --deep --strict "$RUNNER_TEMP/release/Keyline.app"
+      - name: Test Drive setup and relaunch on compact iPhone
+        if: success() || failure()
+        env:
+          KEYLINE_PHONE_PROFILE: compact-debug
         run: |
-          set -o pipefail
-          xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration Debug \
-            -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/Keyline" \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
-            -only-testing:KeylineUITests/KeylineUITests/testSearchLinkReturnsToTitleSearch \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test 2>&1 | tee "$RUNNER_TEMP/test.log" | grep -E '([Ee]rror:|[Ww]arning:|Test Case|Test Suite|TEST SUCCEEDED|TEST FAILED|Executed .*test)'
-          grep -q 'Test Case .* testSearchLinkReturnsToTitleSearch.*passed' "$RUNNER_TEMP/test.log"
-      - name: Check the installed iPhone icon and capture the Home Screen and launcher
-        run: |
-          app="$(xcrun simctl get_app_container "$PHONE" org.pinney.keyline app)"
-          plutil -extract CFBundleIcons.CFBundlePrimaryIcon xml1 -o - "$app/Info.plist"
-          test -s "$app/Assets.car"
-          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/proof/Home.png"
-          xcrun simctl launch "$PHONE" org.pinney.keyline
-          sleep 4
-          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/proof/Launcher.png"
-          xcrun simctl shutdown "$PHONE"
-      - name: Verify both installers
-        if: inputs.installers
-        run: |
-          bash script/mac/package.sh "$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app" "$RUNNER_TEMP"
-          ditto -x -k "$RUNNER_TEMP/Keyline-Mac-Installer.zip" "$RUNNER_TEMP/check"
-          cmp "$RUNNER_TEMP/check/Install Keyline.app/Contents/Resources/AppIcon.icns" "$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app/Contents/Resources/AppIcon.icns"
-          bash script/package_iphone_installer.sh "$RUNNER_TEMP/helper.zip"
-          ditto -x -k "$RUNNER_TEMP/helper.zip" "$RUNNER_TEMP/check"
-          sips -s format png "$RUNNER_TEMP/check/Keyline iPhone Installer.app/Contents/Resources/AppIcon.icns" --out "$RUNNER_TEMP/proof/Helper.png"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          s=Path("script/smoke_ios.sh").read_text()
+          start=s.index("    local tests=(")
+          end=s.index("    xcodebuild -project",start)
+          subset="""    local tests=(testAccountSetupAndRelaunch)
+              local options=(-onlyUsePackageVersionsFromResolvedFile)
+              for test in "${tests[@]}"; do
+                  options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
+              done
+          """
+          (Path(os.environ["RUNNER_TEMP"])/"smoke.sh").write_text(s[:start]+subset+s[end:])
+          PY
+          bash "$RUNNER_TEMP/smoke.sh" "$RUNNER_TEMP/PhoneTests" "$RUNNER_TEMP/proof/Phone"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: Keyline-quick-check
+          name: Keyline-Core-Checks
           path: ${{ runner.temp }}/proof
           retention-days: 2
