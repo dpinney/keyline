@@ -93,6 +93,8 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
 
     var entries: [Entry] {
         #if os(macOS)
+        guard !library.isEmpty else { return saved }
+        guard !saved.isEmpty else { return library }
         let detected = Set(library.map(\.name))
         return library + saved.filter { !detected.contains($0.name) }
         #else

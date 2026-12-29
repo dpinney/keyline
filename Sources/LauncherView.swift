@@ -1135,7 +1135,10 @@ struct LauncherView: View {
                         Text(message).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text(model.platformExtras ? "Enable Safari history search" : "Import Safari history").font(.headline)
+                    Text("Import Safari history").font(.headline)
+                    if model.platformExtras {
+                        Text("For live history, choose Mac-Only Sources in settings.").foregroundStyle(.secondary)
+                    }
                 }
                 #else
                 Text("Import Safari history").font(.headline)
@@ -1343,8 +1346,8 @@ struct LauncherView: View {
             Text("Search Mail").font(.headline)
             #if os(macOS)
             Text(!model.platformExtras ? "Connect Fastmail or iCloud Mail to search your messages." : model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
-                 ? "Open Mail and let it sync, then refresh the index."
-                 : "Search Apple Mail on this Mac or connect Fastmail or iCloud Mail directly."))
+                 ? "Let Mail finish syncing, then refresh Apple Mail in Mac-Only Sources."
+                 : "Connect Fastmail or iCloud Mail. For local Apple Mail, choose Mac-Only Sources in settings."))
                 .foregroundStyle(.secondary)
             #else
             Text("Connect Fastmail or iCloud Mail to search your messages.").foregroundStyle(.secondary)
