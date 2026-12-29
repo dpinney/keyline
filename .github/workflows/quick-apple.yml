@@ -1,112 +1,205 @@
 name: Quick Mac and iPhone check
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
 concurrency:
-  group: keyline-settings-visual
+  group: keyline-live-smoke
   cancel-in-progress: false
-
 jobs:
-  layout:
-    name: Check native Mac settings on a clean account
+  live:
+    name: Check local source changes on a fresh Mac
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: fde3e486078b4315b7a75820e5a271b8d33c16cc
           persist-credentials: false
-      - name: Add a disposable window for the production settings view
+      - name: Redirect Safari and simulated shortcut changes into the sandbox for this test only
         run: |
           test "$(git rev-parse HEAD)" = "fde3e486078b4315b7a75820e5a271b8d33c16cc"
           python3 - <<'PY'
           from pathlib import Path
-          p=Path('Sources/KeylineApp.swift')
-          src=p.read_text()
+          def change(f,before,after):
+              p=Path('Sources/'+f+'.swift')
+              s=p.read_text()
+              assert s.count(before)==1, before
+              p.write_text(s.replace(before,after))
           start='                await model.start()'
-          assert src.count(start)==1
-          p.write_text(src.replace(start,start+'\n                #if os(macOS) && DEBUG\n                if ProcessInfo.processInfo.environment["KEYLINE_CAPTURE"] == "1" { await settingsProof(model); return }\n                #endif'))
+          change('KeylineApp',start,start+'\n                #if os(macOS) && DEBUG\n                if ProcessInfo.processInfo.environment["KEYLINE_LIVE_TEST"] == "1" { await localProof(model); return }\n                #endif')
+          change('LauncherModel','private let safariLive = SafariLiveHistorySource()','private let safariLive = SafariLiveHistorySource(homeDirectory: FixtureOnly.home)')
+          change('LauncherModel','reader.live(after: previous, home: FolderCatalog.accountHome)','reader.live(after: previous, home: FixtureOnly.home)')
+          change('ShortcutCatalog','let process = Process()', '''if FileManager.default.fileExists(atPath: FixtureOnly.list.path) {
+                          return try parseList(String(contentsOf: FixtureOnly.list, encoding: .utf8))
+                      }
+                      let process = Process()''')
           PY
           cat >> Sources/KeylineApp.swift <<'SWIFT'
-
           #if os(macOS) && DEBUG
-          // Diagnostic harness in this disposable checkout only. Render the app's own
-          // settings view on a new test account, with normal layout and no system capture.
-          @MainActor
-          private func settingsProof(_ model: LauncherModel) async {
-              guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
-                    model.account == nil, !model.platformExtras, model.liveFilters.isEmpty,
-                    SettingsGroup.local.panes == [.device] else { exit(11) }
-              let delegate = (NSApp.delegate as? MacLauncherDelegate) ?? MacLauncherDelegate()
-              let frame = NSRect(x: 0, y: 0, width: 735, height: 628)
-              let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-              window.isReleasedWhenClosed = false
-              window.center()
-              NSApp.activate(ignoringOtherApps: true)
-              @MainActor func draw(_ name: String, _ source: SearchSource, dark: Bool = false) async {
-                  window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                  let settings = LauncherSettings(model: model, launcher: delegate, initialSection: source)
-                      .background(Color(nsColor: .windowBackgroundColor))
-                  let view = NSHostingView(rootView: settings)
-                  view.frame = frame
-                  window.contentView = view
-                  window.makeKeyAndOrderFront(nil)
-                  try? await Task.sleep(for: .milliseconds(1250))
-                  view.layoutSubtreeIfNeeded()
-                  view.displayIfNeeded()
-                  let bounds = view.bounds
-                  guard abs(bounds.width - frame.width) < 1, abs(bounds.height - frame.height) < 1,
-                        let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else { exit(12) }
-                  view.effectiveAppearance.performAsCurrentDrawingAppearance {
-                      view.cacheDisplay(in: bounds, to: bitmap)
-                  }
-                  guard let png = bitmap.representation(using: .png, properties: [:]), png.count > 14000 else { exit(13) }
-                  let line = "\nProof|\(name)|\(png.base64EncodedString())\n"
-                  FileHandle.standardOutput.write(Data(line.utf8))
+          import SQLite3
+
+          // Test account only. Never point the write side of these fixtures at real data.
+          enum FixtureOnly {
+              static let home = FileManager.default.temporaryDirectory.appendingPathComponent("mirror-\(UUID())")
+              static let directory = home.appendingPathComponent("Library/Safari")
+              static let list = home.appendingPathComponent("test-library")
+              static let plist = directory.appendingPathComponent("Bookmarks.plist")
+              static func emit(_ value: String) {
+                  FileHandle.standardOutput.write(Data(("\nLocalCheck|" + value + "\n").utf8))
               }
-              await draw("default", .apps)
-              await draw("google", .drive)
-              await draw("apple", .contacts)
-              await draw("mail", .mail)
+              static func driver(_ request: String) {
+                  emit(request)
+                  guard FileHandle.standardInput.readData(ofLength: 1) == Data([0x31]) else { exit(13) }
+              }
+              static func set(_ name: String) throws {
+                  let bookmarks: [String:Any] = ["WebBookmarkType":"WebBookmarkTypeList", "Children":[
+                      ["WebBookmarkType":"WebBookmarkTypeLeaf","URLString":"https://example.invalid/probe",
+                       "URIDictionary":["title":"Pluvial Bookmark " + name]]]]
+                  let contents = try PropertyListSerialization.data(fromPropertyList: bookmarks, format: .binary, options: 0)
+                  try contents.write(to: plist, options: .atomic)
+                  try ("Pluvial Shortcut " + name + " (39E937D2-0A0C-4EA6-A843-B4752A43C648)\n")
+                      .write(to: list, atomically: true, encoding: .utf8)
+              }
+          }
+
+          @MainActor
+          private func localProof(_ model: LauncherModel) async {
+              guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", !model.platformExtras,
+                    model.account == nil, model.liveFilters.isEmpty, model.shortcutCount == 0, model.appsCount == 0
+                  else { exit(10) }
+              model.setSpotlightScope(.off)
               await model.setPlatformExtras(true)
-              guard model.liveFilters.contains(.apps), model.appsCount > 0,
-                    !model.liveFilters.contains(.bookmark), !model.liveFilters.contains(.safari) else { exit(14) }
-              await draw("local", .apps)
-              await draw("dark", .apps, dark: true)
-              window.orderOut(nil)
+              guard model.appsCount > 0, model.shortcutCount == 0, model.shortcutMessage == nil,
+                    model.liveFilters == [.apps] else { exit(11) }
+              FixtureOnly.emit("Found \(model.appsCount) real apps and no presets. Actual Shortcuts command succeeded.")
+              do {
+                  try FileManager.default.createDirectory(at: FixtureOnly.directory, withIntermediateDirectories: true)
+                  var db: OpaquePointer?
+                  let path = FixtureOnly.directory.appendingPathComponent("History.db")
+                  guard sqlite3_open(path.path, &db) == SQLITE_OK else { exit(14) }
+                  defer { sqlite3_close(db) }
+                  func sql(_ line: String) {
+                      guard sqlite3_exec(db, line, nil, nil, nil) == SQLITE_OK else { exit(15) }
+                  }
+                  sql("""
+                      PRAGMA journal_mode=WAL;
+                      PRAGMA wal_autocheckpoint=0;
+                      CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT NOT NULL);
+                      CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+                      CREATE INDEX history_visits__last_visit ON history_visits (history_item, visit_time DESC);
+                      INSERT INTO history_items VALUES (1, 'https://example.invalid/history');
+                      INSERT INTO history_visits VALUES (1, 1, 724692800, 'Pluvial History North');
+                      """)
+                  try FixtureOnly.set("North")
+                  FixtureOnly.driver("install")
+                  await model.setLiveSafariBookmarks(true)
+                  await model.setLiveSafariHistory(true)
+                  await model.refreshShortcuts(force: true)
+                  await model.reloadApplications()
+                  let interested: [SearchSource] = [.apps,.safari,.bookmark,.shortcuts]
+                  @MainActor func expect(_ word: String?, app: Bool = true, code: Int32) async {
+                      for tick in 0...165 {
+                          let hits = model.results.filter { interested.contains($0.source) && $0.title.hasPrefix("Pluvial") }
+                          let names = hits.map(\.title).sorted()
+                          var wanted: [String] = []
+                          if app { wanted.append("Pluvial Shuttle") }
+                          if let word { wanted += ["Pluvial History " + word, "Pluvial Bookmark " + word, "Pluvial Shortcut " + word] }
+                          if names == wanted.sorted(), tick >= 8 {
+                              FixtureOnly.emit("pass \(code) with \(names.count) matches")
+                              return
+                          }
+                          try? await Task.sleep(for: .milliseconds(60))
+                      }
+                      FixtureOnly.emit("Mismatch at \(code) \(model.appsCount) apps, \(model.safariCount) history, \(model.bookmarkCount) bookmarks, \(model.shortcutCount) shortcuts")
+                      for item in model.results where item.title.hasPrefix("Pluvial") {
+                          FixtureOnly.emit("Found \(item.title)")
+                      }
+                      exit(code)
+                  }
+                  model.query = "pluv"
+                  await expect("North", code: 21)
+                  for source in interested {
+                      model.source = source
+                      try? await Task.sleep(for: .milliseconds(500))
+                      guard model.results.count == 1, model.results.first?.source == source else { exit(22) }
+                  }
+                  model.source = nil
+                  model.query = ""
+                  try FixtureOnly.set("East")
+                  sql("INSERT INTO history_visits VALUES (2,1,724692801,'Pluvial History East');")
+                  try? await Task.sleep(for: .milliseconds(5500))
+                  model.query = "pluvia"
+                  await expect("East", code: 23)
+                  guard model.liveFilters.count == 4 else { exit(24) }
+                  model.query = ""
+                  FixtureOnly.driver("uninstall")
+                  sql("DELETE FROM history_visits;")
+                  try Data("invalid".utf8).write(to: FixtureOnly.plist, options: .atomic)
+                  try Data("invalid".utf8).write(to: FixtureOnly.list, options: .atomic)
+                  try? await Task.sleep(for: .milliseconds(5400))
+                  model.query = "pluvial"
+                  for _ in 1...120 where model.shortcutMessage == nil || model.bookmarkIssue == nil {
+                      try? await Task.sleep(for: .milliseconds(75))
+                  }
+                  await expect(nil, app: false, code: 25)
+                  guard model.safariCount == 0, model.bookmarkIssue != nil, model.shortcutMessage != nil,
+                        model.liveFilters == [.apps], model.safariLiveMessage == nil else { exit(26) }
+                  model.query = ""
+                  try FixtureOnly.set("Return")
+                  sql("INSERT INTO history_visits VALUES (3,1,724692802,'Pluvial History Return');")
+                  try? await Task.sleep(for: .milliseconds(5400))
+                  model.query = "pluvi"
+                  await expect("Return", app: false, code: 27)
+                  guard model.shortcutMessage == nil, model.bookmarkIssue == nil else { exit(28) }
+                  await model.setPlatformExtras(false)
+                  await expect(nil, app: false, code: 29)
+                  guard !model.platformExtras, model.appsCount == 0, model.shortcutCount == 0,
+                        model.liveFilters.isEmpty, model.bookmarkCount == 0, model.safariCount == 0 else { exit(30) }
+                  await model.setPlatformExtras(true)
+                  await expect("Return", app: false, code: 31)
+                  FixtureOnly.emit("Live add, rename, filter, remove, read failure, recovery and opt-out passed.")
+              } catch { exit(18) }
               exit(0)
           }
           #endif
           SWIFT
-          test "$(git diff --name-only)" = "Sources/KeylineApp.swift"
-      - name: Render the settings window in light and dark appearances
+      - name: Test application changes and Safari and Shortcuts fixtures in the running launcher
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/UI" ONLY_ACTIVE_ARCH=YES build
-          export KEYLINE_CAPTURE=1
+          export KEYLINE_LIVE_TEST=1
           python3 - <<'PY'
           from pathlib import Path
-          import base64,os,subprocess
-          path=Path(os.environ['RUNNER_TEMP'])
-          app=path/'UI/Build/Products/Debug/Keyline.app/Contents/MacOS/Keyline'
-          out=path/'Proof'
-          out.mkdir()
-          result=subprocess.run([str(app)],capture_output=True,timeout=95)
-          for line in result.stdout.splitlines():
-              if not line.startswith(b'Proof|'): continue
-              _,name,data=line.decode().split('|')
-              assert name in ('default','local','dark','google','apple','mail')
-              data=base64.b64decode(data,validate=True)
-              assert data.startswith(b'\x89PNG')
-              (out/('Keyline-Mac-'+name+'.png')).write_bytes(data)
-              print(name,len(data))
-          print("Window test exit",result.returncode)
-          assert result.returncode==0 and len(list(out.glob('*.png')))==6
+          import os,signal,plistlib,shutil,subprocess,tempfile
+          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
+          app=Path(os.environ['RUNNER_TEMP'])/'UI/Build/Products/Debug/Keyline.app/Contents/MacOS/Keyline'
+          with tempfile.TemporaryDirectory(dir="/Applications",prefix="KeylineTest-") as work:
+              bundle=Path(work)/'Pluvial Shuttle.app'
+              off=Path(work)/'Pluvial Shuttle.off'
+              signal.alarm(130)
+              with subprocess.Popen([str(app)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as process:
+                  passed=False
+                  for line in process.stdout:
+                      if not line.startswith(b'LocalCheck|'): continue
+                      text=line.decode().strip().split('|')[1]
+                      print(text,flush=True)
+                      if text=='install':
+                          folder=off/'Contents'
+                          (folder/'MacOS').mkdir(parents=True)
+                          shutil.copy2('/usr/bin/true',folder/'MacOS/Shuttle')
+                          (folder/'Info.plist').write_bytes(plistlib.dumps({
+                             'CFBundleDisplayName':'Pluvial Shuttle','CFBundleName':'Pluvial Shuttle',
+                             'CFBundleIdentifier':'org.example.KeylineLivePluvial','CFBundleVersion':'1',
+                             'CFBundleExecutable':'Shuttle','CFBundlePackageType':'APPL'}))
+                          off.rename(bundle)
+                      elif text=='uninstall':
+                          bundle.rename(off)
+                      elif text.endswith('opt-out passed.'): passed=True
+                      else: continue
+                      if text in ('install','uninstall'):
+                          process.stdin.write(b'1')
+                          process.stdin.flush()
+                  print('Exit',process.wait(timeout=10))
+                  assert process.returncode==0 and passed
+              signal.alarm(0)
           PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: Keyline-Mac-Settings
-          path: ${{ runner.temp }}/Proof
-          retention-days: 2
