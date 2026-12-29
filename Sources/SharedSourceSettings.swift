@@ -64,6 +64,29 @@ struct FileAccessSettings: View {
     }
 }
 
+struct AutomaticSearchControl: View {
+    @ObservedObject var model: LauncherModel
+    let provider: OnlineAccount
+
+    private var explanation: String {
+        switch provider {
+        case .drive: "If a filename is missing or Drive is still indexing, All sends your search to Google after you pause."
+        case .iCloudMail: "To find older subjects, All sends your search to iCloud Mail after you pause."
+        case .fastmail: "To find older subjects, All sends your search to Fastmail after you pause."
+        }
+    }
+
+    var body: some View {
+        Toggle("Search online from All", isOn: Binding(
+            get: { model.automaticallySearches(provider) },
+            set: { model.setAutomaticSearch($0, for: provider) }
+        ))
+        .accessibilityIdentifier("automatic-\(provider.rawValue)")
+        Text(explanation + " Two characters minimum. This device only.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
 struct MailAccountSettings: View {
     @ObservedObject var model: LauncherModel
     @State private var mailUsername = ""
@@ -85,14 +108,8 @@ struct MailAccountSettings: View {
                 .disabled(model.mailBusy)
                 Text(model.mailMessage ?? "Search Inbox, Sent and Archive.")
                     .font(.footnote).foregroundStyle(.secondary)
-                searchPolicy
             }
         }
-    }
-
-    private var searchPolicy: some View {
-        Text("Mail checks older subjects online. In All, choose Search online or Full Text to send a query to iCloud.")
-            .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder
@@ -102,6 +119,7 @@ struct MailAccountSettings: View {
                 Label(username, systemImage: "envelope")
                 Text("\(model.mailCount.formatted()) messages indexed across available mailboxes")
                     .font(.footnote).foregroundStyle(.secondary)
+                AutomaticSearchControl(model: model, provider: .iCloudMail)
                 Button("Refresh iCloud Mail", systemImage: "arrow.clockwise") {
                     Task { await model.refreshMail(force: true) }
                 }
@@ -158,7 +176,6 @@ struct MailAccountSettings: View {
             if let message = model.mailMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
-            searchPolicy
         }
         if editingMail {
             DisclosureGroup("Get an app-specific password") {

@@ -93,5 +93,22 @@ struct Benchmark {
             let p95 = samples[samples.count * 95 / 100]
             print(String(format: "Keyline \(label) benchmark | median %.5f ms | p95 %.5f ms | %d matches", median, p95, hits))
         }
+
+        // Clearing the field should cost about the same after years of use.
+        let learned = 10_000
+        var history = SearchUsage()
+        for n in 0..<learned { history.recordOpen(rows[n], query: "File \(n)") }
+        history.setFavorite(true, for: rows[3])
+        ranking.usage = history
+        var homeTimes: [Double] = []
+        for _ in 0..<31 {
+            let before = DispatchTime.now().uptimeNanoseconds
+            let home = ranking.home()
+            homeTimes.append(Double(DispatchTime.now().uptimeNanoseconds - before) / 1_000_000)
+            precondition(home.first == rows[3] && home.count == 32)
+        }
+        homeTimes.sort()
+        print(String(format: "Keyline home | %d learned queries | median %.4f ms | p95 %.4f ms",
+                     learned, homeTimes[15], homeTimes[29]))
     }
 }

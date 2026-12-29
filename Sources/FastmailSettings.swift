@@ -14,6 +14,7 @@ struct FastmailSettings: View {
                 Label(username, systemImage: "envelope")
                 Text("\(model.fastmail.count.formatted()) recent messages indexed across folders")
                     .font(.footnote).foregroundStyle(.secondary)
+                AutomaticSearchControl(model: model, provider: .fastmail)
                 Button("Refresh Fastmail", systemImage: "arrow.clockwise") {
                     Task { await model.refreshFastmail(force: true) }
                 }
@@ -32,8 +33,6 @@ struct FastmailSettings: View {
             }
         } header: {
             Text("Fastmail")
-        } footer: {
-            Text("Mail checks older subjects online. In All, choose Search online or Full Text to send a query to Fastmail.")
         }
         .disabled(model.fastmail.busy)
         .onDisappear { token = "" }

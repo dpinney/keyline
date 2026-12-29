@@ -17,14 +17,13 @@ struct GoogleDriveSettings: View {
 
     var body: some View {
         Section("Account-wide search") {
-            Text("Sign in on each device. Drive checks Google if the index is incomplete or a title is missing. In All, choose Search online or Full Text to send a query to Google.")
-                .font(.footnote).foregroundStyle(.secondary)
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
                 if let updated = model.driveUpdatedAt {
                     Text("\(driveItemCount) · Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                AutomaticSearchControl(model: model, provider: .drive)
                 Button("Rebuild Drive index", systemImage: "arrow.clockwise") {
                     Task { await model.refreshDrive(force: true) }
                 }
@@ -35,7 +34,7 @@ struct GoogleDriveSettings: View {
                     }
                     .disabled(model.driveBusy)
                 }
-                if (model.driveMessage != nil && !model.driveOffline) || model.googleWarning != nil {
+                if model.canReconnectDrive {
                     Button("Reconnect Google Drive", systemImage: "person.crop.circle") {
                         Task { await model.connectDrive() }
                     }
@@ -44,6 +43,8 @@ struct GoogleDriveSettings: View {
                 Button("Disconnect Drive", role: .destructive) { Task { await model.disconnectDrive() } }
                     .disabled(model.driveBusy)
             } else if model.googleConfigured && !changingClient {
+                Text("Sign in on each device to find filenames while Drive is still indexing.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Button("Sign in with Google", systemImage: "person.crop.circle") {
                     Task { await model.connectDrive() }
                 }

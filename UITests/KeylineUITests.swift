@@ -11,8 +11,8 @@ final class KeylineUITests: XCTestCase {
         defer { app.terminate() }
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 25))
-        field.typeText("fast")
-        XCTAssertEqual(field.value as? String, "fast")
+        field.typeText("fast launch 42")
+        XCTAssertEqual(field.value as? String, "fast launch 42")
         #if targetEnvironment(simulator)
         capture("Keyline-iPhone-Launch-Keyboard")
         // Return to the same process with no tap, URL or App Intent to
@@ -24,16 +24,14 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText(" again")
-        XCTAssertEqual(field.value as? String, "fast again")
+        XCTAssertEqual(field.value as? String, "fast launch 42 again")
         capture("Keyline-iPhone-Return-Keyboard")
         #endif
         app.buttons["Clear search"].tap()
-        let files = app.buttons["Files"]
-        XCTAssertTrue(files.waitForExistence(timeout: 25))
-        files.tap()
+        selectFilter("Files", in: app)
         let mode = app.buttons["Full Text"]
         mode.tap()
-        XCTAssertTrue(files.isSelected)
+        XCTAssertTrue(app.buttons["Clear filter"].exists)
         XCTAssertEqual(mode.value as? String, "On")
         app.buttons["Sources and settings"].tap()
         // The gear in a filtered search still bypasses the settings list.
@@ -46,7 +44,8 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "Café & Tea")
-        XCTAssertTrue(app.buttons["All"].isSelected)
+        XCTAssertFalse(app.buttons["Clear filter"].exists)
+        XCTAssertTrue(app.buttons["search-filter"].exists)
         XCTAssertEqual(mode.value as? String, "Off")
         // Incoming links should leave the field ready for the next keystroke.
         field.typeText(" 42")
@@ -168,6 +167,7 @@ final class KeylineUITests: XCTestCase {
         tapButton("Done", in: app)
         // Exercise the launcher entry point on the unconfigured distribution.
         if !preconfigured {
+            tapButton("Launcher actions", in: app)
             let setup = app.buttons["Set up Google Drive"]
             XCTAssertTrue(setup.waitForExistence(timeout: 10))
             setup.tap()
@@ -191,25 +191,15 @@ final class KeylineUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         defer { app.terminate() }
-        let drive = app.buttons["Google Drive"]
-        XCTAssertTrue(drive.waitForExistence(timeout: 25), app.debugDescription)
-        let calendar = app.buttons["Calendar"]
-        if !calendar.exists || !calendar.isHittable {
-            // Move just far enough to reveal Calendar on a narrow screen.
-            let start = drive.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let end = app.buttons["Files"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
-        XCTAssertTrue(calendar.waitForExistence(timeout: 5), app.debugDescription)
-        calendar.tap()
-        // Selecting and searching the tab should never prompt for access.
+        selectFilter("Calendar", in: app, captureMenu: true)
+        // Merely filtering and typing should never prompt for access.
         let allow = app.buttons["Allow Calendar access"]
         XCTAssertTrue(allow.waitForExistence(timeout: 8), app.debugDescription)
         let field = app.textFields.firstMatch
         field.tap()
         field.typeText("travel")
         XCTAssertEqual(field.value as? String, "travel")
-        XCTAssertTrue(calendar.isSelected)
+        XCTAssertTrue(app.buttons["Clear filter"].exists)
         XCTAssertTrue(allow.isHittable)
         capture("Keyline-iPhone-Calendar")
         #else
@@ -226,9 +216,7 @@ final class KeylineUITests: XCTestCase {
         @MainActor func launchDrive(_ scenario: String) {
             app.launchEnvironment["KEYLINE_UI_DRIVE"] = scenario
             app.launch()
-            let drive = app.buttons["Google Drive"]
-            XCTAssertTrue(drive.waitForExistence(timeout: 25), app.debugDescription)
-            drive.tap()
+            selectFilter("Google Drive", in: app)
         }
 
         let field = app.textFields.firstMatch
@@ -237,9 +225,13 @@ final class KeylineUITests: XCTestCase {
         let retry = app.buttons["Drive offline · Retry"]
         launchDrive("unindexed")
         let remote = app.buttons["Annual Compass Plan"]
-        app.buttons["All"].tap()
+        tapButton("Clear filter", in: app)
         field.typeText("compass")
-        tapButton("Search Google Drive online", in: app)
+        let manual = app.buttons["Search Google Drive online"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(remote.exists)
+        capture("Keyline-iPhone-Drive-Manual")
+        manual.tap()
         XCTAssertTrue(remote.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.buttons["Online · Check index"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(field.value as? String, "compass")
@@ -251,6 +243,56 @@ final class KeylineUITests: XCTestCase {
         app.buttons["Clear search"].tap()
         field.typeText("different")
         XCTAssertTrue(remote.waitForNonExistence(timeout: 5))
+        tapButton("Clear search", in: app)
+        tapButton("Sources and settings", in: app)
+        let automatic = app.switches["automatic-drive"]
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(automatic.value as? String, "0")
+        automatic.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(automatic.value as? String, "1")
+        capture("Keyline-iPhone-Drive-Consent")
+        tapButton("Done", in: app)
+        tapButton("Clear filter", in: app)
+        field.typeText("compass")
+        XCTAssertTrue(remote.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(manual.exists)
+        XCTAssertFalse(app.buttons["Set up sources"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Annual Compass Plan").count, 1)
+        capture("Keyline-iPhone-Drive-Automatic")
+        // The connection recovers, but a complete index is still unavailable.
+        // Retry must repeat the active title request without any new typing.
+        tapButton("Clear search", in: app)
+        field.typeText("crossing")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["No matching items"].exists)
+        capture("Keyline-iPhone-Drive-Offline-Empty")
+        retry.tap()
+        XCTAssertTrue(app.buttons["Crossing Survey"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(field.value as? String, "crossing")
+        XCTAssertFalse(retry.exists)
+        app.terminate()
+
+        // A fresh launch should honor this account's preference. An outside
+        // URL must never silently send its text to the connected provider.
+        app.launch()
+        XCTAssertTrue(field.waitForExistence(timeout: 25))
+        field.typeText("compass")
+        XCTAssertTrue(remote.waitForExistence(timeout: 15), app.debugDescription)
+        app.open(try XCTUnwrap(URL(string: "keyline://search?q=compass")))
+        XCTAssertTrue(manual.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(remote.waitForNonExistence(timeout: 5))
+        tapButton("Clear search", in: app)
+        selectFilter("Google Drive", in: app)
+        tapButton("Sources and settings", in: app)
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10))
+        XCTAssertEqual(automatic.value as? String, "1")
+        automatic.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(automatic.value as? String, "0")
+        tapButton("Done", in: app)
+        tapButton("Clear filter", in: app)
+        field.typeText("compass")
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+        XCTAssertFalse(remote.exists)
         app.terminate()
 
         launchDrive("online")
@@ -372,17 +414,25 @@ final class KeylineUITests: XCTestCase {
                                       timeout: 8), .completed)
         // Check the touch UI rather than only calling the search model.
         app.buttons["Clear search"].tap()
-        XCTAssertTrue(app.buttons["Quick Look for Meeting notes.txt"].waitForExistence(timeout: 10))
-        app.buttons["Files"].tap()
+        XCTAssertTrue(fileRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(fileRow.isSelected)
+        XCTAssertFalse(app.buttons["Set up sources"].exists)
+        XCTAssertFalse(app.buttons["Meeting notes.txt"].exists)
+        capture("Keyline-iPhone-Favorites")
+        selectFilter("Files", in: app)
+        XCTAssertTrue(app.buttons["Meeting notes.txt"].waitForExistence(timeout: 10))
         capture("Keyline-iPhone-Simulator")
         field.tap()
         field.typeText("ar")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        XCTAssertTrue(eye.isHittable)
+        XCTAssertFalse(fileRow.isSelected, "Missing abbreviations must not arm Return on a different file")
         let forget = app.buttons["Forget abbreviation"]
         XCTAssertTrue(forget.waitForExistence(timeout: 15), app.debugDescription)
         capture("Keyline-iPhone-Abbreviation")
         forget.tap()
         XCTAssertTrue(forget.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(fileRow.isSelected)
         app.buttons["Actions for Aster Report.txt"].tap()
         tapButton("Quick Look", in: app)
         // The launcher remains in the accessibility tree underneath Quick Look.
@@ -531,7 +581,7 @@ final class KeylineUITests: XCTestCase {
         // The new process has to reopen the document through its saved bookmark.
         // "preferences" is a key in the JSON, never part of the filename.
         app.launch()
-        tapButton("Files", in: app)
+        selectFilter("Files", in: app)
         let document = app.buttons["Keyline-Learning.json"]
         let field = app.textFields.firstMatch
         field.tap()
@@ -552,6 +602,18 @@ final class KeylineUITests: XCTestCase {
         #else
         throw XCTSkip("Use a disposable iPhone simulator for the local export.")
         #endif
+    }
+
+    @MainActor
+    private func selectFilter(_ title: String, in app: XCUIApplication, captureMenu: Bool = false) {
+        let filter = app.buttons["search-filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 25), app.debugDescription)
+        filter.tap()
+        let choice = app.buttons[title]
+        XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
+        if captureMenu { capture("Keyline-iPhone-Filters") }
+        choice.tap()
+        XCTAssertTrue(app.buttons["Clear filter"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor

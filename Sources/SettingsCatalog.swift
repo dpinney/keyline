@@ -36,13 +36,6 @@ enum SettingsGroup: CaseIterable, Hashable {
         case .preferences: []
         }
     }
-
-    // Always show the current filter, even when it came from the menu or a deep link.
-    static func tabs(selected: SearchSource?) -> [SearchSource] {
-        let primary = cloud.filters
-        guard let selected, !primary.contains(selected) else { return primary }
-        return primary + [selected]
-    }
 }
 
 enum SettingsPane: String, CaseIterable, Hashable {

@@ -11,11 +11,12 @@ actor FastmailSource {
 
     struct Snapshot: Sendable {
         let username: String
+        let namespace: String
         let items: [SearchItem]
     }
 
     enum Failure: LocalizedError, Equatable {
-        case token, unauthorized, keychain, busy, rateLimited, unavailable, invalidResponse, query
+        case token, unauthorized, keychain, busy, rateLimited, offline, unavailable, invalidResponse, query
 
         var errorDescription: String? {
             switch self {
@@ -24,6 +25,7 @@ actor FastmailSource {
             case .keychain: "Keychain couldn’t access the Fastmail token. Unlock your device and try again."
             case .busy: "Fastmail is already refreshing."
             case .rateLimited: "Fastmail is limiting requests. Try again in a minute."
+            case .offline: "Fastmail is offline. Reconnect to search older messages."
             case .unavailable: "Couldn’t reach Fastmail. Check your connection and try again."
             case .invalidResponse: "Fastmail returned an unexpected response. Refresh and try again."
             case .query: "Fastmail searches accept one line of up to 512 bytes."
@@ -44,6 +46,10 @@ actor FastmailSource {
         let account: String
         let username: String
         var description: String { "FastmailCredentials(<redacted>)" }
+        var namespace: String {
+            let hash = SHA256.hash(data: Data(account.utf8))
+            return "fastmail:" + hash.prefix(16).map { String(format: "%02x", $0) }.joined() + ":"
+        }
     }
 
     private let store: any TokenStore
@@ -65,8 +71,9 @@ actor FastmailSource {
         self.transport = transport
     }
 
-    func connectedUsername() throws -> String? {
-        try session?.credentials.username ?? stored()?.username
+    func connectedAccount() throws -> (username: String, namespace: String)? {
+        guard let saved = try session?.credentials ?? stored() else { return nil }
+        return (saved.username, saved.namespace)
     }
 
     private func stored() throws -> Credentials? {
@@ -121,7 +128,7 @@ actor FastmailSource {
         denied = false
         retryAfter = nil
         recent = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-        return Snapshot(username: next.credentials.username, items: items)
+        return Snapshot(username: next.credentials.username, namespace: next.credentials.namespace, items: items)
     }
 
     func disconnect() throws {
@@ -150,24 +157,28 @@ actor FastmailSource {
         }
     }
 
-    /// Keep ordinary launcher input local. A previously learned remote
-    /// message can be resolved from All using its opaque identifier alone.
+    /// Without permission to send text, a learned remote message can still
+    /// be resolved from All by its opaque identifier alone.
     static func searchRequest(query: String, source: SearchSource?, fullText: Bool,
-                              learnedID: String?) -> (text: String, learnedID: String?)? {
+                              learnedID: String?, allowInAll: Bool = false) -> (text: String, learnedID: String?)? {
         guard source == nil || source == .mail else { return nil }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let target = learnedID.flatMap { $0.hasPrefix("fastmail:") ? $0 : nil }
-        if (source == .mail || fullText) && text.count >= 2 { return (text, target) }
+        if (source == .mail || fullText || allowInAll) && text.count >= 2 { return (text, target) }
         guard let target else { return nil }
         return ("", target)
     }
 
     /// An empty query retrieves a saved target by ID without sending the
     /// abbreviation. Only IDs in the current account's namespace may be used.
-    func search(_ query: String, fullText: Bool, learnedID: String? = nil) async throws -> [SearchItem] {
+    func search(_ query: String, fullText: Bool, learnedID: String? = nil,
+                expectedNamespace: String? = nil) async throws -> [SearchItem] {
         try Task.checkCancellation()
         guard !denied else { throw Failure.unauthorized }
+        if let expectedNamespace, try connectedAccount()?.namespace != expectedNamespace {
+            throw CancellationError()
+        }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 512, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { throw Failure.query }
@@ -188,7 +199,10 @@ actor FastmailSource {
                 guard current.credentials.account == saved.account else { throw Failure.unauthorized }
                 session = current
             }
-            let learned = learnedID.flatMap { current.emailID(from: $0) }
+            if let expectedNamespace, current.credentials.namespace != expectedNamespace {
+                throw CancellationError()
+            }
+            let learned = learnedID.flatMap { Self.emailID(from: $0, namespace: current.credentials.namespace) }
             let items = try await current.fetch(limit: Self.searchLimit, cached: recent,
                                                 query: text, fullText: fullText, learned: learned)
             try Task.checkCancellation()
@@ -238,6 +252,12 @@ actor FastmailSource {
         }
     }
 
+    static func emailID(from id: String, namespace: String) -> String? {
+        guard namespace.hasPrefix("fastmail:"), namespace.hasSuffix(":"), id.hasPrefix(namespace) else { return nil }
+        let raw = String(id.dropFirst(namespace.count))
+        return validID(raw) ? raw : nil
+    }
+
     private static func request(_ url: URL, token: String, transport: Transport,
                                 calls: [[Any]]? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
@@ -267,6 +287,10 @@ actor FastmailSource {
             return response
         } catch let error as Failure { throw error }
         catch is CancellationError { throw CancellationError() }
+        catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
+            try Task.checkCancellation()
+            throw Failure.offline
+        }
         catch {
             // Never echo a response, request, API token or search term.
             try Task.checkCancellation()
@@ -279,17 +303,7 @@ actor FastmailSource {
         let api: URL
         let batch: Int
         let transport: Transport
-        private var prefix: String {
-            let hash = SHA256.hash(data: Data(credentials.account.utf8))
-            return "fastmail:" + hash.prefix(16).map { String(format: "%02x", $0) }.joined() + ":"
-        }
-
-        func emailID(from id: String) -> String? {
-            let namespace = prefix
-            guard id.hasPrefix(namespace) else { return nil }
-            let raw = String(id.dropFirst(namespace.count))
-            return FastmailSource.validID(raw) ? raw : nil
-        }
+        private var prefix: String { credentials.namespace }
 
         /// Refreshes fetch the latest ID window first, then just the missing
         /// immutable headers. Remote typed searches use a JMAP result reference

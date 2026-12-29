@@ -34,25 +34,63 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
-/// A title search in All or Files stays on the device. Selecting a provider
-/// narrows the query before Keyline sends it to that provider.
+enum OnlineAccount: String, CaseIterable, Sendable {
+    case drive, iCloudMail, fastmail
+}
+
+/// One local opt-in per provider, bound to its opaque account identifier.
+/// Never include this preference in learning exports or device pairing.
+struct OnlineSearchPermissions: Equatable {
+    private static let key = "searchAll.onlineAccounts"
+    private var owners: [String: String]
+
+    init(defaults: UserDefaults = .standard) {
+        owners = defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:]
+    }
+
+    func allows(_ provider: OnlineAccount, owner: String?) -> Bool {
+        guard let owner, !owner.isEmpty else { return false }
+        return owners[provider.rawValue] == owner
+    }
+
+    mutating func set(_ provider: OnlineAccount, owner: String?, defaults: UserDefaults = .standard) {
+        let value = owner.flatMap { $0.isEmpty ? nil : $0 }
+        guard owners[provider.rawValue] != value else { return }
+        owners[provider.rawValue] = value
+        if owners.isEmpty { defaults.removeObject(forKey: Self.key) }
+        else { defaults.set(owners, forKey: Self.key) }
+    }
+}
+
+/// A direct search in Drive or Mail is explicit. In All, decide separately
+/// for each account so an unrelated local hit never masks a missing title.
 struct OnlineLookup: Equatable {
     let drive: Bool
     let mail: Bool
+    let fastmail: Bool
 
-    init(source: SearchSource?, fullText: Bool, query: String, incompleteDrive: Bool, results: [SearchItem]) {
+    init(source: SearchSource?, fullText: Bool, query: String, incompleteDrive: Bool, results: [SearchItem],
+         automatic: Set<OnlineAccount> = []) {
         if fullText {
             drive = source == nil || source == .drive
             mail = source == nil || source == .mail
-        } else {
-            // A fuzzy result or a Drive for desktop hit can mask a missing
-            // online file. Only a matching Drive title can skip this check.
-            drive = source == .drive && (incompleteDrive || !results.contains {
-                $0.source == .drive && $0.title.localizedStandardContains(query)
-            })
-            // Only recent mail headers are cached, even after a full refresh.
-            mail = source == .mail
+            fastmail = mail
+            return
         }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = source == nil && text.count >= 2 && text.utf8.count <= 512 &&
+            !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) ? automatic : []
+        drive = (source == .drive || allowed.contains(.drive)) && (incompleteDrive || !results.contains {
+            $0.source == .drive && $0.title.localizedStandardContains(text)
+        })
+        // Mail only caches recent headers. Suppress automatic traffic on an
+        // exact subject in the same account, never on a fuzzy or local match.
+        func hasSubject(_ prefix: String) -> Bool {
+            results.contains { $0.source == .mail && !$0.id.hasPrefix("mail:local:") && $0.id.hasPrefix(prefix)
+                && $0.title.localizedCaseInsensitiveCompare(text) == .orderedSame }
+        }
+        mail = source == .mail || (allowed.contains(.iCloudMail) && !hasSubject("mail:"))
+        fastmail = source == .mail || (allowed.contains(.fastmail) && !hasSubject("fastmail:"))
     }
 }
 
