@@ -528,9 +528,17 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertNotEqual(back.label, "Done")
         back.tap()
-        XCTAssertTrue(app.navigationBars["Keyline settings"].waitForExistence(timeout: 8))
-        // Native back navigation preserves scroll position on a small phone.
-        if !app.buttons["settings-files"].isHittable { app.swipeDown() }
+        let bar = app.navigationBars["Keyline settings"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        // Back preserves the scroll position. On a large phone XCTest can
+        // report the first row as hittable even when it's behind the bar.
+        let first = app.buttons["settings-files"]
+        if !first.exists || first.frame.minY < bar.frame.maxY {
+            app.swipeDown()
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(first.frame.minY, bar.frame.maxY)
+        XCTAssertTrue(first.isHittable)
     }
 
     @MainActor
