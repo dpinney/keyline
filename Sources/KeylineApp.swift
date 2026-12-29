@@ -91,30 +91,6 @@ private struct LauncherLifecycle: ViewModifier {
     let show: () -> Void
 
     #if os(macOS)
-    @MainActor
-    private func capture(_ name: String, dark: Bool = false, compact: Bool = false) async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KeylinePreview")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let view = LauncherView(model: model, hotKeyLabel: "⌘Space", macLauncher: nil, dismiss: {})
-            .frame(width: compact ? 440 : 600, height: compact ? 365 : 515)
-        let host = NSHostingView(rootView: view)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        try await Task.sleep(for: .milliseconds(610))
-        host.layoutSubtreeIfNeeded()
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw CocoaError(.fileReadUnknown) }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        guard let data = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileReadUnknown) }
-        try data.write(to: folder.appendingPathComponent(name + ".png"))
-        window.close()
-        FileHandle.standardOutput.write(Data("Launcher previews \(folder.path)\n".utf8))
-    }
-
     // Run with real SwiftUI state and a disposable grant, before opting the
     // hosted Mac into any Mac-only source. Never execute a user Shortcut.
     @MainActor
@@ -166,24 +142,6 @@ private struct LauncherLifecycle: ViewModifier {
         guard model.selected?.id == "send:title", model.goBack(), model.query == "jr",
               model.selected?.id == action.id, model.cancelSend(), model.query == "hf",
               model.selected?.id == file.id else { throw CocoaError(.fileReadUnknown) }
-        for name in ["Hazel travel plans.txt", "Hazel contact sheet.pdf", "Hazel budget and quarterly reports 2026.xlsx"] {
-            try Data().write(to: root.appendingPathComponent(name))
-        }
-        await model.reloadFolders()
-        model.reset()
-        model.query = "hazel"
-        try await capture("results")
-        model.source = .files
-        try await capture("filtered", dark: true, compact: true)
-        model.source = nil
-        guard let last = model.results.last, model.results.count >= 4 else { throw CocoaError(.fileReadUnknown) }
-        model.toggleFavorite(file)
-        model.recordOpen(last, query: "hazel", source: nil, fullText: false)
-        model.prefer(model.results[1], abbreviation: "tax")
-        model.query = ""
-        try await capture("home")
-        try await capture("home-dark", dark: true)
-        model.toggleFavorite(file)
         await model.forgetShortcut(shortcut.id)
         await model.forget(rootItem)
         model.reset()
@@ -342,7 +300,6 @@ private struct LauncherLifecycle: ViewModifier {
                 if ProcessInfo.processInfo.environment["KEYLINE_VERIFY_SPOTLIGHT"] == "1" {
                     if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
                         do {
-                            try await capture("fresh")
                             try await verifySharedLauncher()
                             await model.setPlatformExtras(true)
                             guard model.platformExtras else { return }
