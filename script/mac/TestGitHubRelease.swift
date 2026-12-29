@@ -206,8 +206,8 @@ struct TestGitHubRelease {
             #if !REHEARSE_UPDATE
             let previous = dir.appendingPathComponent("Previous.zip")
             let live = try await checkedDownload(to: previous)
-            if live.version == "0.9.1", let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
-                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-0.9.1.zip"))
+            if let root = ProcessInfo.processInfo.environment["RUNNER_TEMP"] {
+                try FileManager.default.copyItem(at: previous, to: URL(fileURLWithPath: root).appendingPathComponent("Keyline-\(live.version).zip"))
             }
             print("Verified Keyline \(live.version) from GitHub (\(live.size) bytes, SHA-256 \(live.sha256)).")
             #endif
