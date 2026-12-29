@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct GoogleDriveSettings: View {
     @ObservedObject var model: LauncherModel
+    let manageFolders: () -> Void
     @State private var clientInput = ""
     @State private var changingClient = false
     @State private var chooseClient = false
@@ -16,7 +17,7 @@ struct GoogleDriveSettings: View {
 
     var body: some View {
         Section("Google Drive") {
-            Text("Sign in on each device to search Drive titles offline. Full Text also searches Google’s index.")
+            Text("Sign in on each device for account-wide search. Full Text sends your query to Google.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
@@ -76,7 +77,7 @@ struct GoogleDriveSettings: View {
                         changingClient = true
                         clientInput = id
                     }
-                        .disabled(model.driveBusy)
+                    .disabled(model.driveBusy)
                     if model.usingImportedClient {
                         Button("Remove saved client ID", role: .destructive) { saveClient(nil) }
                             .disabled(model.driveBusy)
@@ -86,7 +87,8 @@ struct GoogleDriveSettings: View {
             }
         } else {
             Section {
-                Text("To search just one Drive folder, choose it in Files & Folders. No client ID is needed if the folder appears in Files or Finder.")
+                Button("Open Files & Folders", systemImage: "folder", action: manageFolders)
+                Text("If the folder appears in Files or Finder, add it directly without a Google client ID.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             DisclosureGroup("Create a Google client ID") {
@@ -95,7 +97,7 @@ struct GoogleDriveSettings: View {
                 Text(Bundle.main.bundleIdentifier ?? "").font(.body.monospaced()).textSelection(.enabled)
                 Link("Enable Drive API", destination: URL(string: "https://console.cloud.google.com/apis/library/drive.googleapis.com")!)
                 Link("Open Google OAuth clients", destination: URL(string: "https://console.cloud.google.com/auth/clients")!)
-                Text("If your Google project is in testing, add yourself as a test user. You can also use Files & Folders without a Google client.")
+                Text("If your Google project is in testing, add yourself as a test user.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

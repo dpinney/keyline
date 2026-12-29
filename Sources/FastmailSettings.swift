@@ -33,7 +33,7 @@ struct FastmailSettings: View {
         } header: {
             Text("Fastmail")
         } footer: {
-            Text("All searches recent subjects locally. The Mail filter also searches older subjects online. Full Text sends your query to Fastmail in All and Mail.")
+            Text("In All, Keyline searches recent subjects on this device. The Mail filter checks older subjects online. Full Text sends queries to Fastmail in both views.")
         }
         .disabled(model.fastmail.busy)
         .onDisappear { token = "" }

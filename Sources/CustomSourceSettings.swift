@@ -12,6 +12,14 @@ struct SafariImportSettings: View {
     let pick: (SettingsImport) -> Void
     let manageDevice: () -> Void
 
+    private var live: Bool {
+        #if os(macOS)
+        showingHistory ? model.liveSafariHistory : model.liveSafariBookmarks
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         Picker("Safari data", selection: $showingHistory) {
             Text("Bookmarks").tag(false)
@@ -20,8 +28,7 @@ struct SafariImportSettings: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         Section {
-            #if os(macOS)
-            if showingHistory ? model.liveSafariHistory : model.liveSafariBookmarks {
+            if live {
                 Text(showingHistory
                      ? "Keyline reads live history on this Mac. Turn off live history before importing a copy."
                      : "Keyline reads live bookmarks on this Mac. Turn off live bookmarks before importing a copy.")
@@ -29,13 +36,12 @@ struct SafariImportSettings: View {
             } else {
                 manualImport
             }
-            #else
-            manualImport
-            #endif
         } header: {
             Text(showingHistory ? "Safari History" : "Bookmarks and Favorites")
         } footer: {
-            Text("Import again to refresh a copy. A paired Mac can share updates through Device Sync.")
+            if !live {
+                Text("Import again to refresh a copy. A paired Mac can share updates through Device Sync.")
+            }
         }
     }
 
@@ -126,19 +132,20 @@ struct ShortcutSettings: View {
     var body: some View {
         Section("Apple Shortcuts") {
             #if os(macOS)
+            let entries = model.activeShortcuts.entries
             if model.platformExtras && model.shortcutCatalog.automatic {
-                Text("Mac-Only Sources also indexes your Shortcuts library.")
+                Text("Library indexing is on in Mac-Only Sources.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Text("Return runs the selected shortcut. Shift+Return previews its name without running it.")
                 .font(.footnote).foregroundStyle(.secondary)
-            if !model.activeShortcuts.entries.isEmpty {
+            if !entries.isEmpty {
                 Button(copied ? "Names copied" : "Copy names for iPhone", systemImage: "doc.on.doc") {
-                    let names = model.activeShortcuts.entries.map(\.name).joined(separator: "\n")
+                    let names = entries.map(\.name).joined(separator: "\n")
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(names, forType: .string)
                 }
-                .onChange(of: model.activeShortcuts.entries) { _, _ in copied = false }
+                .onChange(of: entries) { _, _ in copied = false }
                 Text("Use Device Sync for automatic updates, or paste the names into Shortcuts settings on iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
