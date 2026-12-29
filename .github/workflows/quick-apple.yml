@@ -39,6 +39,7 @@ jobs:
               guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
                     model.account == nil, !model.platformExtras, model.liveFilters.isEmpty,
                     SettingsGroup.local.panes == [.device] else { exit(11) }
+              let delegate = (NSApp.delegate as? MacLauncherDelegate) ?? MacLauncherDelegate()
               let frame = NSRect(x: 0, y: 0, width: 735, height: 628)
               let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
               window.isReleasedWhenClosed = false
@@ -46,7 +47,8 @@ jobs:
               NSApp.activate(ignoringOtherApps: true)
               @MainActor func draw(_ name: String, _ source: SearchSource, dark: Bool = false) async {
                   window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                  let settings = LauncherSettings(model: model, launcher: nil, initialSection: source)
+                  let settings = LauncherSettings(model: model, launcher: delegate, initialSection: source)
+                      .background(Color(nsColor: .windowBackgroundColor))
                   let view = NSHostingView(rootView: settings)
                   view.frame = frame
                   window.contentView = view
@@ -57,7 +59,9 @@ jobs:
                   let bounds = view.bounds
                   guard abs(bounds.width - frame.width) < 1, abs(bounds.height - frame.height) < 1,
                         let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else { exit(12) }
-                  view.cacheDisplay(in: bounds, to: bitmap)
+                  view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                      view.cacheDisplay(in: bounds, to: bitmap)
+                  }
                   guard let png = bitmap.representation(using: .png, properties: [:]), png.count > 14000 else { exit(13) }
                   let line = "\nProof|\(name)|\(png.base64EncodedString())\n"
                   FileHandle.standardOutput.write(Data(line.utf8))
