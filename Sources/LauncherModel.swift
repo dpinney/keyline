@@ -832,8 +832,8 @@ final class LauncherModel: ObservableObject {
         appleMailSearch?.cancel()
         appleMailSearch = nil
         appleMailMatches = []
-        appleMailSearching = false
-        appleMailSearchMessage = nil
+        if appleMailSearching { appleMailSearching = false }
+        if appleMailSearchMessage != nil { appleMailSearchMessage = nil }
     }
 
     private func scheduleAppleMailSearch() {
@@ -2380,7 +2380,7 @@ final class LauncherModel: ObservableObject {
         // An explicit copy, open or share is a separate operation.
         if loadingPage { cancelNavigationLoad() }
         chosenID = selection
-        actionStatus = nil
+        if actionStatus != nil { actionStatus = nil }
         #if os(macOS)
         scheduleSpotlight()
         scheduleAppleMailSearch()
@@ -2426,8 +2426,8 @@ final class LauncherModel: ObservableObject {
         learnedFiles = []
         spotlightTask = nil
         spotlightItems = []
-        spotlightSearching = false
-        spotlightStatus = nil
+        if spotlightSearching { spotlightSearching = false }
+        if spotlightStatus != nil { spotlightStatus = nil }
     }
 
     private func scheduleSpotlight() {
@@ -2497,8 +2497,8 @@ final class LauncherModel: ObservableObject {
         fullTextTask?.cancel()
         fullTextTask = nil
         contentMatches.removeAll()
-        fullTextSearching = false
-        fullTextStatus = nil
+        if fullTextSearching { fullTextSearching = false }
+        if fullTextStatus != nil { fullTextStatus = nil }
     }
 
     private func scheduleFullText(keepingSelection: Bool) {
@@ -2684,6 +2684,7 @@ final class LauncherModel: ObservableObject {
 
     private func rank(retaining previous: String? = nil) {
         proposedStart = nil
+        var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         switch page {
         case .search:
             #if os(macOS)
@@ -2702,8 +2703,7 @@ final class LauncherModel: ObservableObject {
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
-            let ordered = LauncherRanking.stabilize(rows, keeping: previous, old: results,
-                                                    learned: usage.learnedID(for: query, source: source, fullText: searchesFullText))
+            let ordered = LauncherRanking.stabilize(rows, keeping: previous, old: results, learned: target)
             if ordered != results { results = ordered }
         case .folders(_, let contents, let browserIndex, let send, let canCopy):
             let matches = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
@@ -2725,7 +2725,6 @@ final class LauncherModel: ObservableObject {
             }
             results = rows
         }
-        var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         #if os(macOS)
         if let id = target, id.hasPrefix("spotlight:"),
            usage.spotlightURL(for: id).map({ spotlightScope.includes($0) }) != true {

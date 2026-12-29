@@ -20,6 +20,22 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertTrue(index.search("microgrid").isEmpty)
     }
 
+    func testInitialsSurviveLargeSourceMergesAndMatchAnUnboundedScan() {
+        let person = item("  Éva–Björk   Chen  ", source: .contacts)
+        let report = item("energyBudgetChanges.pdf", source: .files)
+        let symbols = item(" ✨ — ", source: .bookmark)
+        let provider = SearchIndex(items: [person, report, symbols])
+        let other = (0..<600).map { item("Electric Bike Catalog \($0)") }
+        let merged = SearchIndex(items: other, reusing: [provider])
+        for query in ["é", "b", "eb", "ebc", "ebcp", "bj ch", "✨"] {
+            let all = merged.search(query, limit: merged.count)
+            XCTAssertEqual(merged.search(query, limit: 5), Array(all.prefix(5)), query)
+        }
+        XCTAssertEqual(merged.search("ebc", limit: 1), [person])
+        XCTAssertEqual(merged.search("ebcp", limit: 1), [report])
+        XCTAssertEqual(provider.search("✨"), [symbols])
+    }
+
     func testFileNameWithoutExtensionBeatsPopularPrefixesButRespectsExplicitLearning() {
         let file = item("Café Plan.PDF", source: .files)
         let drive = item("CafePlan.docx")

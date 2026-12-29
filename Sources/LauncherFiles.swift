@@ -37,14 +37,7 @@ struct FileSearchLocations: Sendable {
         guard rows.count > 1, !pins.isEmpty || roots.count > 1 || rows.contains(where: {
             $0.source == .files && $0.url?.isFileURL == true
         }) else { return rows }
-        var seen = Set<String>()
-        if let id, let selected = rows.first(where: { $0.id == id }), let key = path(selected) {
-            seen.insert(key)
-        }
-        return rows.filter { row in
-            guard row.id != id, let key = path(row) else { return true }
-            return seen.insert(key).inserted
-        }
+        return rows.removingDuplicates(retaining: id, by: path)
     }
 
     // A pin can outrank the same document in a shared folder. Handoff

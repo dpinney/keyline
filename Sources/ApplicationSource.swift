@@ -108,18 +108,16 @@ enum ApplicationSource {
 
     // Stable titles and identifiers on both devices. Platform-specific app
     // discovery and optional links are kept out of the shared search.
-    static var sharedApps: [SearchItem] {
-        [
-            SearchItem(id: appleMapsID, title: "Maps", detail: "Apple Maps", url: URL(string: "maps://"),
-                       source: .apps, icon: "map", keywords: ["Apple Maps", "directions"]),
-            SearchItem(id: "app:com.apple.shortcuts", title: "Shortcuts", detail: "Apple Shortcuts",
-                       url: URL(string: "shortcuts://"), source: .apps, icon: "app", keywords: ["automation"]),
-            SearchItem(id: "app:compose-email", title: "Compose Email", detail: "Default mail app",
-                       url: URL(string: "mailto:"), source: .apps, icon: "envelope", keywords: ["mail", "new message"]),
-            SearchItem(id: "app:compose-message", title: "Compose Message", detail: "Messages",
-                       url: URL(string: "sms:"), source: .apps, icon: "message", keywords: ["text", "sms"])
-        ]
-    }
+    static let sharedApps: [SearchItem] = [
+        SearchItem(id: appleMapsID, title: "Maps", detail: "Apple Maps", url: URL(string: "maps://"),
+                   source: .apps, icon: "map", keywords: ["Apple Maps", "directions"]),
+        SearchItem(id: "app:com.apple.shortcuts", title: "Shortcuts", detail: "Apple Shortcuts",
+                   url: URL(string: "shortcuts://"), source: .apps, icon: "app", keywords: ["automation"]),
+        SearchItem(id: "app:compose-email", title: "Compose Email", detail: "Default mail app",
+                   url: URL(string: "mailto:"), source: .apps, icon: "envelope", keywords: ["mail", "new message"]),
+        SearchItem(id: "app:compose-message", title: "Compose Message", detail: "Messages",
+                   url: URL(string: "sms:"), source: .apps, icon: "message", keywords: ["text", "sms"])
+    ]
 
     // Rebuild the URL from the displayed name instead of dispatching
     // arbitrary data from a cached or imported shortcut item.
