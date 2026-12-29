@@ -186,7 +186,7 @@ jobs:
                       if text=='install':
                           folder=off/'Contents'
                           (folder/'MacOS').mkdir(parents=True)
-                          shutil.copy2('/usr/bin/true',folder/'MacOS/Shuttle')
+                          shutil.copy('/usr/bin/true',folder/'MacOS/Shuttle')
                           (folder/'Info.plist').write_bytes(plistlib.dumps({
                              'CFBundleDisplayName':'Pluvial Shuttle','CFBundleName':'Pluvial Shuttle',
                              'CFBundleIdentifier':'org.example.KeylineLivePluvial','CFBundleVersion':'1',
