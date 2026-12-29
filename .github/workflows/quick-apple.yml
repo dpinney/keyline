@@ -1,84 +1,108 @@
 name: Quick Mac and iPhone check
 on:
   workflow_dispatch:
-    inputs:
-      installers:
-        description: "Also package and verify both installers"
-        type: boolean
-        default: false
-
-# One disposable runner. This workflow cannot publish a release or sign for Apple.
-concurrency:
-  group: keyline-core-qa-${{ github.ref }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
+concurrency:
+  group: keyline-settings-visual
+  cancel-in-progress: false
+
 jobs:
-  launch:
+  layout:
+    name: Check native Mac settings on a clean account
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 7662007663c736323a8b9a6d647bcdc23fe3e163
+          ref: fde3e486078b4315b7a75820e5a271b8d33c16cc
           persist-credentials: false
-      - name: Prepare launcher checks on a disposable Mac
+      - name: Add a disposable window for the production settings view
         run: |
-          mkdir "$RUNNER_TEMP/proof"
-          test "$(git rev-parse HEAD)" = "7662007663c736323a8b9a6d647bcdc23fe3e163"
-          echo "Checking exact PR commit $(git rev-parse HEAD)"
-          xcodebuild -version
-      - name: Launch Keyline for Mac and check the packaged icon
-        run: |
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          icon="$app/Contents/Resources/AppIcon.icns"
-          codesign --verify --deep --strict "$app"
-          test -s "$icon"
-          sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..70}; do
-            sleep 1
-            kill -0 "$pid" 2>/dev/null || break
-            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
-              grep -E 'Keyline .*checks passed|Keyline input to list|Keyline live create' "$RUNNER_TEMP/launch.log"
-              echo "Mac launch, local Drive and Spotlight passed."
-              exit 0
-            fi
-          done
-          tail -20 "$RUNNER_TEMP/launch.log"
-          exit 1
-      - name: Run Mac tests
-        if: success() || failure()
-        run: |
-          swift test --quiet 2>&1 | tee "$RUNNER_TEMP/unit.log" | grep -E 'error:|failed|Executed .*tests, with .*failure' | tail -25
-        shell: bash
-      - name: Test Drive retry, launch focus and native Quick Look on compact iPhone
-        if: success() || failure()
-        env:
-          KEYLINE_PHONE_PROFILE: compact-debug
-        run: |
+          test "$(git rev-parse HEAD)" = "fde3e486078b4315b7a75820e5a271b8d33c16cc"
           python3 - <<'PY'
           from pathlib import Path
-          import os
-          s=Path("script/smoke_ios.sh").read_text()
-          start=s.index("    local tests=(")
-          end=s.index("    xcodebuild -project",start)
-          subset="""    local tests=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
-              local options=(-onlyUsePackageVersionsFromResolvedFile)
-              for test in "${tests[@]}"; do
-                  options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
-              done
-          """
-          (Path(os.environ["RUNNER_TEMP"])/"smoke.sh").write_text(s[:start]+subset+s[end:])
+          p=Path('Sources/KeylineApp.swift')
+          src=p.read_text()
+          start='                await model.start()'
+          assert src.count(start)==1
+          p.write_text(src.replace(start,start+'\n                #if os(macOS) && DEBUG\n                if ProcessInfo.processInfo.environment["KEYLINE_CAPTURE"] == "1" { await settingsProof(model); return }\n                #endif'))
           PY
-          bash "$RUNNER_TEMP/smoke.sh" "$RUNNER_TEMP/PhoneTests" "$RUNNER_TEMP/proof/Phone"
+          cat >> Sources/KeylineApp.swift <<'SWIFT'
+
+          #if os(macOS) && DEBUG
+          // Diagnostic harness in this disposable checkout only. Render the app's own
+          // settings view on a new test account, with normal layout and no system capture.
+          @MainActor
+          private func settingsProof(_ model: LauncherModel) async {
+              guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
+                    model.account == nil, !model.platformExtras, model.liveFilters.isEmpty,
+                    SettingsGroup.local.panes == [.device] else { exit(11) }
+              let frame = NSRect(x: 0, y: 0, width: 735, height: 628)
+              let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+              window.isReleasedWhenClosed = false
+              window.center()
+              NSApp.activate(ignoringOtherApps: true)
+              @MainActor func draw(_ name: String, _ source: SearchSource, dark: Bool = false) async {
+                  window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                  let settings = LauncherSettings(model: model, launcher: nil, initialSection: source)
+                  let view = NSHostingView(rootView: settings)
+                  view.frame = frame
+                  window.contentView = view
+                  window.makeKeyAndOrderFront(nil)
+                  try? await Task.sleep(for: .milliseconds(1250))
+                  view.layoutSubtreeIfNeeded()
+                  view.displayIfNeeded()
+                  let bounds = view.bounds
+                  guard abs(bounds.width - frame.width) < 1, abs(bounds.height - frame.height) < 1,
+                        let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else { exit(12) }
+                  view.cacheDisplay(in: bounds, to: bitmap)
+                  guard let png = bitmap.representation(using: .png, properties: [:]), png.count > 14000 else { exit(13) }
+                  let line = "\nProof|\(name)|\(png.base64EncodedString())\n"
+                  FileHandle.standardOutput.write(Data(line.utf8))
+              }
+              await draw("default", .apps)
+              await draw("google", .drive)
+              await draw("apple", .contacts)
+              await draw("mail", .mail)
+              await model.setPlatformExtras(true)
+              guard model.liveFilters.contains(.apps), model.appsCount > 0,
+                    !model.liveFilters.contains(.bookmark), !model.liveFilters.contains(.safari) else { exit(14) }
+              await draw("local", .apps)
+              await draw("dark", .apps, dark: true)
+              window.orderOut(nil)
+              exit(0)
+          }
+          #endif
+          SWIFT
+          test "$(git diff --name-only)" = "Sources/KeylineApp.swift"
+      - name: Render the settings window in light and dark appearances
+        run: |
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/UI" ONLY_ACTIVE_ARCH=YES build
+          export KEYLINE_CAPTURE=1
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64,os,subprocess
+          path=Path(os.environ['RUNNER_TEMP'])
+          app=path/'UI/Build/Products/Debug/Keyline.app/Contents/MacOS/Keyline'
+          out=path/'Proof'
+          out.mkdir()
+          result=subprocess.run([str(app)],capture_output=True,timeout=95)
+          for line in result.stdout.splitlines():
+              if not line.startswith(b'Proof|'): continue
+              _,name,data=line.decode().split('|')
+              assert name in ('default','local','dark','google','apple','mail')
+              data=base64.b64decode(data,validate=True)
+              assert data.startswith(b'\x89PNG')
+              (out/('Keyline-Mac-'+name+'.png')).write_bytes(data)
+              print(name,len(data))
+          print("Window test exit",result.returncode)
+          assert result.returncode==0 and len(list(out.glob('*.png')))==6
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: Keyline-Core-Checks
-          path: ${{ runner.temp }}/proof
+          name: Keyline-Mac-Settings
+          path: ${{ runner.temp }}/Proof
           retention-days: 2
