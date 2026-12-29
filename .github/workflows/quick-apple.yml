@@ -104,6 +104,35 @@ jobs:
                       let canRead = FileManager.default.isReadableFile(atPath: guarded.appendingPathComponent("Contents/Info.plist").path)
                       FixtureOnly.emit("Observation \(key) valid=\(isBundle) plist=\(canRead)")
                   }
+                  let current = URL(fileURLWithPath: ProcessInfo.processInfo.environment["APP_NESTED"]!).deletingLastPathComponent()
+                  do {
+                      let kids = try FileManager.default.contentsOfDirectory(at: current, includingPropertiesForKeys: nil)
+                      FixtureOnly.emit("Observation children count \(kids.count), package \(String(describing:try? current.resourceValues(forKeys: [.isPackageKey]).isPackage))")
+                  } catch { FixtureOnly.emit("Observation cannot list nested folder \(error.localizedDescription)") }
+                  for root in [apps, URL(fileURLWithPath: "/System/Applications", isDirectory: true)] {
+                      for strategy in 0...4 {
+                          let options: FileManager.DirectoryEnumerationOptions = strategy == 2 ? [.skipsHiddenFiles] : [.skipsHiddenFiles, .skipsPackageDescendants]
+                          var nestedCount = 0, rootCount = 0
+                          var sawParent = false, sawChild = false
+                          let logError: (URL,Error) -> Bool = { url, e in
+                              FixtureOnly.emit("Observation enumeration error at \(url.lastPathComponent) code \((e as NSError).code)")
+                              return true
+                          }
+                          let fm = FileManager.default
+                          if let stream = fm.enumerator(at: root, includingPropertiesForKeys: strategy == 4 ? nil : [.localizedNameKey],
+                                  options: options, errorHandler: strategy == 0 ? nil : logError) {
+                              while let url = stream.nextObject() as? URL {
+                                  if url.lastPathComponent == current.lastPathComponent { sawParent = true }
+                                  if stream.level >= 4 { stream.skipDescendants() }
+                                  guard url.pathExtension.lowercased() == "app" else { continue }
+                                  if strategy != 3 { stream.skipDescendants() }
+                                  if url.lastPathComponent == "Nested Shuttle.app" { sawChild = true }
+                                  if stream.level == 1 { rootCount += 1 } else { nestedCount += 1 }
+                              }
+                          }
+                          FixtureOnly.emit("Enumeration \(root.path) v\(strategy) top=\(rootCount) sub=\(nestedCount) parent=\(sawParent) child=\(sawChild)")
+                      }
+                  }
                   let scanned = await ApplicationSource.items(platformExtras: true)
                   let directMatches = scanned.filter { $0.title == "Pluvial Shuttle" }
                   let nestedMatches = scanned.filter { $0.title == "Nested Shuttle" }
@@ -192,6 +221,7 @@ jobs:
           app=Path(os.environ['RUNNER_TEMP'])/'UI/Build/Products/Debug/Keyline.app/Contents/MacOS/Keyline'
           with tempfile.TemporaryDirectory(dir="/Applications",prefix="KeylineTest-") as work:
               bundle=Path(work).with_suffix('.app')
+              Path(work).chmod(0o755)
               nested=Path(work)/'Nested Shuttle.app'
               assert not bundle.exists() and not nested.exists()
               os.environ['APP_DIRECT']=str(bundle)
