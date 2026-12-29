@@ -379,9 +379,19 @@ enum SimulatorSmoke {
         let child = target.appendingPathComponent("Nested", isDirectory: true)
         let output = child.appendingPathComponent(row.title)
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        // A pending provider notification may overlap granting a destination.
+        // The grant must be usable as soon as addFolder returns.
+        let refresh = Task {
+            await Task.yield()
+            await model.reloadFolders(refreshContents: true)
+        }
         await model.addFolder(target, writable: true)
         guard let grant = model.folderRoots.first(where: { $0.title == target.lastPathComponent }) else {
-            throw Failure(message: "Writable folder missing")
+            throw Failure(message: model.actionError ?? "Writable folder missing at grant")
+        }
+        await refresh.value
+        guard model.folderRoots.contains(grant) else {
+            throw Failure(message: "Refresh dropped the writable folder")
         }
         model.query = "aster"
         for cancel in [true, false] {

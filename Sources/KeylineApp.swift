@@ -105,7 +105,13 @@ private struct LauncherLifecycle: ViewModifier {
         defer { try? FileManager.default.removeItem(at: root) }
         let title = "Hazel Fixture.txt"
         try Data("violetcanyon".utf8).write(to: root.appendingPathComponent(title))
+        let refresh = Task {
+            await Task.yield()
+            await model.reloadFolders(refreshContents: true)
+        }
         await model.addFolder(root)
+        guard model.folderRoots.first?.title == root.lastPathComponent else { throw CocoaError(.fileReadNoSuchFile) }
+        await refresh.value
         model.source = .files
         model.query = "violetcanyon"
         guard model.results.isEmpty, !model.spotlightSearching else { throw CocoaError(.fileReadUnknown) }

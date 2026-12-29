@@ -1445,11 +1445,11 @@ final class LauncherModel: ObservableObject {
 
     func addFolder(_ url: URL, writable: Bool = false) async {
         do {
-            try await folders.add(url, writable: writable)
+            let granted = try await folders.add(url, writable: writable)
             #if os(macOS)
             scheduleSpotlight()
             #endif
-            await reloadFolders()
+            await reloadFolders(granted: granted)
         } catch {
             actionError = error.localizedDescription
         }
@@ -2149,12 +2149,20 @@ final class LauncherModel: ObservableObject {
                 let changes = fileChanges
                 fileChanges.removeAll()
                 await localText.clear()
+                guard !Task.isCancelled else { return }
+                // Clearing the text cache and refreshing pins can suspend.
+                // A user-initiated refresh may have started in the meantime.
+                if refreshingFiles {
+                    fileChanges.formUnion(changes)
+                    continue
+                }
                 if changes.contains(.pins) {
                     await refreshPinnedDocuments()
                     if !changes.contains(.folders) { refreshLookup(for: .files) }
                 }
                 if changes.contains(.folders), !folderRoots.isEmpty, !Task.isCancelled {
-                    await reloadFolders(refreshContents: true)
+                    if folderBusy { fileChanges.insert(.folders) }
+                    else { await reloadFolders(refreshContents: true) }
                 }
                 guard !Task.isCancelled else { return }
                 if fileChanges.isEmpty {
@@ -2194,7 +2202,8 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func reloadFolders(restoreCache: Bool = false, refreshContents: Bool = false) async {
+    func reloadFolders(restoreCache: Bool = false, refreshContents: Bool = false,
+                       granted: AppleFolderSource.Roots? = nil) async {
         folderScan?.cancel()
         folderRevision += 1
         let revision = folderRevision
@@ -2206,7 +2215,11 @@ final class LauncherModel: ObservableObject {
                 folderRefreshedAt = Date()
             }
         }
-        let roots = await folders.rootSnapshot()
+        // A grant is committed before its scan starts. Publish it in this
+        // actor turn, even if a later refresh takes over the scan.
+        let roots: AppleFolderSource.Roots
+        if let granted { roots = granted }
+        else { roots = await folders.rootSnapshot() }
         guard revision == folderRevision else { return }
         let previousRoots = fileLocations.roots
         fileLocations.roots = roots.paths

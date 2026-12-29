@@ -255,13 +255,16 @@ actor AppleFolderSource {
         activeScan = nil
     }
 
-    func rootSnapshot() -> (rows: [SearchItem], paths: [UUID: String]) {
+    typealias Roots = (rows: [SearchItem], paths: [UUID: String])
+
+    func rootSnapshot() -> Roots {
         let folders = savedFolders()
         return (folders.map { rootItem(for: $0) },
                 Dictionary(folders.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first }))
     }
 
-    func add(_ url: URL, writable: Bool = false) throws {
+    @discardableResult
+    func add(_ url: URL, writable: Bool = false) throws -> Roots {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
@@ -290,6 +293,7 @@ actor AppleFolderSource {
         }
         try save(folders)
         invalidateScan()
+        return rootSnapshot()
     }
 
     func folderNames() -> [String] {
