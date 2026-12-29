@@ -19,7 +19,7 @@ Both ZIPs run on Apple silicon Macs with macOS 14 or later. Each [release](https
 
 1. Download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip), unzip it, open **Install Keyline** and choose **Install and Open**. This also upgrades earlier ad hoc installations. You need write access to Applications. Keep the app at `/Applications/Keyline.app`.
 2. Allow Keychain access if prompted. The installer creates a dedicated, non-exportable **Keyline Local Signing** key in your login Keychain. This is a local signature. Apple has not notarized the download. macOS may require approval in **System Settings → Privacy & Security** or ask for permissions again after the first change of signer.
-3. Keyline 0.10.0 checks public releases without GitHub credentials. Earlier versions still need their original login for the upgrade. If that fails, run the Mac installer above. **Settings → Updates → Remove old update token** removes the saved token from this Mac. Revoke an obsolete token separately on GitHub.
+3. Keyline 0.10.0 and later check public releases without GitHub credentials. Earlier versions still need their original login for the upgrade. If that fails, run the Mac installer above. **Settings → Updates → Remove old update token** removes the saved token from this Mac. Revoke an obsolete token separately on GitHub.
 
 ### Automatic Mac updates
 
