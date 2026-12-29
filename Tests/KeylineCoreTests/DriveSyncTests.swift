@@ -124,6 +124,40 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertTrue(MockGoogle.queue.isEmpty)
     }
 
+    func testLookupBeforeFirstPageVerifiesAccountAndOnlyReturnsMatchingTitles() async throws {
+        let about = #"{"user":{"permissionId":"acct-a"}}"#
+        let files = """
+        {"files":[{"id":"a","name":"Annual O'Brien Budget","mimeType":"application/pdf"},
+                  {"id":"b","name":"Unrelated Notes","mimeType":"text/plain"},
+                  {"id":"c","name":"O'Brien","mimeType":"text/plain","trashed":true}]}
+        """
+        let expression = #"trashed = false and (name contains 'O\'Brien' or (fullText contains 'O\'Brien'))"#
+        MockGoogle.queue = [
+            .init("about", [:], about),
+            .init("files", ["corpora":"allDrives", "q":expression], files),
+            .init("about", [:], about),
+            .init("files", ["q":"trashed = false and fullText contains 'quartz'"], files),
+            .init("about", [:], about)
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockGoogle.self]
+        let sync = DriveSync(session: URLSession(configuration: config))
+        let hits = try await sync.search("O'Brien", fullText: false, snapshot: nil,
+                                         expectedPermissionID: "acct-a", accessToken: "A")
+        XCTAssertEqual(hits.items.map(\.id), ["drive:acct-a:a"])
+        XCTAssertEqual(hits.items.first?.title, "Annual O'Brien Budget")
+        XCTAssertNotNil(hits.items.first?.url)
+        let body = try await sync.search("quartz", fullText: true, snapshot: nil,
+                                         expectedPermissionID: nil, accessToken: "A")
+        XCTAssertEqual(body.items.map(\.id), ["drive:acct-a:a", "drive:acct-a:b"])
+        do {
+            _ = try await sync.search("private", fullText: false, snapshot: nil,
+                                      expectedPermissionID: "other", accessToken: "A")
+            XCTFail("A mismatched token must stop before submitting a search")
+        } catch DriveSyncError.accountChanged {}
+        XCTAssertTrue(MockGoogle.queue.isEmpty)
+    }
+
     func testContentSearchEscapesTermsAndRecoversKnownSharedDrives() async throws {
         let cached = """
         {"accountID":"acct-a","updatedAt":0,"coverageIsPartial":true,"lastFullIndex":0,"cursor":"start","files":{
@@ -144,7 +178,8 @@ final class DriveSyncTests: XCTestCase {
         config.protocolClasses = [MockGoogle.self]
         let sync = DriveSync(session: URLSession(configuration: config))
 
-        let result = try await sync.searchFullText(#"O'Brien c:\plans"#, snapshot: snapshot, accessToken: "A")
+        let result = try await sync.search(#"O'Brien c:\plans"#, fullText: true, snapshot: snapshot,
+                                           expectedPermissionID: "acct-a", accessToken: "A")
         XCTAssertTrue(result.coverageIsPartial)
         XCTAssertEqual(result.items.map(\.id), ["drive:acct-a:one", "drive:acct-a:two"])
         XCTAssertEqual(result.items.map(\.title), ["Signed agreement", "Meeting notes"])

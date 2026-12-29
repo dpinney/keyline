@@ -291,7 +291,7 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertEqual(catalog.count, 3)
         let children = catalog.children(of: "drive:owner:p")
         XCTAssertEqual(children.map(\.detail), ["PDF / Work", "PDF / Work"])
-        let matches = try await sync.searchFullText("forecast", snapshot: catalog, accessToken: token)
+        let matches = try await sync.search("forecast", fullText: true, snapshot: catalog, expectedPermissionID: "owner", accessToken: token)
         XCTAssertEqual(matches.items, children)
     }
 

@@ -101,7 +101,7 @@ struct DestinationHistory: Codable, Sendable {
 extension SendChoice.Action {
     func suggestedID(rowID: String, originID: String) -> String? {
         switch self {
-        case .group: nil
+        case .group, .subject: nil
         case .address(let person, _), .person(let person):
             person.id == originID ? "send:write" : person.id
         case .run(let id, _, _): rowID == "send:1tht" ? rowID : id

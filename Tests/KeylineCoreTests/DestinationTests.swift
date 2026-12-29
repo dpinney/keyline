@@ -20,6 +20,37 @@ final class DestinationTests: XCTestCase {
                                   canPlan: plans, peer: peer)
     }
 
+    func testOpenAndQuickLookTargetOneResolvedDocumentOnly() throws {
+        let input = ActionInput(file, file: URL(fileURLWithPath: "/tmp/Budget.pdf"))
+        let primary = actions(input).primary
+        XCTAssertEqual(primary.prefix(2).map(\.row.title), ["Open", "Quick Look"])
+        let index = SearchIndex(items: primary.map(\.row))
+        for query in ["quick look", "ql", "preview", "quicklook"] {
+            XCTAssertEqual(index.search(query, includeAliases: true).first?.id, "send:quick-look", query)
+        }
+        XCTAssertEqual(index.search("open").first?.id, "send:open")
+        for choice in primary.prefix(2) {
+            XCTAssertNil(choice.action.suggestedID(rowID: choice.row.id, originID: file.id))
+        }
+        let batch = DestinationCatalog(input: input, people: [], shortcuts: [], canCompose: true,
+                                       canPlan: [], peer: nil, isBatch: true)
+        XCTAssertEqual(batch.primary.map(\.row.id), ["send:share", "send:compose"])
+        XCTAssertTrue(SendChoice.forSubject(ActionInput(file)).isEmpty)
+    }
+
+    func testLinksOpenWithoutPretendingToBeFilesAndTextCannotLaunch() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/report"))
+        for source in [SearchSource.bookmark, .drive, .safari] {
+            let link = SearchItem(id: "url", title: "Report", detail: "", url: url, source: source, icon: "link")
+            XCTAssertEqual(SendChoice.forSubject(ActionInput(link)).map(\.row.title), ["Open"])
+        }
+        for url in [nil, URL(string: "shortcuts://run-shortcut?name=Test"), URL(string: "file:///test")] {
+            let incoming = SearchItem(id: "incoming:a", title: "Shared text", detail: "", url: url,
+                                      source: .bookmark, icon: "text.quote")
+            XCTAssertTrue(SendChoice.forSubject(ActionInput(incoming)).isEmpty)
+        }
+    }
+
     func testFileRecipientsCanBeFoundByInitialsAndRefinedWithoutPickingAnAddress() throws {
         let input = ActionInput(file, file: URL(fileURLWithPath: "/tmp/Budget.pdf"))
         let choices = actions(input)
@@ -61,14 +92,14 @@ final class DestinationTests: XCTestCase {
         let folder = SearchItem(id: "file:A:", title: "Archive", detail: "", url: nil,
                                 source: .files, icon: "folder")
         let menu = actions(ActionInput(folder, file: URL(fileURLWithPath: "/tmp/Archive")), plans: [])
-        XCTAssertEqual(menu.primary.map(\.row.id), ["send:clipboard", "send:share", "send:1tht"])
+        XCTAssertEqual(menu.primary.map(\.row.id), ["send:open", "send:clipboard", "send:share", "send:1tht"])
         XCTAssertTrue(menu.contacts.isEmpty)
         XCTAssertTrue(menu.shortcuts.isEmpty)
         let mail = SearchItem(id: "mail:A", title: "Agenda", detail: "Private sender",
                               url: nil, source: .mail, icon: "envelope", keywords: ["private notes"])
         let text = ActionInput(mail)
         XCTAssertEqual(text.text, "Agenda")
-        XCTAssertEqual(actions(text).primary[0].row.title, "Copy title")
+        XCTAssertEqual(actions(text).primary.prefix(2).map(\.row.title), ["Open", "Copy title"])
         XCTAssertTrue(actions(text, peer: "Mac").primary.contains { $0.row.title == "Continue on Mac" })
         XCTAssertFalse(actions(text, plans: [.reminder]).primary.contains { $0.row.title == "New event" })
     }

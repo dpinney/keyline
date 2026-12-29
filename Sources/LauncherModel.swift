@@ -43,8 +43,9 @@ final class LauncherModel: ObservableObject {
     private var suggestionRevision = 0
     @Published private(set) var changingSources = false
     @Published private(set) var searchesFullText = false
-    @Published private(set) var fullTextSearching = false
-    @Published private(set) var fullTextStatus: String?
+    @Published private(set) var lookupInProgress = false
+    var fullTextSearching: Bool { searchesFullText && lookupInProgress }
+    @Published private(set) var lookupStatus: String?
     #if os(macOS)
     @Published private(set) var spotlightScope = SpotlightScope(defaults: .standard)
     @Published private(set) var spotlightSearching = false
@@ -293,8 +294,8 @@ final class LauncherModel: ObservableObject {
         }
     }
     private var ranking = LauncherRanking()
-    private var contentMatches: [SearchItem] = []
-    private var fullTextTask: Task<Void, Never>?
+    private var lookupMatches: [SearchItem] = []
+    private var lookupTask: Task<Void, Never>?
     // Keep the user's choice independent of the currently available rows.
     // A provider refresh can temporarily leave it outside the index.
     private var chosenID: String?
@@ -346,7 +347,7 @@ final class LauncherModel: ObservableObject {
 
     var resolvingLearnedTarget: Bool {
         guard missingLearnedTarget, let target = learnedTarget else { return false }
-        if initialLoad || fullTextSearching { return true }
+        if initialLoad || lookupInProgress { return true }
         #if os(macOS)
         if spotlightSearching && (target.hasPrefix("file:") || target.hasPrefix("spotlight:")) { return true }
         if target.hasPrefix("shortcut:") { return shortcutBusy }
@@ -435,7 +436,7 @@ final class LauncherModel: ObservableObject {
 
     var destinationTitle: String {
         if isChoosingCopyFolder { return browseTitle }
-        return page.send?.step ?? "Send To"
+        return page.send?.step ?? "Actions"
     }
     var destinationHint: String {
         guard let send = page.send else { return "" }
@@ -465,9 +466,9 @@ final class LauncherModel: ObservableObject {
     }
 
     var searchPlaceholder: String {
-        if preparingDestinations { return "Find a destination" }
+        if preparingDestinations { return "Find an action or destination" }
         if isChoosingCopyFolder { return "Destination folder" }
-        if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Find a destination" }
+        if let send = page.send { return send.step.map { "Filter " + $0 } ?? "Find an action or destination" }
         if browsing { return "Filter this folder" }
         return searchesFullText ? "Title or contents" : "Title or initials"
     }
@@ -475,13 +476,6 @@ final class LauncherModel: ObservableObject {
     var isReturnTarget: Bool {
         guard isGlobalSearch, hasQuery, let selected else { return false }
         return learnedTarget == selected.id
-    }
-
-    var availableSources: [SearchSource] {
-        // An empty source still needs a stable way to request access or refresh it.
-        var sources: [SearchSource] = [.files, .drive, .calendar, .contacts, .mail, .reminders, .shortcuts, .apps, .bookmark, .safari]
-        if showExamples { sources.append(.sample) }
-        return sources
     }
 
     func start() async {
@@ -735,7 +729,7 @@ final class LauncherModel: ObservableObject {
         account = nil
         driveCache = nil
         if !isGlobalSearch || navigationLoading { reset() }
-        else { refreshFullText(for: .drive) }
+        else { refreshLookup(for: .drive, accountChanged: true) }
         refreshedAt = nil
         driveNotice = nil
         updateDriveSummary()
@@ -964,7 +958,7 @@ final class LauncherModel: ObservableObject {
         }
         mailRefreshedAt = snapshot?.updatedAt
         mailMessage = snapshot?.statusMessage
-        if changedAccount || refreshSearch { refreshFullText(for: .mail) }
+        if changedAccount || refreshSearch { refreshLookup(for: .mail, accountChanged: true) }
         let rows = snapshot?.items ?? []
         guard rows != mailItems else { return }
         mailItems = rows
@@ -980,6 +974,10 @@ final class LauncherModel: ObservableObject {
         if item.id.hasPrefix("fastmail:") { return fastmailStore.contains(item.id) }
         guard let mailPrefix else { return false }
         return item.id.hasPrefix(mailPrefix)
+    }
+
+    func canOpenMail(_ item: SearchItem) -> Bool {
+        mailAvailable(item) || fastmailStore.canResolve(item.id)
     }
 
     private func startSafariBookmarks() async {
@@ -1522,7 +1520,7 @@ final class LauncherModel: ObservableObject {
     private func refreshPins() async {
         _ = await updatePins()
         await localText.clear()
-        refreshFullText(for: .files)
+        refreshLookup(for: .files)
         await rebuild()
     }
 
@@ -1545,7 +1543,7 @@ final class LauncherModel: ObservableObject {
                 scheduleSpotlight()
                 #endif
                 try? await folderCache.replace(with: folderItems, revision: folderRevision)
-                refreshFullText(for: .files)
+                refreshLookup(for: .files)
                 await rebuild()
                 await reloadFolders()
             }
@@ -1636,6 +1634,9 @@ final class LauncherModel: ObservableObject {
         let learningQuery = isGlobalSearch ? query : ""
         let learningSource = source
         let learningFullText = searchesFullText
+        // Opening the action list clears live results. Keep proof of the
+        // account that supplied this exact row, even without a cached index.
+        let liveDriveOwner = item.source == .drive && lookupMatches.contains(item) ? account?.id : nil
         let knownFolders = folderItems
         // Touch can select a different row than the keyboard had highlighted.
         if results.contains(where: { $0.id == item.id }) {
@@ -1684,14 +1685,13 @@ final class LauncherModel: ObservableObject {
                 guard revision == navigationRevision else { return }
                 let page = await Task.detached(priority: .userInitiated) { [roots, destinations, mail] in
                     let catalog = DestinationCatalog(input: input, people: people, shortcuts: names,
-                                                     inputs: policies, canCompose: mail, canPlan: plans, peer: peer)
-                    let commands = (batch.isEmpty ? catalog.primary : catalog.primary.filter { choice in
-                        if case .reference = choice.action { return false }
-                        return true
-                    }) + apps
+                                                     inputs: policies, canCompose: mail, canPlan: plans, peer: peer,
+                                                     isBatch: !batch.isEmpty)
+                    let commands = catalog.primary + apps
                     let choices = commands + catalog.contacts + catalog.shortcuts
                     var send = PendingSend(input: input, payload: payload, query: learningQuery,
                                            source: learningSource, fullText: learningFullText, choices: choices, batch: batch)
+                    send.liveDriveOwner = liveDriveOwner
                     send.canMove = canMove
                     let available = (destinations + roots).filter { send.acceptsFolder($0) }
                     let first = commands.map(\.row) + roots.filter { send.acceptsFolder($0) }
@@ -1743,8 +1743,9 @@ final class LauncherModel: ObservableObject {
         chosenID = row.id
         navigationTask = Task {
             let next = await Task.detached(priority: .userInitiated) {
-                let sub = PendingSend(input: send.input, payload: send.payload, query: send.query,
+                var sub = PendingSend(input: send.input, payload: send.payload, query: send.query,
                                       source: send.source, fullText: send.fullText, choices: children, step: title, batch: send.batch)
+                sub.liveDriveOwner = send.liveDriveOwner
                 let rows = children.map(\.row)
                 return LauncherPage.send(sub, rows, SearchIndex(items: rows))
             }.value
@@ -1835,7 +1836,8 @@ final class LauncherModel: ObservableObject {
     }
 
     @discardableResult
-    func activateNavigationItem(_ row: SearchItem) -> Bool {
+    func activateNavigationItem(_ row: SearchItem,
+                                onSubject: (@MainActor (SendChoice.SubjectAction, SearchItem) -> Void)? = nil) -> Bool {
         guard let send = page.send else { return false }
         if canEnterFolder(row) { return enterFolder(row) }
         guard !navigationLoading else { return true }
@@ -1867,9 +1869,14 @@ final class LauncherModel: ObservableObject {
         navigationTask = Task {
             do {
                 try Task.checkCancellation()
-                try validateOrigin(send.origin)
+                try validateOrigin(send)
                 let status: String?
                 switch action {
+                case .subject(let operation):
+                    guard let onSubject, send.batch.isEmpty else { throw DestinationFailure.unavailable }
+                    guard finishNavigationLoad(revision), cancelSend() else { return }
+                    onSubject(operation, send.origin)
+                    return
                 case .copy(let destination):
                     let file = try await self.file(send.origin)
                     try Task.checkCancellation()
@@ -1991,16 +1998,22 @@ final class LauncherModel: ObservableObject {
         return address
     }
 
-    private func validateOrigin(_ item: SearchItem) throws {
+    private func validateOrigin(_ send: PendingSend) throws {
+        let item = send.origin
         switch item.source {
         case .contacts: guard contact(item) != nil else { throw DestinationFailure.unavailable }
         case .calendar: guard event(item) != nil else { throw DestinationFailure.unavailable }
         case .reminders: guard reminder(item) != nil else { throw DestinationFailure.unavailable }
-        case .drive: guard driveCache != nil, ranking.index.contains(id: item.id) else { throw DestinationFailure.unavailable }
+        case .drive:
+            if let owner = send.liveDriveOwner {
+                guard account?.id == owner else { throw DestinationFailure.unavailable }
+            } else {
+                guard driveCache != nil, ranking.index.contains(id: item.id) else { throw DestinationFailure.unavailable }
+            }
         case .mail:
             // Entering Tab clears live matches. An archive hit remains valid
             // while the same Fastmail account is present and authorized.
-            guard mailAvailable(item) || fastmailStore.canResolve(item.id) else { throw DestinationFailure.unavailable }
+            guard canOpenMail(item) else { throw DestinationFailure.unavailable }
         case .bookmark, .safari, .apps, .shortcuts:
             if item.id.hasPrefix("incoming:") { return }
             guard let current = ranking.index.item(withID: item.id), current.title == item.title,
@@ -2196,7 +2209,7 @@ final class LauncherModel: ObservableObject {
             if !saved.isEmpty {
                 showingCachedFiles = true
                 folderItems = saved
-                refreshFullText(for: .files)
+                refreshLookup(for: .files)
                 await rebuild()
                 guard revision == folderRevision else { return }
             }
@@ -2230,7 +2243,7 @@ final class LauncherModel: ObservableObject {
             showingCachedFiles = merged.count > fresh.count
             if changed { folderItems = merged }
             if changed || (refreshContents && hasFileGrants) {
-                refreshFullText(for: .files)
+                refreshLookup(for: .files)
             }
             if changed {
                 // Indexing and cache encoding can run concurrently. Never hold
@@ -2307,7 +2320,7 @@ final class LauncherModel: ObservableObject {
             refreshedAt = nil
         }
         account = signedIn
-        if previousAccount?.id != signedIn.id { refreshFullText(for: .drive) }
+        if previousAccount?.id != signedIn.id { refreshLookup(for: .drive, accountChanged: true) }
         showExamples = false
         if source == .sample { source = nil }
         updateDriveSummary()
@@ -2318,7 +2331,7 @@ final class LauncherModel: ObservableObject {
         guard account?.id == owner, driveCache == nil || driveCache?.snapshot.isProvisional == true else { return }
         driveCache = DriveCache(owner: owner, snapshot: snapshot)
         updateDriveSummary()
-        refreshFullText(for: .drive)
+        refreshLookup(for: .drive)
         await rebuild()
     }
 
@@ -2342,7 +2355,7 @@ final class LauncherModel: ObservableObject {
             driveCache = cache
             updateDriveSummary()
             if changed {
-                refreshFullText(for: .drive)
+                refreshLookup(for: .drive)
                 await rebuild()
             }
             guard auth.warning == nil else {
@@ -2386,7 +2399,7 @@ final class LauncherModel: ObservableObject {
         scheduleAppleMailSearch()
         #endif
         scheduleFastmailSearch()
-        scheduleFullText(keepingSelection: false)
+        scheduleLookup(keepingSelection: false)
     }
 
     private func scheduleFastmailSearch() {
@@ -2488,64 +2501,77 @@ final class LauncherModel: ObservableObject {
     }
     #endif
 
-    private func refreshFullText(for changedSource: SearchSource) {
-        guard searchesFullText, isGlobalSearch, source == nil || source == changedSource else { return }
-        scheduleFullText(keepingSelection: true)
+    private func refreshLookup(for changedSource: SearchSource, accountChanged: Bool = false) {
+        // An in-flight title lookup can span the first page and the final
+        // index. Only an account change invalidates those title results.
+        guard isGlobalSearch, searchesFullText || accountChanged,
+              source == changedSource || (source == nil && searchesFullText) else { return }
+        scheduleLookup(keepingSelection: true)
     }
 
-    private func cancelFullText() {
-        fullTextTask?.cancel()
-        fullTextTask = nil
-        contentMatches.removeAll()
-        if fullTextSearching { fullTextSearching = false }
-        if fullTextStatus != nil { fullTextStatus = nil }
+    private func cancelLookup() {
+        lookupTask?.cancel()
+        lookupTask = nil
+        lookupMatches.removeAll()
+        if lookupInProgress { lookupInProgress = false }
+        if lookupStatus != nil { lookupStatus = nil }
     }
 
-    private func scheduleFullText(keepingSelection: Bool) {
-        cancelFullText()
+    private func scheduleLookup(keepingSelection: Bool) {
+        cancelLookup()
         rank(retaining: keepingSelection ? selectedID : nil)
-        guard isGlobalSearch, searchesFullText else { return }
+        guard isGlobalSearch else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scope = source
-        let cache = (scope == nil || scope == .drive) ? driveCache : nil
-        let searchMail = (scope == nil || scope == .mail) && mailUsername != nil
-        let searchFiles = scope == nil || scope == .files
+        let fullText = searchesFullText
+        let plan = OnlineLookup(source: source, fullText: fullText, query: text,
+                                incompleteDrive: driveCache == nil || driveCoveragePartial ||
+                                    driveCache?.snapshot.isProvisional == true || driveBusy,
+                                results: results)
+        let driveAccount = plan.drive ? account : nil
+        let snapshot = driveCache?.snapshot
+        let username = plan.mail ? mailUsername : nil
+        let searchFiles = fullText && (source == nil || source == .files)
         let documents = searchFiles ? pinnedFiles : []
         let files = searchFiles ? folderItems : []
-        guard cache != nil || searchMail || !files.isEmpty || !documents.isEmpty else { return }
+        guard driveAccount != nil || username != nil || !files.isEmpty || !documents.isEmpty else { return }
         guard text.count >= 2 else {
-            if !text.isEmpty { fullTextStatus = "Type at least two characters to search contents." }
+            if fullText && !text.isEmpty { lookupStatus = "Type at least two characters to search contents." }
             return
         }
-        fullTextSearching = true
-        fullTextTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            await self?.searchContents(text, driveCache: cache, searchMail: searchMail, files: files, documents: documents)
+        lookupInProgress = true
+        lookupTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(fullText ? 300 : 400)) } catch { return }
+            await self?.searchMore(text, fullText: fullText, driveAccount: driveAccount, snapshot: snapshot,
+                                   username: username, files: files, documents: documents)
         }
     }
 
-    private func searchContents(_ text: String, driveCache: DriveCache?, searchMail: Bool,
-                                files: [SearchItem], documents: [SearchItem]) async {
-        await withTaskGroup(of: ContentSearchResult.self) { group in
-            if let driveCache {
+    private func searchMore(_ text: String, fullText: Bool, driveAccount: GoogleAuth.Account?,
+                            snapshot: DriveSnapshot?, username: String?, files: [SearchItem],
+                            documents: [SearchItem]) async {
+        await withTaskGroup(of: LookupResult.self) { group in
+            if let driveAccount {
                 group.addTask { [auth, drive] in
-                    await ContentSearchResult.search(.drive) {
-                        guard await auth.account?.id == driveCache.owner else { throw CancellationError() }
-                        return try await auth.withAccessToken(for: driveCache.owner) { token in
-                            let match = try await drive.searchFullText(text, snapshot: driveCache.snapshot, accessToken: token)
+                    await LookupResult.search(.drive) {
+                        try await auth.withAccessToken(for: driveAccount.id) { token in
+                            let match = try await drive.search(text, fullText: fullText, snapshot: snapshot,
+                                                               expectedPermissionID: driveAccount.permissionID,
+                                                               accessToken: token)
                             return (match.items, match.coverageIsPartial)
                         }
                     }
                 }
             }
-            if searchMail {
+            if let username {
                 group.addTask { [mail] in
-                    await ContentSearchResult.search(.mail) { try await mail.searchText(text) }
+                    await LookupResult.search(.mail) {
+                        try await mail.search(text, fullText: fullText, username: username)
+                    }
                 }
             }
             if !files.isEmpty || !documents.isEmpty {
                 group.addTask { [localText, folders, pins] in
-                    await ContentSearchResult.search(.files) {
+                    await LookupResult.search(.files) {
                         try Task.checkCancellation()
                         let match = try await localText.search(query: text, items: documents + files) { id in
                             if id.hasPrefix("pin:") { return try await pins.resolve(id) }
@@ -2560,19 +2586,19 @@ final class LauncherModel: ObservableObject {
             var unavailable: [String] = []
             for await match in group {
                 guard !Task.isCancelled else { return }
-                contentMatches.append(contentsOf: match.items)
+                lookupMatches.append(contentsOf: match.items)
                 if match.partial { partial.append(match.source.title) }
                 if match.failed { unavailable.append(match.source.title) }
                 if !match.items.isEmpty { rank(retaining: selectedID) }
             }
             guard !Task.isCancelled else { return }
             let messages = [
-                unavailable.isEmpty ? nil : "Text search unavailable in \(unavailable.sorted().joined(separator: ", ")).",
-                partial.isEmpty ? nil : "Partial text results in \(partial.sorted().joined(separator: ", "))."
+                unavailable.isEmpty ? nil : "Search unavailable in \(unavailable.sorted().joined(separator: ", ")).",
+                partial.isEmpty ? nil : "Partial results in \(partial.sorted().joined(separator: ", "))."
             ].compactMap { $0 }
-            fullTextStatus = messages.isEmpty ? nil : messages.joined(separator: " ")
-            fullTextSearching = false
-            fullTextTask = nil
+            lookupStatus = messages.isEmpty ? nil : messages.joined(separator: " ")
+            lookupInProgress = false
+            lookupTask = nil
         }
     }
 
@@ -2698,8 +2724,8 @@ final class LauncherModel: ObservableObject {
             let matches: [SearchItem] = []
             let mail = fastmailStore.matches
             #endif
-            let titleMatches = searchesFullText ? matches : matches + mail
-            let contents = searchesFullText ? contentMatches + mail : []
+            let titleMatches = searchesFullText ? matches : matches + mail + lookupMatches
+            let contents = searchesFullText ? lookupMatches + mail : []
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
@@ -3100,7 +3126,7 @@ private enum LauncherPage: Sendable {
     }
 }
 
-private struct ContentSearchResult: Sendable {
+private struct LookupResult: Sendable {
     let source: SearchSource
     var items: [SearchItem] = []
     var partial = false
@@ -3137,6 +3163,7 @@ private struct PendingSend: Sendable {
     let batch: [SearchItem]
     let step: String?
     let actions: [String: SendChoice.Action]
+    var liveDriveOwner: String?
     var canMove = false
     var suggestedIDs = Set<String>()
     var origin: SearchItem { input.item }

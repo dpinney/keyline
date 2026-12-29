@@ -115,17 +115,8 @@ struct LauncherSettings: View {
                             .accessibilityIdentifier("settings-\(pane.rawValue)")
                     }
                     #else
-                    if pane == .device {
-                        Toggle(isOn: Binding(
-                            get: { model.platformExtras },
-                            set: { enabled in Task { await model.setPlatformExtras(enabled) } }
-                        )) { rowLabel(pane) }
-                        .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
-                        .accessibilityIdentifier("settings-device")
-                    } else {
-                        NavigationLink(value: pane) { rowLabel(pane) }
-                            .accessibilityIdentifier("settings-\(pane.rawValue)")
-                    }
+                    NavigationLink(value: pane) { rowLabel(pane) }
+                        .accessibilityIdentifier("settings-\(pane.rawValue)")
                     #endif
                 }
             } header: {
@@ -167,15 +158,14 @@ struct LauncherSettings: View {
         case .drive:
             model.account != nil ? "\(model.driveCount.formatted()) indexed"
                 : model.googleConfigured ? "Sign in with Google" : "Requires a Google client ID"
-        case .safari: "Bookmarks and browsing history"
-        case .shortcuts: "Add shortcuts by name"
-        case .apps: "Custom links and shortcuts"
+        case .safari: "Import bookmarks and history"
+        case .shortcuts: "Run automations by name"
+        case .apps: "Open apps and websites"
         #if os(macOS)
         case .device: "Spotlight, Apple Mail and more"
         case .general: "Hotkey, suggestions and learning"
         case .updates: "Version and automatic updates"
         #else
-        case .device: "Google Maps and Chrome"
         case .general: "Suggestions and learning"
         #endif
         }
@@ -185,7 +175,7 @@ struct LauncherSettings: View {
         let folders = model.folderRoots.count
         let pins = model.pinnedFiles.count
         guard folders > 0 else {
-            return pins > 0 ? "\(pins.formatted()) pinned" : "Choose folders or pin files"
+            return pins > 0 ? "\(pins.formatted()) pinned" : "iCloud Drive and chosen folders"
         }
         let label = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
         return pins > 0 ? "\(label) · \(pins.formatted()) pinned" : label
@@ -216,7 +206,7 @@ struct LauncherSettings: View {
             case .drive: GoogleDriveSettings(model: model) { show(.files) }
             case .safari:
                 SafariImportSettings(model: model, showingHistory: $showingHistory,
-                                     errorMessage: $errorMessage, pick: pick) { show(.device) }
+                                     errorMessage: $errorMessage, pick: pick, show: show)
             case .apps: AppLauncherSettings(model: model)
             case .shortcuts: ShortcutSettings(model: model)
             case .general: general
@@ -225,8 +215,6 @@ struct LauncherSettings: View {
                 if let launcher { UpdateSettings(launcher: launcher) }
             case .device:
                 MacSourceSettings(model: model, addFolder: { pick(.folder) }, manageFolders: { show(.files) })
-            #else
-            case .device: EmptyView() // The iPhone switch is directly in the list.
             #endif
             }
         }

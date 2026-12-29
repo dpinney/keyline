@@ -103,7 +103,7 @@ struct LauncherView: View {
         #if os(macOS)
         if model.platformExtras && model.spotlightScope != .off { return false }
         #endif
-        return (model.source == .files && model.results.isEmpty) ||
+        return (model.source == .files && model.results.isEmpty && (!model.hasQuery || model.account == nil)) ||
             (model.source == nil && !model.hasQuery && model.account == nil)
     }
 
@@ -141,7 +141,7 @@ struct LauncherView: View {
                     }
                 }
                 Spacer()
-                Button("Send To", systemImage: "arrow.turn.up.right") {
+                Button("Actions", systemImage: "arrow.turn.up.right") {
                     _ = model.beginSend(model.markedFiles.first, batch: model.markedFiles)
                 }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -214,8 +214,16 @@ struct LauncherView: View {
             if let pending = await Self.takeSharedText() { sharedText = pending }
         }
         #endif
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { cancelPending() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard phase == .active else { cancelPending(); return }
+            #if os(iOS)
+            // An app handoff or an interactive keyboard dismissal can leave
+            // the existing field on screen without a first responder.
+            guard settingsRequest == nil, previewURL == nil, recordCard == nil,
+                  abbreviationItem == nil, !pickingFiles, model.planDraft == nil,
+                  model.moveRequest == nil, model.actionError == nil else { return }
+            model.refocus()
+            #endif
         }
         .onChange(of: pendingAction == nil ? nil : model.selectedID) { _, _ in
             resumePendingAction()
@@ -360,7 +368,7 @@ struct LauncherView: View {
 
     @ViewBuilder
     private var sourceActions: some View {
-        Button("Paste into Send To", systemImage: "doc.on.clipboard") {
+        Button("Actions for Clipboard", systemImage: "doc.on.clipboard") {
             #if os(macOS)
             let value = NSPasteboard.general.string(forType: .string)
             #else
@@ -655,7 +663,7 @@ struct LauncherView: View {
                 } label: {
                     HStack(spacing: 7) {
                         if single {
-                            Text(choosing ? "Choose" : "Send To")
+                            Text(choosing ? "Choose" : "Actions")
                                 .font(.subheadline.weight(.semibold))
                         }
                         Image(systemName: choosing ? "return" : "arrow.right.to.line")
@@ -670,7 +678,7 @@ struct LauncherView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(choosing ? "Choose destination" : "Tab to destinations")
+                .accessibilityLabel(choosing ? "Choose action" : "Tab to actions")
                 .disabled(model.navigationLoading || model.selected == nil ||
                           (!choosing && !(model.selected.map(model.canSend) ?? false)))
             }
@@ -751,8 +759,15 @@ struct LauncherView: View {
             sourceTabs
             Menu {
                 Button("All") { selectSource(nil) }
-                ForEach(model.availableSources, id: \.self) { source in
-                    Button(source.title) { selectSource(source) }
+                ForEach([SettingsGroup.cloud, .local], id: \.self) { group in
+                    Section(group.title) {
+                        ForEach(group.filters, id: \.self) { source in
+                            Button(source.title) { selectSource(source) }
+                        }
+                        if group == .local && model.showExamples {
+                            Button(SearchSource.sample.title) { selectSource(.sample) }
+                        }
+                    }
                 }
             } label: {
                 Image(systemName: "chevron.down.circle")
@@ -785,7 +800,7 @@ struct LauncherView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     sourceButton(nil).id("all")
-                    ForEach(model.availableSources, id: \.self) { source in
+                    ForEach(SettingsGroup.tabs(selected: model.source), id: \.self) { source in
                         sourceButton(source).id(source.rawValue)
                     }
                 }
@@ -836,6 +851,7 @@ struct LauncherView: View {
                         resultRow(item)
                             .id(item.id)
                     }
+                    onlineSearchOptions
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -992,8 +1008,8 @@ struct LauncherView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(selected ? accent : Color.secondary)
-                .help("Send To (Tab)")
-                .accessibilityLabel("Send \(item.title)")
+                .help("Actions (Tab)")
+                .accessibilityLabel("Actions for \(item.title)")
             }
         }
         .background(selected ? accent.opacity(0.11) : surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
@@ -1066,7 +1082,7 @@ struct LauncherView: View {
                 }
             }
             if canSend {
-                Button("Send To", systemImage: "arrow.turn.up.right") {
+                Button("Actions", systemImage: "arrow.turn.up.right") {
                     cancelPending()
                     _ = model.beginSend(item)
                 }
@@ -1101,10 +1117,43 @@ struct LauncherView: View {
         }
     }
 
+    @ViewBuilder
+    private var onlineSearchOptions: some View {
+        if model.isGlobalSearch, !model.searchesFullText,
+           model.source == nil || model.source == .files,
+           model.query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
+            let drive = model.account != nil && (model.driveCoveragePartial || model.driveBusy ||
+                !model.results.contains { $0.source == .drive })
+            let mail = model.source == nil && (model.mailUsername != nil || model.fastmail.username != nil)
+            if drive || mail {
+                HStack(spacing: 16) {
+                    Text("Search online").foregroundStyle(.secondary)
+                    if drive {
+                        Button("Drive") { selectSource(.drive) }
+                            .accessibilityLabel("Search Google Drive online")
+                    }
+                    if mail {
+                        Button("Mail") { selectSource(.mail) }
+                            .accessibilityLabel("Search mail online")
+                    }
+                }
+                .font(.callout)
+                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var lookupLabel: String {
+        if model.searchesFullText { return "Searching contents…" }
+        return model.source == .drive ? "Checking Drive online…" : "Checking mail subjects…"
+    }
+
     private var emptyResults: some View {
         VStack(alignment: .leading, spacing: 9) {
             if model.sendTitle != nil {
-                Text(model.navigationLoading ? "Loading destinations…" : "No matching destinations")
+                Text(model.navigationLoading ? "Loading actions…" : "No matching actions")
                     .font(.headline)
             } else if model.browsing {
                 Text(model.hasQuery ? "No matching items" : model.browseAtRoot ? "Add a folder to get started" : "This folder is empty")
@@ -1220,10 +1269,10 @@ struct LauncherView: View {
                     Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
                         .launcherPrimaryButton()
                 }
+            } else if model.lookupInProgress {
+                ProgressView(lookupLabel).controlSize(.small)
             } else if model.initialLoad || model.folderBusy && model.hasFileGrants && model.source == .files {
                 ProgressView("Loading indexed items…").controlSize(.small)
-            } else if model.fullTextSearching {
-                ProgressView("Searching contents…").controlSize(.small)
             } else if searchingMail {
                 ProgressView("Searching Mail…").controlSize(.small)
             } else if searchingFileIndex {
@@ -1250,7 +1299,7 @@ struct LauncherView: View {
                 Text("Finding your saved match…").foregroundStyle(.secondary)
                 Button("Cancel") { cancelPending() }
             } else if model.missingSelection {
-                if model.fullTextSearching || searchingMail || searchingFileIndex {
+                if model.lookupInProgress || searchingMail || searchingFileIndex {
                     ProgressView("Finding selection…").controlSize(.small)
                 } else {
                     Text(model.results.isEmpty ? "Selection unavailable" : "Selection unavailable. Choose another result.")
@@ -1276,13 +1325,13 @@ struct LauncherView: View {
                 #else
                 Text("Type to filter").foregroundStyle(.secondary)
                 #endif
-            } else if model.fullTextSearching {
-                ProgressView().controlSize(.small).accessibilityLabel("Searching contents")
+            } else if model.lookupInProgress {
+                ProgressView().controlSize(.small).accessibilityLabel(lookupLabel)
             } else if searchingMail {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching Mail")
             } else if searchingFileIndex {
                 ProgressView().controlSize(.small).accessibilityLabel("Searching Spotlight")
-            } else if let message = model.fullTextStatus {
+            } else if let message = model.lookupStatus {
                 Text(message).foregroundStyle(.secondary)
             } else if let message = fileIndexStatus {
                 Text(message).foregroundStyle(.secondary)
@@ -1330,7 +1379,7 @@ struct LauncherView: View {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil, let selected = model.selected {
                 let action = selected.shortcutName == nil ? "↵ open" : "↵ run shortcut"
-                let send = model.canSend(selected) ? "  ·  ⇥ send" : ""
+                let send = model.canSend(selected) ? "  ·  ⇥ actions" : ""
                 Text("⇧↵ Quick Look  ·  \(action)\(send)").foregroundStyle(.secondary)
             }
             #endif
@@ -1357,7 +1406,7 @@ struct LauncherView: View {
     }
 
     private var needsMailSetup: Bool {
-        guard model.fastmail.username == nil, model.mailUsername == nil, !model.fullTextSearching else { return false }
+        guard model.fastmail.username == nil, model.mailUsername == nil, !model.lookupInProgress else { return false }
         #if os(macOS)
         return model.appleMailCount == 0 && !model.appleMailSearching
         #else
@@ -1478,8 +1527,20 @@ struct LauncherView: View {
     private func open(_ item: SearchItem) {
         guard activeOperation == nil, !model.navigationLoading, previewURL == nil else { return }
         cancelPending()
-        if model.activateNavigationItem(item) { return }
+        if model.activateNavigationItem(item, onSubject: performSubjectAction) { return }
+        openResult(item)
+    }
 
+    private func performSubjectAction(_ action: SendChoice.SubjectAction, item: SearchItem) {
+        switch action {
+        case .open:
+            if item.source != .files || !model.enterFolder(item) { openResult(item) }
+        case .quickLook:
+            _ = preview(item)
+        }
+    }
+
+    private func openResult(_ item: SearchItem) {
         let context = searchContext
         let learningQuery = model.isGlobalSearch ? context.query : ""
         let operation = UUID()
@@ -1547,7 +1608,7 @@ struct LauncherView: View {
             #endif
             }
         case .mail:
-            guard model.mailAvailable(item) else { throw OpenResultError.noTarget(item.title) }
+            guard model.canOpenMail(item) else { throw OpenResultError.noTarget(item.title) }
             if item.id.hasPrefix("fastmail:") {
                 guard let url = item.url else { throw OpenResultError.noTarget(item.title) }
                 try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
@@ -1583,7 +1644,7 @@ struct LauncherView: View {
     @discardableResult
     private func preview(_ item: SearchItem) -> Bool {
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
-        guard item.source != .mail || model.mailAvailable(item) else { return false }
+        guard item.source != .mail || model.canOpenMail(item) else { return false }
         cancelPending()
         let context = searchContext
         let operation = UUID()

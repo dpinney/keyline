@@ -199,11 +199,23 @@ struct LauncherSearchField: UIViewRepresentable {
         func requestFocus() {
             pendingFocus = true
             guard window != nil else { return }
-            pendingFocus = false
             Task { @MainActor [weak self] in
-                guard let self, self.window != nil else { return }
-                _ = self.focusNow()
+                self?.fulfillFocusRequest()
             }
+        }
+
+        @objc private func windowBecameKey(_ notification: Notification) {
+            fulfillFocusRequest()
+        }
+
+        private func fulfillFocusRequest() {
+            guard pendingFocus, let window, window.isKeyWindow else { return }
+            // The system may be presenting a document menu or a share sheet.
+            guard window.rootViewController?.presentedViewController == nil else {
+                pendingFocus = false
+                return
+            }
+            pendingFocus = !focusNow()
         }
 
         private func focusNow() -> Bool {
@@ -220,11 +232,15 @@ struct LauncherSearchField: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard pendingFocus, window != nil else { return }
-            // The field is in the hierarchy now. Some scenes only accept
-            // focus after activation, so keep the deferred request as fallback.
-            pendingFocus = false
-            if !focusNow() { requestFocus() }
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: UIWindow.didBecomeKeyNotification, object: nil)
+            guard let window else { return }
+            // The first render can precede both scene activation and the key
+            // window. Only retry an outstanding request, never a manual hide.
+            center.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                               name: UIWindow.didBecomeKeyNotification, object: window)
+            fulfillFocusRequest()
+            if pendingFocus { requestFocus() }
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

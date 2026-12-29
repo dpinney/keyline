@@ -24,12 +24,34 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .calendar: "Calendar"
         case .contacts: "Contacts"
         case .reminders: "Reminders"
-        case .apps: "Apps"
-        case .shortcuts: "Shortcuts"
+        case .apps: "Apps & Links"
+        case .shortcuts: "Apple Shortcuts"
         case .mail: "Mail"
         case .safari: "Safari History"
-        case .bookmark: "Bookmarks"
+        case .bookmark: "Safari Bookmarks"
         case .sample: "Demo"
+        }
+    }
+}
+
+/// A title search in All or Files stays on the device. Selecting a provider
+/// narrows the query before Keyline sends it to that provider.
+struct OnlineLookup: Equatable {
+    let drive: Bool
+    let mail: Bool
+
+    init(source: SearchSource?, fullText: Bool, query: String, incompleteDrive: Bool, results: [SearchItem]) {
+        if fullText {
+            drive = source == nil || source == .drive
+            mail = source == nil || source == .mail
+        } else {
+            // A fuzzy result or a Drive for desktop hit can mask a missing
+            // online file. Only a matching Drive title can skip this check.
+            drive = source == .drive && (incompleteDrive || !results.contains {
+                $0.source == .drive && $0.title.localizedStandardContains(query)
+            })
+            // Only recent mail headers are cached, even after a full refresh.
+            mail = source == .mail
         }
     }
 }

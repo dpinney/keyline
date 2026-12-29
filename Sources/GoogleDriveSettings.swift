@@ -17,7 +17,7 @@ struct GoogleDriveSettings: View {
 
     var body: some View {
         Section("Account-wide search") {
-            Text("Sign in on each device to search Drive titles offline. Full Text sends your query to Google.")
+            Text("Sign in on each device. Drive checks Google if the index is incomplete or a title is missing. In All, choose Search online or Full Text to send a query to Google.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")

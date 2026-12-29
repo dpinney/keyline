@@ -198,6 +198,20 @@ enum SimulatorSmoke {
             for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
             guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
             guard await model.addShortcutNames("1THT") == 1 else { throw Failure(message: "1THT setup") }
+            // Use the real action selection path. The callback stops before
+            // leaving the test app for an external document handler.
+            guard model.beginSend(row) else { throw Failure(message: "File actions") }
+            model.editorText = "open"
+            try await waitUntil { !model.navigationLoading }
+            var opened: SearchItem?
+            guard let open = model.selected, open.id == "send:open",
+                  model.activateNavigationItem(open, onSubject: { action, item in
+                      if action == .open { opened = item }
+                  }) else { throw Failure(message: "Open action") }
+            try await waitUntil { !model.navigationLoading }
+            guard opened == row, model.query == "ar", model.selected == row, model.isGlobalSearch else {
+                throw Failure(message: "Open targeted a different result")
+            }
             // Check the real Send To menu without running the user's shortcut.
             guard model.beginSend() else { throw Failure(message: "Send To unavailable") }
             model.editorText = "1tht"
@@ -469,7 +483,8 @@ enum SimulatorSmoke {
               model.beginSend(row, batch: [row, copy]) else { throw Failure(message: "Select two files") }
         try await waitUntil { !model.navigationLoading }
         guard model.sendTitle == "2 files", model.results.contains(where: { $0.id == "send:share" }),
-              !model.results.contains(where: { $0.id == "send:clipboard" }), model.cancelSend(),
+              !model.results.contains(where: { ["send:open", "send:quick-look", "send:clipboard"].contains($0.id) }),
+              model.cancelSend(),
               model.beginSend(copy) else { throw Failure(message: "Multi-file destinations") }
         try await waitUntil { !model.navigationLoading }
         guard model.enterFolder(grant) else { throw Failure(message: "Move folder") }
@@ -505,10 +520,11 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
 
     @MainActor
     static func clients() -> (GoogleAuth, DriveSync)? {
-        guard let scenario, ["online", "offline", "other"].contains(scenario) else { return nil }
+        guard let scenario, ["unindexed", "online", "offline", "other"].contains(scenario) else { return nil }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SimulatorDrive.self]
-        let auth = GoogleAuth.simulatedDrive(permissionID: scenario == "other" ? "second" : "sample") { request in
+        let permission = scenario == "other" ? "second" : scenario == "unindexed" ? "fresh" : "sample"
+        let auth = GoogleAuth.simulatedDrive(permissionID: permission) { request in
             guard request.url?.host == "oauth2.googleapis.com", request.httpMethod == "POST" else {
                 throw URLError(.badServerResponse)
             }
@@ -546,6 +562,17 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
     private func responseBody(_ url: URL) -> String? {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        if Self.scenario == "unindexed" {
+            // The index cannot start, but an authenticated files.list query
+            // can still find a document. No shared fixture cache can help.
+            switch url.path {
+            case "/drive/v3/about": return #"{"user":{"permissionId":"fresh"}}"#
+            case "/drive/v3/files/root": return #"{"id":"root"}"#
+            case "/drive/v3/files" where value("q")?.contains("name contains 'compass'") == true:
+                return #"{"files":[{"id":"cold","name":"Annual Compass Plan","mimeType":"application/pdf"}]}"#
+            default: return nil
+            }
+        }
         let file = #"{"id":"doc","name":"Juniper Budget","mimeType":"application/vnd.google-apps.spreadsheet","parents":["root"]}"#
         switch url.path {
         case "/drive/v3/about": return #"{"user":{"permissionId":"sample"}}"#
