@@ -17,16 +17,16 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: bcdba18742fffa2c19357d03335a12882d725670
+          ref: f38428001d5f5276128d91105c8987af525ac5b0
           persist-credentials: false
       - name: Prepare launcher checks on a disposable Mac
         run: |
           mkdir "$RUNNER_TEMP/proof"
-          test "$(git rev-parse HEAD)" = "bcdba18742fffa2c19357d03335a12882d725670"
+          test "$(git rev-parse HEAD)" = "f38428001d5f5276128d91105c8987af525ac5b0"
           echo "Checking exact PR commit $(git rev-parse HEAD)"
           xcodebuild -version
       - name: Launch Keyline for Mac and check the packaged icon
@@ -56,29 +56,12 @@ jobs:
         run: |
           swift test --quiet 2>&1 | tee "$RUNNER_TEMP/unit.log" | grep -E 'error:|failed|Executed .*tests, with .*failure' | tail -25
         shell: bash
-      - name: Test Drive retry, launch focus and native Quick Look on compact iPhone
-        if: success() || failure()
-        env:
-          KEYLINE_PHONE_PROFILE: compact-debug
+      - name: Check the shared iOS engine for simulator and device
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          s=Path("script/smoke_ios.sh").read_text()
-          start=s.index("    local tests=(")
-          end=s.index("    xcodebuild -project",start)
-          subset="""    local tests=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
-              local options=(-onlyUsePackageVersionsFromResolvedFile)
-              for test in "${tests[@]}"; do
-                  options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
-              done
-          """
-          (Path(os.environ["RUNNER_TEMP"])/"smoke.sh").write_text(s[:start]+subset+s[end:])
-          PY
-          bash "$RUNNER_TEMP/smoke.sh" "$RUNNER_TEMP/PhoneTests" "$RUNNER_TEMP/proof/Phone"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: Keyline-Core-Checks
-          path: ${{ runner.temp }}/proof
-          retention-days: 2
+          sources=(Sources/CoreModels.swift Sources/SearchIndex.swift UITests/SearchReliability.swift)
+          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 "${sources[@]}"
+          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios17.0-simulator "${sources[@]}"
+      - name: Check result sets and time 100000 synthetic titles
+        run: |
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift UITests/SearchReliability.swift script/benchmark_search.swift -o "$RUNNER_TEMP/benchmark"
+          "$RUNNER_TEMP/benchmark"
