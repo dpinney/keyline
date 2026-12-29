@@ -20,6 +20,12 @@ final class DestinationTests: XCTestCase {
                                   canPlan: plans, peer: peer)
     }
 
+    func testFastmailOffersOpenAndExplicitQuickLook() {
+        let row = SearchItem(id: "fastmail:account:M1", title: "Note", detail: "",
+                             url: URL(string: "https://app.fastmail.com/mail/show/M1"), source: .mail, icon: "envelope")
+        XCTAssertEqual(actions(ActionInput(row)).primary.prefix(2).map(\.row.id), ["send:open", "send:quick-look"])
+    }
+
     func testOpenAndQuickLookTargetOneResolvedDocumentOnly() throws {
         let input = ActionInput(file, file: URL(fileURLWithPath: "/tmp/Budget.pdf"))
         let primary = actions(input).primary

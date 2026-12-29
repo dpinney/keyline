@@ -39,6 +39,7 @@ struct LauncherView: View {
     @State private var previewURL: URL?
     @State private var scopedRoot: URL?
     @State private var temporaryPreviewFolder: URL?
+    @State private var previewMessageID: String?
     @State private var activeOperation: UUID?
     private enum FileChoice { case folder, copyFolder, documents }
     @State private var fileChoice: FileChoice = .folder
@@ -246,6 +247,12 @@ struct LauncherView: View {
         .fileImporter(isPresented: $pickingFiles,
                       allowedContentTypes: fileChoice == .documents ? [.data, .package] : [.folder],
                       allowsMultipleSelection: fileChoice == .documents, onCompletion: handleSelection)
+        .onChange(of: model.fastmail.namespace) { _, _ in
+            if previewMessageID != nil { previewURL = nil }
+        }
+        .onChange(of: model.fastmail.message) { _, _ in
+            if let id = previewMessageID, !model.canResolveFastmail(id) { previewURL = nil }
+        }
         .onChange(of: model.launchRequest) { _, _ in
             settingsRequest = nil
             abbreviationItem = nil
@@ -774,15 +781,20 @@ struct LauncherView: View {
     @ViewBuilder
     private var filterChoices: some View {
         Button("All") { selectSource(nil) }
-        ForEach([SettingsGroup.cloud, .local], id: \.self) { group in
-            Section(group.title) {
-                ForEach(group.filters, id: \.self) { source in
+        Section(SettingsGroup.cloud.title) {
+            ForEach(SettingsGroup.cloud.filters, id: \.self) { source in
+                Button(source.title) { selectSource(source) }
+            }
+        }
+        if !model.liveFilters.isEmpty {
+            Section(SettingsGroup.local.title) {
+                ForEach(model.liveFilters, id: \.self) { source in
                     Button(source.title) { selectSource(source) }
                 }
-                if group == .local && model.showExamples {
-                    Button(SearchSource.sample.title) { selectSource(.sample) }
-                }
             }
+        }
+        if model.showExamples {
+            Button(SearchSource.sample.title) { selectSource(.sample) }
         }
     }
 
@@ -806,6 +818,12 @@ struct LauncherView: View {
                     ForEach(model.results) { item in
                         resultRow(item)
                             .id(item.id)
+                    }
+                    if model.hasMoreFastmail {
+                        Button("More from Fastmail", systemImage: "chevron.down") { model.moreFastmail() }
+                            .buttonStyle(.borderless)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 16)
                     }
                     onlineSearchOptions
                 }
@@ -1049,33 +1067,6 @@ struct LauncherView: View {
     }
 
     @ViewBuilder
-    private var bookmarkSetup: some View {
-        if model.bookmarkBusy {
-            ProgressView("Reading bookmarks…").controlSize(.small)
-        } else {
-            Text("Search Safari bookmarks").font(.headline)
-            #if os(macOS)
-            if model.liveSafariBookmarks {
-                Text(model.bookmarkIssue?.localizedDescription ?? "Save a bookmark in Safari to find it here.")
-                    .foregroundStyle(.secondary)
-            } else if model.platformExtras {
-                Text("Include bookmarks and Favorites from this Mac.").foregroundStyle(.secondary)
-                Button("Search live Safari bookmarks") {
-                    Task { await model.setLiveSafariBookmarks(true) }
-                }
-                .launcherPrimaryButton()
-            }
-            #else
-            Text("Import your bookmarks and Favorites from a Safari export.").foregroundStyle(.secondary)
-            #endif
-            Button("Bookmark settings") { settings(.bookmark) }
-                #if os(iOS)
-                .launcherPrimaryButton()
-                #endif
-        }
-    }
-
-    @ViewBuilder
     private var onlineSearchOptions: some View {
         let manual = model.manualOnlineSources
         if !manual.isEmpty {
@@ -1207,28 +1198,16 @@ struct LauncherView: View {
                 #endif
             } else if model.source == .mail && needsMailSetup {
                 mailSetup
-            } else if model.source == .bookmark && model.searchableBookmarks == 0 {
-                bookmarkSetup
-            } else if model.source == .safari && model.searchableHistory == 0 {
+            } else if model.source == .bookmark || model.source == .safari {
                 #if os(macOS)
-                if model.liveSafariHistory {
-                    Text(model.safariBusy ? "Reading Safari history…" : "No Safari history available").font(.headline)
-                    if let message = model.safariLiveMessage {
-                        Text(message).foregroundStyle(.secondary)
-                    }
+                if model.bookmarkBusy || model.safariBusy {
+                    ProgressView("Reading Safari…")
                 } else {
-                    Text("Import Safari history").font(.headline)
-                    if model.platformExtras {
-                        Text("For live history, choose Mac-Only Sources in settings.").foregroundStyle(.secondary)
-                    }
+                    Text((model.source == .bookmark ? model.bookmarkIssue?.localizedDescription : model.safariLiveMessage)
+                         ?? "No matching pages in Safari.")
+                    Button("Mac-Only Sources") { settings(model.source) }
                 }
-                #else
-                Text("Import Safari history").font(.headline)
                 #endif
-                if !model.safariBusy {
-                    Button("Open settings") { settings() }
-                        .launcherPrimaryButton()
-                }
             } else if model.source == .calendar {
                 if model.calendarAccess != .fullAccess {
                     Text("Search Calendar").font(.headline)
@@ -1252,32 +1231,15 @@ struct LauncherView: View {
                 Text("Enable Reminders search").font(.headline)
                 Button("Allow Reminders access") { Task { await model.enableReminders() } }
                     .launcherPrimaryButton()
-            } else if model.source == .shortcuts && model.shortcutCount == 0 {
-                Text("Search Apple Shortcuts").font(.headline)
+            } else if model.source == .shortcuts || model.source == .apps {
                 #if os(macOS)
-                if !model.platformExtras {
-                    Text("Add the names of shortcuts you use on both devices.").foregroundStyle(.secondary)
-                } else if model.shortcutBusy {
-                    ProgressView("Reading shortcut names…")
+                if model.source == .shortcuts && model.shortcutBusy {
+                    ProgressView("Reading Shortcuts…")
                 } else {
-                    Text(model.shortcutMessage ?? "Index your shortcuts by name. Return runs the selected shortcut.")
-                        .foregroundStyle(.secondary)
-                    Button(model.shortcutCatalog.automatic ? "Refresh Shortcuts" : "Index My Shortcuts") {
-                        Task {
-                            if model.shortcutCatalog.automatic { await model.refreshShortcuts(force: true) }
-                            else { await model.setShortcutIndexing(true) }
-                        }
-                    }
-                    .launcherPrimaryButton()
+                    Text(model.source == .shortcuts ? model.shortcutMessage ?? "No matching Shortcuts." : "No matching installed apps.")
+                    Button("Mac-Only Sources") { settings(model.source) }
                 }
-                #else
-                Text("Add names from the Shortcuts app, then tap a result to run it.").foregroundStyle(.secondary)
                 #endif
-                Button("Shortcut settings") { settings(.shortcuts) }
-            } else if model.source == .apps && !model.hasQuery {
-                Text("No apps indexed").font(.headline)
-                Button("Open settings") { settings() }
-                    .launcherPrimaryButton()
             } else if model.source == .drive && model.account == nil {
                 if model.driveBusy {
                     ProgressView("Connecting Google Drive…")
@@ -1468,6 +1430,7 @@ struct LauncherView: View {
         scopedRoot = nil
         if let temporaryPreviewFolder { try? FileManager.default.removeItem(at: temporaryPreviewFolder) }
         temporaryPreviewFolder = nil
+        previewMessageID = nil
         model.refocus()
     }
 
@@ -1687,6 +1650,12 @@ struct LauncherView: View {
                     }
                     if access { scopedRoot = file.rootURL }
                     previewURL = file.fileURL
+                } else if item.source == .mail, item.id.hasPrefix("fastmail:") {
+                    let text = try await model.fastmailPreview(item)
+                    try Task.checkCancellation()
+                    guard activeOperation == operation, searchContext == context, model.canResolveFastmail(item.id) else { return }
+                    previewURL = try makeMetadataPreview(item, body: text)
+                    previewMessageID = item.id
                 } else if item.source != .reminders, let url = item.url, url.isFileURL {
                     previewURL = url
                 } else {
@@ -1709,7 +1678,7 @@ struct LauncherView: View {
         return true
     }
 
-    private func makeMetadataPreview(_ item: SearchItem) throws -> URL {
+    private func makeMetadataPreview(_ item: SearchItem, body: String? = nil) throws -> URL {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("keyline-preview-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -1724,8 +1693,9 @@ struct LauncherView: View {
             filename += part
         }
         if filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { filename = "Preview" }
-        let url = folder.appendingPathComponent(filename + ".txt")
+        let url = folder.appendingPathComponent(body == nil ? filename + ".txt" : "Fastmail Message.txt")
         var lines = [item.title, item.detail]
+        if let body { lines.append(body) }
         if let link = item.url, ["http", "https"].contains(link.scheme ?? "") {
             lines.append(link.absoluteString)
         }
@@ -1741,7 +1711,13 @@ struct LauncherView: View {
         }
 
         do {
-            try Data(lines.filter { !$0.isEmpty }.joined(separator: "\n\n").utf8).write(to: url, options: .atomic)
+            let bytes = Data(lines.filter { !$0.isEmpty }.joined(separator: "\n\n").utf8)
+            #if os(iOS)
+            try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+            #else
+            try bytes.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            #endif
             temporaryPreviewFolder = folder
             return url
         } catch {

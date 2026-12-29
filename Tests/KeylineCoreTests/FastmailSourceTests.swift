@@ -216,6 +216,147 @@ final class FastmailSourceTests: XCTestCase {
         XCTAssertNil(try args(sent[4])["filter"])
     }
 
+    func testEncryptedRecentHeadersRestoreOfflineAndFetchOnlyMissingIDs() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("headers")
+        let server = try MockHTTP([session(), reply(query(["M2", "M1"])), reply(headers(["M1", "M2"])),
+                                   session(), reply(query(["M3", "M2"])), reply(headers(["M3"]))])
+        let store = MemoryStore()
+        let first = FastmailSource(store: store, cacheURL: url) { try await server.send($0) }
+        let headers = try await first.connect(token: token)
+        let data = try Data(contentsOf: url)
+        for privateText in [token, "Survey", "Quasar", "example.org", headers.namespace] {
+            XCTAssertNil(data.range(of: Data(privateText.utf8)))
+        }
+        let offline = FastmailSource(store: store, cacheURL: url) { _ in throw URLError(.notConnectedToInternet) }
+        let saved = try await offline.cachedSnapshot()
+        XCTAssertEqual(saved?.items, headers.items)
+        do { _ = try await offline.refresh(); XCTFail("Expected offline") }
+        catch { XCTAssertEqual(error as? FastmailSource.Failure, .offline) }
+        XCTAssertEqual(try Data(contentsOf: url), data)
+        let resumed = FastmailSource(store: store, cacheURL: url) { try await server.send($0) }
+        _ = try await resumed.cachedSnapshot()
+        let updated = try await resumed.refresh()
+        XCTAssertEqual(updated?.items.map(\.title), ["Survey Report M3", "Survey Report M2"])
+        let requests = await server.sent
+        XCTAssertEqual(try args(requests[5])["ids"] as? [String], ["M3"])
+        try await resumed.disconnect()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testStaleTokenDamagedCacheAndRevokedAccessNeverRestoreHeaders() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("recent")
+        let server = try MockHTTP([session(), reply(query(["private"])), reply(headers(["private"])),
+                                   session(), reply(query(["new"])), reply(headers(["new"])), (401, Data())])
+        let store = MemoryStore()
+        let first = FastmailSource(store: store, cacheURL: file) { try await server.send($0) }
+        _ = try await first.connect(token: token)
+        let old = try Data(contentsOf: file)
+        _ = try await first.connect(token: token + "-replacement")
+        let current = try Data(contentsOf: file)
+        for bytes in [old, Data("invalid".utf8)] {
+            try bytes.write(to: file)
+            let process = FastmailSource(store: store, cacheURL: file) { _ in XCTFail("Unexpected request"); return (400, Data()) }
+            let restored = try await process.cachedSnapshot()
+            XCTAssertNil(restored)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+        try current.write(to: file)
+        do { _ = try await first.refresh(); XCTFail("Expected revoked token") }
+        catch { XCTAssertEqual(error as? FastmailSource.Failure, .unauthorized) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let after = try await first.cachedSnapshot()
+        XCTAssertNil(after)
+    }
+
+    func testArchiveUsesAnAccountScopedAnchorEvenWhenOneSubjectIsCached() async throws {
+        let server = try MockHTTP([session(batch: 2), reply(query(["M3"])), reply(headers(["M3"])),
+                                   reply(query(["M3", "M2"]), headers(["M2", "M3"])),
+                                   reply(query(["M1"]), headers(["M1"]))])
+        let service = source(server)
+        let snapshot = try await service.connect(token: token)
+        let first = try await service.page("Survey", fullText: false, expectedNamespace: snapshot.namespace)
+        XCTAssertEqual(first.items.map(\.title), ["Survey Report M3", "Survey Report M2"])
+        XCTAssertEqual(first.nextAnchor, snapshot.namespace + "M2")
+        let last = try await service.page("Survey", fullText: false, expectedNamespace: snapshot.namespace, after: first.nextAnchor)
+        XCTAssertNil(last.nextAnchor)
+        XCTAssertEqual(last.items.first?.title, "Survey Report M1")
+        do {
+            _ = try await service.page("Survey", fullText: false, after: "fastmail:someone:M1")
+            XCTFail("Accepted foreign anchor")
+        } catch is CancellationError {}
+        let requests = await server.sent
+        XCTAssertEqual(requests.count, 5)
+        let paging = try args(requests[4])
+        XCTAssertEqual(paging["anchor"] as? String, "M2")
+        XCTAssertEqual(paging["anchorOffset"] as? Int, 1)
+        XCTAssertEqual(paging["collapseThreads"] as? Bool, false)
+        XCTAssertNil(paging["calculateTotal"])
+        XCTAssertEqual(paging["filter"] as? [String: String], ["subject": "Survey"])
+        XCTAssertFalse(try args(requests[4], 1)["fetchTextBodyValues"] as? Bool ?? false)
+    }
+
+    func testQuickLookGetsOnePlainTextMessageWithoutReadingAttachmentsOrChangingFlags() async throws {
+        func message(_ id: String, htmlOnly: Bool = false) -> [Any] {
+            let row: [String: Any] = [
+                "id": id, "preview": "Short fallback", "to": [["email": "example@example.com"]],
+                "textBody": [["partId": "1", "type": htmlOnly ? "text/html" : "text/plain"],
+                             ["partId": "2", "type": "text/plain", "disposition": "attachment"]],
+                "bodyValues": ["1": ["value": htmlOnly ? "<img src='remote'>" : "Only in Quick Look",
+                                    "isTruncated": true] as [String: Any], "2": ["value": "Private attachment"]],
+                "attachments": [["name": "Report.pdf"]]
+            ]
+            return ["Email/get", ["accountId": account, "list": [row]] as [String: Any], "g"]
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("header")
+        let server = try MockHTTP([session(), reply(query(["M1"])), reply(headers(["M1"])),
+                                   reply(message("M1")), reply(message("M1", htmlOnly: true)),
+                                   reply(message("other")), reply(headers([], absent: ["M1"]))])
+        let service = FastmailSource(store: MemoryStore(), cacheURL: cache) { try await server.send($0) }
+        let recent = try await service.connect(token: token)
+        let before = try Data(contentsOf: cache)
+        let id = recent.namespace + "M1"
+        do {
+            _ = try await service.preview(id, expectedNamespace: "fastmail:other:")
+            XCTFail("Accepted foreign message")
+        } catch is CancellationError {}
+        let text = try await service.preview(id, expectedNamespace: recent.namespace)
+        XCTAssertTrue(text.contains("Only in Quick Look"))
+        XCTAssertTrue(text.contains("Report.pdf"))
+        XCTAssertTrue(text.contains("Open in Fastmail"))
+        XCTAssertFalse(text.contains("Private attachment"))
+        let html = try await service.preview(id, expectedNamespace: recent.namespace)
+        XCTAssertFalse(html.contains("<img"))
+        XCTAssertTrue(html.contains("Short fallback"))
+        XCTAssertEqual(before, try Data(contentsOf: cache))
+        do {
+            _ = try await service.preview(id, expectedNamespace: recent.namespace)
+            XCTFail("Accepted wrong message")
+        } catch { XCTAssertEqual(error as? FastmailSource.Failure, .invalidResponse) }
+        do {
+            _ = try await service.preview(id, expectedNamespace: recent.namespace)
+            XCTFail("Accepted missing message")
+        } catch { XCTAssertEqual(error as? FastmailSource.Failure, .missing) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        let sent = await server.sent
+        XCTAssertEqual(sent.count, 7)
+        for request in sent.dropFirst(3) {
+            let methods = try calls(request)
+            XCTAssertEqual(methods.count, 1)
+            XCTAssertEqual(methods.first?.first as? String, "Email/get")
+            let parameters = try args(request)
+            XCTAssertEqual(parameters["ids"] as? [String], ["M1"])
+            XCTAssertEqual(parameters["fetchTextBodyValues"] as? Bool, true)
+            XCTAssertEqual(parameters["maxBodyValueBytes"] as? Int, 65_536)
+            XCTAssertNil(parameters["fetchHTMLBodyValues"])
+        }
+    }
+
     func testRejectsUnexpectedDiscoveryHostsAndUnrequestedMessageIDs() async throws {
         for url in ["http://api.fastmail.com/jmap/api/", "https://api.fastmail.com.example.org/jmap/api/",
                     "https://other.example.org@api.fastmail.com/jmap/api/", "https://api.fastmail.com:8443/jmap/api/",

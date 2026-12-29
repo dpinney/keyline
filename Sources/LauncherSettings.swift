@@ -14,7 +14,6 @@ struct LauncherSettings: View {
     @State private var path: [SettingsPane]
     #endif
 
-    @State private var showingHistory: Bool
     @State private var importType: SettingsImport = .folder
     @State private var showingImporter = false
     @State private var exporting = false
@@ -27,13 +26,11 @@ struct LauncherSettings: View {
         self.model = model
         self.launcher = launcher
         _selection = State(initialValue: SettingsPane(source: initialSection) ?? .files)
-        _showingHistory = State(initialValue: initialSection == .safari)
     }
     #else
     init(model: LauncherModel, initialSection: SearchSource?) {
         self.model = model
         _path = State(initialValue: SettingsPane(source: initialSection).map { [$0] } ?? [])
-        _showingHistory = State(initialValue: initialSection == .safari)
     }
     #endif
 
@@ -105,7 +102,7 @@ struct LauncherSettings: View {
     #endif
 
     private var navigation: some View {
-        ForEach(SettingsGroup.allCases, id: \.self) { group in
+        ForEach(SettingsGroup.visible, id: \.self) { group in
             Section {
                 ForEach(group.panes, id: \.self) { pane in
                     #if os(macOS)
@@ -159,11 +156,8 @@ struct LauncherSettings: View {
         case .drive:
             model.account != nil ? "\(model.driveCount.formatted()) indexed"
                 : model.googleConfigured ? "Sign in with Google" : "Requires a Google client ID"
-        case .safari: "Import bookmarks and history"
-        case .shortcuts: "Run automations by name"
-        case .apps: "Open apps and websites"
         #if os(macOS)
-        case .device: "Spotlight and Apple Mail"
+        case .device: "Spotlight, apps, Mail & Safari"
         case .general: "Hotkey and suggestions"
         case .updates: "Installed \(UpdateSettings.installed)"
         #else
@@ -205,11 +199,6 @@ struct LauncherSettings: View {
             case .sync:
                 DeviceSyncSettings(model: model, show: show)
             case .drive: GoogleDriveSettings(model: model) { show(.files) }
-            case .safari:
-                SafariImportSettings(model: model, showingHistory: $showingHistory,
-                                     errorMessage: $errorMessage, pick: pick, show: show)
-            case .apps: AppLauncherSettings(model: model)
-            case .shortcuts: ShortcutSettings(model: model)
             case .general: general
             #if os(macOS)
             case .updates:
@@ -309,10 +298,6 @@ struct LauncherSettings: View {
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
                 try model.importLearning(bytes)
-            case .bookmarks:
-                Task { await model.importSafariBookmarks(url) }
-            case .safari:
-                Task { await model.importSafariHistory(url) }
             case .folder, .copyFolder:
                 let writable = importType == .copyFolder
                 Task { await model.addFolder(url, writable: writable) }
@@ -326,15 +311,13 @@ struct LauncherSettings: View {
 }
 
 enum SettingsImport {
-    case folder, copyFolder, documents, learning, bookmarks, safari
+    case folder, copyFolder, documents, learning
 
     var contentTypes: [UTType] {
         switch self {
         case .folder, .copyFolder: [.folder]
         case .documents: [.data, .package]
         case .learning: [.json]
-        case .bookmarks: [.html, .zip, .propertyList]
-        case .safari: [.json, .zip]
         }
     }
 }

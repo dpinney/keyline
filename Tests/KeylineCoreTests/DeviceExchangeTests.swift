@@ -39,40 +39,27 @@ final class DeviceExchangeTests: XCTestCase {
         return (DeviceExchange(folder: mac, mac: true), DeviceExchange(folder: phone, mac: false), phone)
     }
 
-    private func sample() throws -> DeviceOffer {
-        let bookmarks = try SafariBookmarkSource.items([
-            .init(title: "Field Notes", url: "https://field.example/?a=1&b=2", folders: ["Projects"])
-        ])
-        let history = SafariHistorySource().searchItems(from: [
-            .init(url: try XCTUnwrap(URL(string: "https://history.example/")), title: "Weather", lastVisitMicroseconds: 1)
-        ])
-        return DeviceOffer(revision: 1, bookmarks: bookmarks, history: history,
-                           shortcuts: [.init(id: UUID(), name: "Plan & Save")])
-    }
+    private let page = SearchItem(id: "drive:account:doc", title: "Shared project", detail: "",
+                                  url: nil, source: .drive, icon: "doc")
 
     func testContinuityRequiresLocalDataAndNeverRunsRemoteCommands() async throws {
         let (mac, phone, _) = try pair()
-        let catalog = try sample()
-        let page = catalog.bookmarks[0]
-        let usage = SearchUsage()
-        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage)
+        _ = await mac.refresh(options: defaults, usage: SearchUsage())
         try await mac.sendHandoff(page, options: defaults)
-        let remote = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        let remote = await phone.refresh(options: defaults, usage: SearchUsage())
         let offer = try XCTUnwrap(remote.handoff)
-        let index = try XCTUnwrap(remote.received?.index)
-        XCTAssertEqual(offer.resolve(in: index, options: defaults)?.id, page.id)
         XCTAssertNil(offer.resolve(in: SearchIndex(items: []), options: defaults))
-        XCTAssertNil(offer.resolve(in: index, options: defaults, now: .now.addingTimeInterval(86401)))
-        var disabled = defaults
-        disabled.bookmarks = false
-        XCTAssertNil(offer.resolve(in: index, options: disabled))
-        XCTAssertNil(DeviceHandoff(page, options: disabled))
-        XCTAssertNil(DeviceHandoff(catalog.history[0], options: defaults))
-        XCTAssertNil(DeviceHandoff(ApplicationSource.sharedApps[0], options: defaults))
+        let index = SearchIndex(items: [page])
+        XCTAssertEqual(offer.resolve(in: index, options: defaults), page)
+        XCTAssertFalse(offer.isCurrent(at: offer.created.addingTimeInterval(86_400)))
+        for source: SearchSource in [.apps, .shortcuts, .safari, .bookmark, .sample] {
+            let row = SearchItem(id: source.rawValue + ":old", title: "Unshared", detail: "",
+                                 url: URL(string: "https://example.org"), source: source, icon: "doc")
+            XCTAssertNil(DeviceHandoff(row, options: defaults))
+        }
         try await phone.sendHandoff(page, options: defaults)
-        let reverse = await mac.refresh(offer: catalog, options: defaults, usage: usage)
-        XCTAssertNotEqual(offer.id, reverse.handoff?.id)
-        XCTAssertEqual(reverse.handoff?.resolve(in: index, options: defaults)?.id, page.id)
+        let reverse = await mac.refresh(options: defaults, usage: SearchUsage())
+        XCTAssertEqual(reverse.handoff?.resolve(in: index, options: defaults), page)
     }
 
     func testFileOfferRequiresUniqueMatchingLocalBreadcrumbAndOmitsPaths() throws {
@@ -96,124 +83,87 @@ final class DeviceExchangeTests: XCTestCase {
 
     func testManualSyncRepairsDamagedIndexAndBadLearningDoesNotHideHandoff() async throws {
         let (mac, phone, folder) = try pair()
-        let catalog = try sample()
         let usage = SearchUsage()
-        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage)
-        let initial = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        _ = await mac.refresh(options: defaults, usage: usage)
+        let initial = await phone.refresh(options: defaults, usage: usage)
         XCTAssertNotNil(initial.received)
-        try await mac.sendHandoff(try XCTUnwrap(catalog.bookmarks.first), options: defaults)
+        try await mac.sendHandoff(page, options: defaults)
         try folder.write(Data("invalid learning".utf8), named: "learning-mac")
-        let damaged = await phone.refresh(offer: nil, options: defaults, usage: usage)
+        let damaged = await phone.refresh(options: defaults, usage: usage)
         XCTAssertNotNil(damaged.notice)
         XCTAssertTrue(damaged.checkedHandoff)
-        XCTAssertEqual(damaged.handoff?.source, .bookmark)
+        XCTAssertEqual(damaged.handoff?.source, .drive)
         try folder.write(Data("invalid catalog".utf8), named: "index")
-        let invalid = await phone.refresh(offer: nil, options: defaults, usage: usage, force: true)
+        let invalid = await phone.refresh(options: defaults, usage: usage, force: true)
         XCTAssertNotNil(invalid.notice)
         XCTAssertFalse(invalid.checkedHandoff)
-        _ = await mac.refresh(offer: catalog, options: defaults, usage: usage, force: true)
-        let repaired = await phone.refresh(offer: nil, options: defaults, usage: usage, force: true)
+        _ = await mac.refresh(options: defaults, usage: usage, force: true)
+        let repaired = await phone.refresh(options: defaults, usage: usage, force: true)
         XCTAssertNil(repaired.notice)
         XCTAssertEqual(repaired.handoff, damaged.handoff)
     }
 
     func testFavoriteOnlyChangeRefreshesPairedLearning() async throws {
         let (mac, phone, _) = try pair()
-        let catalog = try sample()
-        let page = catalog.bookmarks[0]
         var learning = SearchUsage()
-        _ = await mac.refresh(offer: catalog, options: defaults, usage: learning)
+        _ = await mac.refresh(options: defaults, usage: learning)
         learning.setFavorite(true, for: page)
         try await mac.sendLearning(learning, options: defaults)
-        let received = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        let received = await phone.refresh(options: defaults, usage: SearchUsage())
         XCTAssertTrue(received.learning?.isFavorite(page.id) == true)
         learning.setFavorite(false, for: page)
         try await mac.sendLearning(learning, options: defaults)
-        let removal = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        let removal = await phone.refresh(options: defaults, usage: SearchUsage())
         XCTAssertTrue(removal.learning?.isFavorite(page.id) == false)
     }
 
-    func testPhoneSearchNoOpRefreshAndMacSourceSwitches() async throws {
+    func testOldPeersCannotInjectBookmarksHistoryOrShortcuts() async throws {
         let (mac, phone, storage) = try pair()
-        let offer = try sample()
-        var usage = SearchUsage()
-        usage.recordOpen(offer.history[0], query: "wx")
-        let publish = await mac.refresh(offer: offer, options: defaults, usage: usage)
-        XCTAssertNil(publish.notice)
-        let first = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        _ = await mac.refresh(options: defaults, usage: SearchUsage())
+        let raw = try XCTUnwrap(storage.read("index"))
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        var settings = try XCTUnwrap(old["options"] as? [String: Bool])
+        for key in ["bookmarks", "history", "shortcuts"] {
+            XCTAssertEqual(settings[key], false)
+            XCTAssertEqual(old[key] as? [String], [])
+            old[key] = [["name": "Private legacy row", "address": "shortcuts://run-shortcut?name=Test"]]
+            settings[key] = true
+        }
+        old["options"] = settings
+        try storage.write(JSONSerialization.data(withJSONObject: old), named: "index")
+        let first = await phone.refresh(options: defaults, usage: SearchUsage())
         XCTAssertNil(first.notice)
-        let received = try XCTUnwrap(first.received)
-        XCTAssertEqual(received.index?.search("fn", source: .bookmark), offer.bookmarks)
-        XCTAssertEqual(received.index?.search("projects", fullText: true), offer.bookmarks)
-        XCTAssertEqual(received.historyCount, 0)
-        XCTAssertNil(first.learning?.preferredID(for: "wx"))
-        let shortcut = try XCTUnwrap(received.shortcutItems(excluding: []).first)
-        XCTAssertEqual(shortcut.shortcutName, offer.shortcuts[0].name)
-        XCTAssertTrue(received.shortcutItems(excluding: [shortcut]).isEmpty)
-
-        _ = await mac.refresh(offer: offer, options: defaults, usage: usage)
-        let unchanged = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
-        XCTAssertNil(unchanged.notice)
+        XCTAssertTrue(first.received?.options.learning == true)
+        let cache = try XCTUnwrap(storage.readCache("index"))
+        XCTAssertFalse(String(decoding: cache, as: UTF8.self).contains("Private legacy row"))
+        XCTAssertFalse(String(decoding: cache, as: UTF8.self).contains("run-shortcut"))
+        let unchanged = await phone.refresh(options: defaults, usage: SearchUsage())
         XCTAssertNil(unchanged.received)
-
-        var options = defaults
-        options.history = true
-        options.bookmarks = false
-        options.shortcuts = false
-        _ = await mac.refresh(offer: offer, options: options, usage: usage)
-        let changed = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
-        XCTAssertEqual(changed.received?.bookmarkCount, 0)
-        XCTAssertEqual(changed.received?.shortcuts.count, 0)
-        XCTAssertEqual(changed.learning?.preferredID(for: "wx"), offer.history[0].id)
-        try FileManager.default.removeItem(at: shared)
-        let offline = try await DeviceExchange(folder: storage, mac: false).cachedIndex()
-        XCTAssertEqual(offline?.index?.search("weather", source: .safari), offer.history)
-        XCTAssertEqual(offline?.bookmarkCount, 0)
-    }
-
-    func testPastedShortcutKeepsLocalIDWhenPaired() throws {
-        let catalog = try DeviceCatalog(sample(), options: defaults).validatedIndex()
-        let remote = try XCTUnwrap(catalog.shortcutItems(excluding: []).first)
-        var pasted = ShortcutCatalog()
-        try pasted.add([remote.title])
-        let local = try XCTUnwrap(pasted.items(alongside: []).first)
-        XCTAssertNotEqual(local.id, remote.id)
-        let aliases = catalog.shortcutAliases(local: pasted.saved)
-        var phone = SearchUsage()
-        phone.recordOpen(local, query: "home")
-        let exported = phone.translatingShortcuts(aliases)
-        XCTAssertEqual(exported.preferredID(for: "home"), remote.id)
-        XCTAssertEqual(exported.openCount(for: remote), 1)
-        XCTAssertEqual(phone.preferredID(for: "home"), local.id)
-        phone.forgetPreference(for: "home", source: nil, fullText: false)
-        var mac = exported
-        mac.mergePaired(phone.translatingShortcuts(aliases)) { _ in true }
-        XCTAssertNil(mac.preferredID(for: "home"))
+        let restored = try await DeviceExchange(folder: storage, mac: false).cachedIndex()
+        XCTAssertEqual(restored?.updated, first.received?.updated)
     }
 
     func testLearningRoundTripConflictResetAndOptOut() async throws {
         let (mac, phone, _) = try pair()
-        let offer = try sample()
-        let page = try XCTUnwrap(offer.bookmarks.first)
         let mail = SearchItem(id: "fastmail:hash:M1", title: "Trip", detail: "", url: nil, source: .mail, icon: "envelope")
         var desktop = SearchUsage()
         var mobile = SearchUsage()
         desktop.recordOpen(page, query: "go")
-        _ = await mac.refresh(offer: offer, options: defaults, usage: desktop)
-        let first = await phone.refresh(offer: nil, options: defaults, usage: mobile)
+        _ = await mac.refresh(options: defaults, usage: desktop)
+        let first = await phone.refresh(options: defaults, usage: mobile)
         mobile.mergePaired(try XCTUnwrap(first.learning)) { _ in true }
         XCTAssertEqual(mobile.preferredID(for: "go"), page.id)
         mobile.recordOpen(page, query: "go")
         mobile.setPreferred(mail, for: "go")
-        _ = await phone.refresh(offer: nil, options: defaults, usage: mobile)
-        let response = await mac.refresh(offer: offer, options: defaults, usage: desktop)
+        _ = await phone.refresh(options: defaults, usage: mobile)
+        let response = await mac.refresh(options: defaults, usage: desktop)
         let previous = try XCTUnwrap(response.learning)
         for _ in 0..<2 { desktop.mergePaired(previous) { _ in true } }
         XCTAssertEqual(desktop.openCount(for: page), 2)
         XCTAssertEqual(desktop.learnedID(for: "go", source: .mail, fullText: false), mail.id)
         desktop.forgetPreference(for: "go", source: nil, fullText: false)
-        _ = await mac.refresh(offer: offer, options: defaults, usage: desktop)
-        let reset = await phone.refresh(offer: nil, options: defaults, usage: mobile)
+        _ = await mac.refresh(options: defaults, usage: desktop)
+        let reset = await phone.refresh(options: defaults, usage: mobile)
         mobile.mergePaired(try XCTUnwrap(reset.learning)) { _ in true }
         mobile.mergePaired(previous) { _ in true }
         XCTAssertNil(mobile.preferredID(for: "go"))
@@ -221,17 +171,17 @@ final class DeviceExchangeTests: XCTestCase {
 
         var paused = defaults
         paused.learning = false
-        let stopped = await mac.refresh(offer: offer, options: paused, usage: desktop)
-        let observed = await phone.refresh(offer: nil, options: defaults, usage: mobile)
+        let stopped = await mac.refresh(options: paused, usage: desktop)
+        let observed = await phone.refresh(options: defaults, usage: mobile)
         XCTAssertNil(stopped.learning)
         XCTAssertNil(observed.learning)
-        XCTAssertEqual(observed.received?.bookmarkCount, 1)
+        XCTAssertEqual(observed.received?.options.learning, false)
     }
 
     func testPrivateResultsQueriesAndFilePathsStayLocal() throws {
         let item = SearchItem(id: "drive:account:doc", title: "Report", detail: "", url: nil, source: .drive, icon: "doc")
         var local = SearchUsage()
-        for prefix in ["file:", "spotlight:", "pin:", "contact:", "mail:local:", "app:link:", "calendar:"] {
+        for prefix in ["file:", "spotlight:", "pin:", "contact:", "mail:local:", "app:", "calendar:", "shortcut:", "safari:", "bookmark:"] {
             let row = SearchItem(id: prefix + "private", title: "Private", detail: "",
                                  url: URL(fileURLWithPath: "/private/document"), source: .files, icon: "doc")
             local.recordOpen(row, query: "localonly")
@@ -247,22 +197,15 @@ final class DeviceExchangeTests: XCTestCase {
         XCTAssertEqual(local.preferredID(for: "localonly"), "file:private")
     }
 
-    func testUntrustedLinkCannotReplaceLastGoodPhoneCache() async throws {
+    func testInvalidEnvelopeCannotReplaceLastGoodPhoneCache() async throws {
         let (mac, phone, storage) = try pair()
-        var offer = try sample()
-        _ = await mac.refresh(offer: offer, options: defaults, usage: SearchUsage())
-        let good = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
+        _ = await mac.refresh(options: defaults, usage: SearchUsage())
+        let good = await phone.refresh(options: defaults, usage: SearchUsage())
         let previous = try XCTUnwrap(good.received?.updated)
-        for link in ["shortcuts://run-shortcut?name=Test", "https://user:pass@example.org/", "file:///tmp/test"] {
-            let item = SearchItem(id: "bookmark:" + SafariExport.stableID(for: link), title: "Test", detail: "",
-                                  url: try XCTUnwrap(URL(string: link)), source: .bookmark, icon: "bookmark")
-            offer.bookmarks = [item]
-            let invalid = DeviceCatalog(offer, options: defaults)
-            try storage.write(JSONEncoder().encode(invalid), named: "index")
-            let rejected = await phone.refresh(offer: nil, options: defaults, usage: SearchUsage())
-            XCTAssertNotNil(rejected.notice)
-            XCTAssertNil(rejected.received)
-        }
+        try storage.write(Data(#"{"version":2}"#.utf8), named: "index")
+        let rejected = await phone.refresh(options: defaults, usage: SearchUsage(), force: true)
+        XCTAssertNotNil(rejected.notice)
+        XCTAssertNil(rejected.received)
         let cached = try await DeviceExchange(folder: storage, mac: false).cachedIndex()
         XCTAssertEqual(cached?.updated, previous)
     }

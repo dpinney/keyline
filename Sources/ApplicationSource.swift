@@ -2,64 +2,10 @@ import Foundation
 #if os(macOS)
 import AppKit
 #elseif os(iOS)
-import MapKit
 import UIKit
 #endif
 
-struct ApplicationShortcut: Codable, Hashable, Identifiable, Sendable {
-    let id: UUID
-    let name: String
-    let url: URL
-
-    init(id: UUID = UUID(), name: String, url: URL) {
-        self.id = id
-        self.name = name
-        self.url = url
-    }
-}
-
 enum ApplicationSource {
-    enum ShortcutError: LocalizedError {
-        case emptyName, emptyDestination, unsupportedURL
-
-        var errorDescription: String? {
-            switch self {
-            case .emptyName: "Enter a name for the launcher."
-            case .emptyDestination: "Enter a Shortcut name or an app launch URL."
-            case .unsupportedURL: "Enter a complete web link or an app launch URL such as shortcuts://."
-            }
-        }
-    }
-
-    private static let storageKey = "keyline.applicationShortcuts.v1"
-    private static let appleMapsID = "app:com.apple.maps"
-
-    static func loadShortcuts() -> [ApplicationShortcut] {
-        guard let data = UserDefaults.standard.data(forKey: storageKey) else { return [] }
-        return (try? JSONDecoder().decode([ApplicationShortcut].self, from: data)) ?? []
-    }
-
-    static func saveShortcuts(_ shortcuts: [ApplicationShortcut]) throws {
-        let validated = try shortcuts.map { shortcut in
-            try makeShortcut(name: shortcut.name, destination: shortcut.url.absoluteString, id: shortcut.id)
-        }
-        UserDefaults.standard.set(try JSONEncoder().encode(validated), forKey: storageKey)
-    }
-
-    static func makeShortcut(name: String, destination: String, id: UUID = UUID()) throws -> ApplicationShortcut {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw ShortcutError.emptyName }
-        let destination = destination.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !destination.isEmpty else { throw ShortcutError.emptyDestination }
-        let looksLikeURL = destination.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:(?=\S|$)"#,
-                                             options: .regularExpression) != nil
-        let url = looksLikeURL
-            ? URL(string: destination, encodingInvalidCharacters: false)
-            : shortcutURL(named: destination)
-        guard let url, isSupportedShortcutURL(url) else { throw ShortcutError.unsupportedURL }
-        return ApplicationShortcut(id: id, name: name, url: url)
-    }
-
     static func shortcutURL(named name: String, input: String? = nil) -> URL? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty,
@@ -85,39 +31,12 @@ enum ApplicationSource {
     }
 
     @MainActor
-    static func items(custom shortcuts: [ApplicationShortcut], platformExtras: Bool = false) async -> [SearchItem] {
-        let custom = shortcuts.compactMap { shortcut -> SearchItem? in
-            guard isSupportedShortcutURL(shortcut.url) else { return nil }
-            return SearchItem(
-                id: "app:link:\(shortcut.id.uuidString)", title: shortcut.name,
-                detail: shortcut.url.scheme == "shortcuts" ? "Apple Shortcuts" : "Launch link",
-                url: shortcut.url, source: .apps, icon: "arrow.up.right.square", keywords: nil
-            )
-        }
+    static func items(platformExtras: Bool = false) async -> [SearchItem] {
         #if os(macOS)
-        if platformExtras {
-            let installed = await installedMacApps()
-            let known = Set(installed.map(\.id))
-            return installed + sharedApps.filter { !known.contains($0.id) } + custom
-        }
-        #elseif os(iOS)
-        if platformExtras { return sharedApps + phoneLinks + custom }
+        if platformExtras { return await installedMacApps() }
         #endif
-        return sharedApps + custom
+        return []
     }
-
-    // Stable titles and identifiers on both devices. Platform-specific app
-    // discovery and optional links are kept out of the shared search.
-    static let sharedApps: [SearchItem] = [
-        SearchItem(id: appleMapsID, title: "Maps", detail: "Apple Maps", url: URL(string: "maps://"),
-                   source: .apps, icon: "map", keywords: ["Apple Maps", "directions"]),
-        SearchItem(id: "app:com.apple.shortcuts", title: "Shortcuts", detail: "Apple Shortcuts",
-                   url: URL(string: "shortcuts://"), source: .apps, icon: "app", keywords: ["automation"]),
-        SearchItem(id: "app:compose-email", title: "Compose Email", detail: "Default mail app",
-                   url: URL(string: "mailto:"), source: .apps, icon: "envelope", keywords: ["mail", "new message"]),
-        SearchItem(id: "app:compose-message", title: "Compose Message", detail: "Messages",
-                   url: URL(string: "sms:"), source: .apps, icon: "message", keywords: ["text", "sms"])
-    ]
 
     // Rebuild the URL from the displayed name instead of dispatching
     // arbitrary data from a cached or imported shortcut item.
@@ -128,18 +47,14 @@ enum ApplicationSource {
 
     @MainActor
     static func open(_ item: SearchItem) async -> Bool {
-        #if os(iOS)
-        if item.source == .apps && item.id == appleMapsID {
-            return MKMapItem.forCurrentLocation().openInMaps(launchOptions: nil)
-        }
-        #endif
         let url: URL
         switch item.source {
         case .shortcuts:
             guard let run = shortcutRunURL(for: item) else { return false }
             url = run
         case .apps:
-            guard let target = item.url else { return false }
+            guard let target = item.url, target.isFileURL,
+                  target.pathExtension.caseInsensitiveCompare("app") == .orderedSame else { return false }
             url = target
         default:
             return false
@@ -244,18 +159,5 @@ enum ApplicationSource {
         "com.apple.shortcuts": ["Apple Shortcuts"],
         "com.google.chrome": ["Chrome"]
     ]
-    #elseif os(iOS)
-    private static var phoneLinks: [SearchItem] {
-        let links: [(String, String, String, String, [String])] = [
-            ("app:google-maps", "Google Maps", "comgooglemaps://", "App link", ["maps", "directions"]),
-            ("app:com.google.chrome", "Google Chrome", "googlechromes://www.google.com", "App link", ["browser"])
-        ]
-        return links.map { id, title, link, detail, keywords in
-            SearchItem(
-                id: id, title: title, detail: detail, url: URL(string: link),
-                source: .apps, icon: "app", keywords: keywords
-            )
-        }
-    }
     #endif
 }

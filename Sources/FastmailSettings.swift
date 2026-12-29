@@ -12,7 +12,9 @@ struct FastmailSettings: View {
                 editor
             } else if let username = model.fastmail.username {
                 Label(username, systemImage: "envelope")
-                Text("\(model.fastmail.count.formatted()) recent messages indexed across folders")
+                Text("\(model.fastmail.count.formatted()) recent headers across folders")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Recent headers are encrypted on this device. Quick Look fetches text only when you ask.")
                     .font(.footnote).foregroundStyle(.secondary)
                 AutomaticSearchControl(model: model, provider: .fastmail)
                 Button("Refresh Fastmail", systemImage: "arrow.clockwise") {

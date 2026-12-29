@@ -207,15 +207,19 @@ actor DriveSync {
         let predicate = fullText ? tokens : "(name contains '\(escape(query))' or (\(tokens)))"
         let expression = "trashed = false and " + predicate
         let resultLimit = 200
+        let titles = fullText ? nil : "trashed = false and name contains '\(escape(query))'"
         let search = try await listAcrossDrives(previous: snapshot, token: accessToken,
-                                                query: expression, maxResults: resultLimit)
+                                                query: expression, titles: titles, maxResults: resultLimit)
         try Task.checkCancellation()
         var paths: [String: String] = [:]
         let files = snapshot?.files ?? search.files
-        let candidates = search.files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
+        // File IDs are opaque. Rank the merged candidates by filename before
+        // applying the display limit, so a late shared-drive hit can win.
+        let candidates = search.files.values.map {
             $0.searchItem(accountID: accountID, files: files, paths: &paths)
         }
-        let items = fullText ? candidates : SearchIndex(items: candidates).search(query, limit: resultLimit)
+        let items = fullText ? Array(candidates.sorted { $0.id < $1.id }.prefix(resultLimit))
+            : SearchIndex(items: candidates).search(query, limit: resultLimit)
         try Task.checkCancellation()
         return DriveTextMatches(items: items, coverageIsPartial: search.partial)
     }
@@ -312,30 +316,48 @@ actor DriveSync {
     // A partial allDrives page can omit entire drives. Use the same recovery
     // for indexing and content search, bounding the work for a typed query.
     private func listAcrossDrives(
-        previous: DriveSnapshot?, token: String, query: String = "trashed = false", maxResults: Int? = nil,
+        previous: DriveSnapshot?, token: String, query: String = "trashed = false",
+        titles: String? = nil, maxResults: Int? = nil,
         firstPage: (@Sendable ([String: DriveFile]) async -> Void)? = nil
     ) async throws -> (files: [String: DriveFile], partial: Bool) {
         let broad = try await listFiles(corpus: "allDrives", query: query, maxResults: maxResults,
                                         token: token, firstPage: firstPage)
-        let limit = maxResults ?? .max
-        guard broad.partial, broad.files.count < limit else {
-            return (broad.files, broad.partial || broad.truncated)
+        guard broad.partial || (broad.truncated && titles != nil) else {
+            return (broad.files, broad.truncated)
         }
 
-        let user = try await listFiles(corpus: "user", query: query, maxResults: maxResults, token: token)
         var files = broad.files
-        files.merge(user.files) { _, latest in latest }
-        var knownDrives = Set(files.values.compactMap(\.driveId))
-        if let previous { knownDrives.formUnion(previous.files.values.compactMap(\.driveId)) }
-        for id in knownDrives.sorted().prefix(maxResults == nil ? knownDrives.count : 16) {
-            guard files.count < limit else { break }
-            do {
-                let shared = try await listFiles(corpus: "drive", driveID: id, query: query,
-                                                 maxResults: maxResults, token: token)
-                files.merge(shared.files) { _, latest in latest }
-            } catch let error as DriveSyncError where error.isDriveUnavailable {
-                // A shared item need not grant membership of the entire drive.
+        // A common word may match hundreds of document bodies before the
+        // first filename. Spend an extra request only on a bounded listing.
+        let recoveryQuery = broad.truncated ? titles ?? query : query
+        do {
+            if broad.truncated, let titles {
+                let named = try await listFiles(corpus: "allDrives", query: titles, maxResults: maxResults, token: token)
+                files.merge(named.files) { _, latest in latest }
+                if !broad.partial, !named.partial { return (files, true) }
             }
+            let user = try await listFiles(corpus: "user", query: recoveryQuery, maxResults: maxResults, token: token)
+            files.merge(user.files) { _, latest in latest }
+            var knownDrives = Set(files.values.compactMap(\.driveId))
+            if let previous { knownDrives.formUnion(previous.files.values.compactMap(\.driveId)) }
+            // Keep each known drive eligible even if the user corpus filled
+            // its page with unrelated text hits. Full scans visit every drive.
+            for id in knownDrives.sorted().prefix(maxResults == nil ? knownDrives.count : 16) {
+                do {
+                    let shared = try await listFiles(corpus: "drive", driveID: id, query: recoveryQuery,
+                                                     maxResults: maxResults, token: token)
+                    files.merge(shared.files) { _, latest in latest }
+                } catch let error as DriveSyncError where error.isDriveUnavailable {
+                    // A single shared file need not grant membership of its drive.
+                }
+            }
+        } catch {
+            // A failed supplemental lookup mustn't discard valid live results.
+            // Never commit an interrupted scan or hide expired credentials.
+            try Task.checkCancellation()
+            guard maxResults != nil, !files.isEmpty, !(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled,
+                  (error as? DriveSyncError)?.isUnauthorized != true else { throw error }
         }
         // Even a successful recovery may miss drives we have never seen.
         return (files, true)
@@ -386,7 +408,7 @@ actor DriveSync {
                 continue
             }
             partial = partial || page.incompleteSearch == true
-            for file in page.files ?? [] where file.trashed != true {
+            for file in page.files where file.trashed != true {
                 files[file.id] = file
             }
             if let next = page.nextPageToken, next.isEmpty || !seen.insert(next).inserted {
@@ -571,7 +593,7 @@ private struct DriveRootFolder: Decodable {
 private struct DriveFilePage: Decodable {
     let nextPageToken: String?
     let incompleteSearch: Bool?
-    let files: [DriveFile]?
+    let files: [DriveFile]
 }
 
 private struct DriveChangePage: Decodable {

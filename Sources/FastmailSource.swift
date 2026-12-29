@@ -3,8 +3,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The device keeps one verified API token in Keychain. Mail metadata lives
-/// only in memory. All commands below are read-only, even with a broader token.
+/// The token stays in Keychain. Only the recent header window is cached.
+/// All commands are read-only, including an explicit message preview.
 actor FastmailSource {
     static let indexLimit = 1_000
     static let searchLimit = 60
@@ -15,11 +15,19 @@ actor FastmailSource {
         let items: [SearchItem]
     }
 
+    struct Page: Sendable {
+        var items: [SearchItem] = []
+        var nextAnchor: String?
+    }
+
     enum Failure: LocalizedError, Equatable {
+        case missing, moved
         case token, unauthorized, keychain, busy, rateLimited, offline, unavailable, invalidResponse, query
 
         var errorDescription: String? {
             switch self {
+            case .missing: "This message is no longer available in Fastmail."
+            case .moved: "Fastmail results changed. Search again to see the latest matches."
             case .token: "Paste a Fastmail JMAP API token with Read-only access."
             case .unauthorized: "Fastmail denied access. Reconnect with a valid read-only JMAP API token."
             case .keychain: "Keychain couldn’t access the Fastmail token. Unlock your device and try again."
@@ -54,6 +62,7 @@ actor FastmailSource {
 
     private let store: any TokenStore
     private let transport: Transport
+    private let cacheURL: URL?
     private var session: Session?
     private var recent: [String: SearchItem] = [:]
     private var busy = false
@@ -62,11 +71,14 @@ actor FastmailSource {
     private var retryAfter: ContinuousClock.Instant?
 
     init() {
+        cacheURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("org.pinney.keyline/fastmail-headers-v1")
         store = FastmailKeychain()
         transport = { try await FastmailHTTP.fetch($0) }
     }
 
-    init(store: any TokenStore, transport: @escaping Transport) {
+    init(store: any TokenStore, cacheURL: URL? = nil, transport: @escaping Transport) {
+        self.cacheURL = cacheURL
         self.store = store
         self.transport = transport
     }
@@ -74,6 +86,64 @@ actor FastmailSource {
     func connectedAccount() throws -> (username: String, namespace: String)? {
         guard let saved = try session?.credentials ?? stored() else { return nil }
         return (saved.username, saved.namespace)
+    }
+
+    // The API token is high-entropy Keychain material. Derive a separate
+    // per-account key so old ciphertext is useless after a token change.
+    private func headerKey(_ credentials: Credentials) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(credentials.token.utf8)),
+                               salt: Data("org.pinney.keyline.headers.v1".utf8),
+                               info: Data(credentials.namespace.utf8), outputByteCount: 32)
+    }
+
+    private func clearCache() {
+        if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }
+    }
+
+    private static let cacheLimit = 8 * 1_024 * 1_024
+
+    func cachedSnapshot() throws -> Snapshot? {
+        guard let cacheURL, !denied, !busy, let saved = try stored() else { return nil }
+        guard FileManager.default.fileExists(atPath: cacheURL.path) else { return nil }
+        do {
+            let properties = try cacheURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+            guard properties.isRegularFile == true, properties.isSymbolicLink != true,
+                  let size = properties.fileSize, (1...Self.cacheLimit).contains(size) else { throw Failure.invalidResponse }
+            let box = try AES.GCM.SealedBox(combined: Data(contentsOf: cacheURL, options: .mappedIfSafe))
+            let bytes = try AES.GCM.open(box, using: headerKey(saved))
+            let items = try JSONDecoder().decode([SearchItem].self, from: bytes)
+            let namespace = saved.namespace
+            guard items.count <= Self.indexLimit, Set(items.map(\.id)).count == items.count,
+                  items.allSatisfy({ $0.source == .mail && Self.emailID(from: $0.id, namespace: namespace) != nil })
+            else { throw Failure.invalidResponse }
+            recent = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            return Snapshot(username: saved.username, namespace: namespace, items: items)
+        } catch {
+            // A purged, damaged or obsolete cache is never a login failure.
+            clearCache()
+            return nil
+        }
+    }
+
+    private func cache(_ items: [SearchItem], for credentials: Credentials) {
+        guard let cacheURL else { return }
+        guard !items.isEmpty else { clearCache(); return }
+        do {
+            let data = try JSONEncoder().encode(items)
+            guard data.count <= Self.cacheLimit - 28,
+                  let sealed = try AES.GCM.seal(data, using: headerKey(credentials)).combined else {
+                clearCache()
+                return
+            }
+            try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            #if os(iOS)
+            try sealed.write(to: cacheURL, options: [.atomic, .completeFileProtection])
+            #else
+            try sealed.write(to: cacheURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+            #endif
+        } catch { clearCache() }
     }
 
     private func stored() throws -> Credentials? {
@@ -98,10 +168,10 @@ actor FastmailSource {
         // Check both discovery and actual mail read access before replacing
         // any saved account. A failed Keychain write leaves the old one intact.
         let next = try await discover(value)
-        let items = try await next.fetch(limit: Self.indexLimit, cached: [:])
+        let items = try await next.fetch(limit: Self.indexLimit, cached: [:]).items
         try Task.checkCancellation()
         try store.write(JSONEncoder().encode(next.credentials))
-        return install(next, items: items)
+        return install(next, items: items, replacing: true)
     }
 
     func refresh() async throws -> Snapshot? {
@@ -109,12 +179,14 @@ actor FastmailSource {
         guard let saved = try session?.credentials ?? stored() else { return nil }
         try checkRate()
         busy = true
+        let started = revision
         defer { busy = false }
         do {
             let next = try await discover(saved.token)
             guard next.credentials.account == saved.account else { throw Failure.unauthorized }
-            let items = try await next.fetch(limit: Self.indexLimit, cached: recent)
+            let items = try await next.fetch(limit: Self.indexLimit, cached: recent).items
             try Task.checkCancellation()
+            guard started == revision else { throw CancellationError() }
             return install(next, items: items)
         } catch {
             handle(error)
@@ -122,18 +194,21 @@ actor FastmailSource {
         }
     }
 
-    private func install(_ next: Session, items: [SearchItem]) -> Snapshot {
+    private func install(_ next: Session, items: [SearchItem], replacing: Bool = false) -> Snapshot {
         revision &+= 1
         session = next
         denied = false
         retryAfter = nil
-        recent = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let indexed = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        if replacing || indexed != recent { cache(items, for: next.credentials) }
+        recent = indexed
         return Snapshot(username: next.credentials.username, namespace: next.credentials.namespace, items: items)
     }
 
     func disconnect() throws {
         guard !busy else { throw Failure.busy }
         try store.delete()
+        clearCache()
         revision &+= 1
         denied = false
         retryAfter = nil
@@ -149,6 +224,8 @@ actor FastmailSource {
         switch error as? Failure {
         case .unauthorized:
             denied = true
+            session = nil
+            clearCache()
             recent.removeAll()
             revision &+= 1
         case .rateLimited:
@@ -174,40 +251,65 @@ actor FastmailSource {
     /// abbreviation. Only IDs in the current account's namespace may be used.
     func search(_ query: String, fullText: Bool, learnedID: String? = nil,
                 expectedNamespace: String? = nil) async throws -> [SearchItem] {
+        try await page(query, fullText: fullText, learnedID: learnedID, expectedNamespace: expectedNamespace).items
+    }
+
+    func page(_ query: String, fullText: Bool, learnedID: String? = nil,
+              expectedNamespace: String? = nil, after anchor: String? = nil) async throws -> Page {
         try Task.checkCancellation()
         guard !denied else { throw Failure.unauthorized }
-        if let expectedNamespace, try connectedAccount()?.namespace != expectedNamespace {
-            throw CancellationError()
-        }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 512, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { throw Failure.query }
-        let currentRevision = revision
-        let cached = learnedID.flatMap { recent[$0] }
+        guard let account = try connectedAccount() else { return Page() }
+        if let expectedNamespace, account.namespace != expectedNamespace { throw CancellationError() }
+        let learned = learnedID.flatMap { Self.emailID(from: $0, namespace: account.namespace) }
         if text.count < 2 {
-            if let cached { return [cached] }
-            guard learnedID != nil else { return [] }
+            guard learned != nil else { return Page() }
+            if let learnedID, let row = recent[learnedID] { return Page(items: [row]) }
         }
+        let rawAnchor = anchor.flatMap { Self.emailID(from: $0, namespace: account.namespace) }
+        if anchor != nil && (rawAnchor == nil || text.count < 2) { throw CancellationError() }
+        let cached = recent
+        return try await withSession(namespace: account.namespace) { current in
+            try await current.fetch(limit: Self.searchLimit, cached: cached, query: text,
+                                    fullText: fullText, learned: learned, anchor: rawAnchor)
+        }
+    }
+
+    func preview(_ id: String, expectedNamespace: String) async throws -> String {
+        guard let email = Self.emailID(from: id, namespace: expectedNamespace) else { throw CancellationError() }
+        do {
+            return try await withSession(namespace: expectedNamespace) { try await $0.preview(email) }
+        } catch Failure.missing {
+            if recent.removeValue(forKey: id) != nil, let session {
+                cache(Array(recent.values), for: session.credentials)
+            }
+            throw Failure.missing
+        }
+    }
+
+    private func withSession<T: Sendable>(namespace: String,
+        _ read: @Sendable (Session) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        guard !denied else { throw Failure.unauthorized }
         try checkRate()
+        let currentRevision = revision
         do {
             let current: Session
             if let session { current = session }
             else {
-                guard let saved = try stored() else { return [] }
+                guard let saved = try stored(), saved.namespace == namespace else { throw CancellationError() }
                 current = try await discover(saved.token)
                 guard revision == currentRevision else { throw CancellationError() }
                 guard current.credentials.account == saved.account else { throw Failure.unauthorized }
                 session = current
             }
-            if let expectedNamespace, current.credentials.namespace != expectedNamespace {
-                throw CancellationError()
-            }
-            let learned = learnedID.flatMap { Self.emailID(from: $0, namespace: current.credentials.namespace) }
-            let items = try await current.fetch(limit: Self.searchLimit, cached: recent,
-                                                query: text, fullText: fullText, learned: learned)
+            guard current.credentials.namespace == namespace else { throw CancellationError() }
+            let result = try await read(current)
             try Task.checkCancellation()
             guard currentRevision == revision else { throw CancellationError() }
-            return items
+            return result
         } catch {
             guard currentRevision == revision else { throw CancellationError() }
             handle(error)
@@ -309,7 +411,8 @@ actor FastmailSource {
         /// immutable headers. Remote typed searches use a JMAP result reference
         /// so the server evaluates query + header lookup in one round trip.
         func fetch(limit: Int, cached: [String: SearchItem], query: String? = nil,
-                   fullText: Bool = false, learned: String? = nil) async throws -> [SearchItem] {
+                   fullText: Bool = false, learned: String? = nil, anchor: String? = nil) async throws -> Page {
+            var nextAnchor: String?
             let namespace = prefix
             var ids: [String] = []
             var found = cached
@@ -320,6 +423,11 @@ actor FastmailSource {
                     "sort": [["property": "receivedAt", "isAscending": false] as [String: Any]]
                 ]
                 if let query { args["filter"] = [(fullText ? "text" : "subject"): query] }
+                if let anchor {
+                    // Relative paging stays stable when new mail arrives.
+                    args["anchor"] = anchor
+                    args["anchorOffset"] = 1
+                }
                 var calls: [[Any]] = [["Email/query", args, "q"]]
                 if query != nil {
                     let ref = ["resultOf": "q", "name": "Email/query", "path": "/ids"]
@@ -331,7 +439,12 @@ actor FastmailSource {
                 else { throw Failure.invalidResponse }
                 ids = ordered
                 if query != nil {
+                    if let anchor, ids.contains(anchor) { throw Failure.moved }
                     try add(results[1], requested: ids, prefix: namespace, to: &found)
+                    let pageSize = results[0]["limit"] as? Int ?? count
+                    if ids.count == pageSize, let last = ids.last {
+                        nextAnchor = namespace + last
+                    }
                 }
             }
 
@@ -342,7 +455,58 @@ actor FastmailSource {
                 let result = try await run([get("ids", chunk)])
                 try add(result[0], requested: chunk, prefix: namespace, to: &found)
             }
-            return ids.compactMap { found[namespace + $0] }
+            return Page(items: ids.compactMap { found[namespace + $0] }, nextAnchor: nextAnchor)
+        }
+
+        // Only an explicit Quick Look requests body values. No attachments,
+        // HTML rendering, remote images, read receipts or flag changes.
+        func preview(_ id: String) async throws -> String {
+            let maximum = 65_536
+            let args: [String: Any] = [
+                "accountId": credentials.account, "ids": [id],
+                "properties": ["id", "from", "to", "textBody", "bodyValues", "preview", "attachments"],
+                "bodyProperties": ["partId", "type", "name", "disposition"],
+                "fetchTextBodyValues": true, "maxBodyValueBytes": maximum
+            ]
+            let fields = try await run([["Email/get", args, "g"]])[0]
+            guard let messages = fields["list"] as? [[String: Any]] else { throw Failure.invalidResponse }
+            if messages.isEmpty, fields["notFound"] as? [String] == [id] { throw Failure.missing }
+            guard messages.count == 1, let message = messages.first, message["id"] as? String == id,
+                  (fields["notFound"] as? [String] ?? []).isEmpty else { throw Failure.invalidResponse }
+            var header = [String]()
+            for (key, label) in [("from", "From"), ("to", "To")] {
+                let people = message[key] as? [[String: Any]] ?? []
+                let addresses = people.prefix(12).map { clean($0["email"], limit: 320) }.filter { !$0.isEmpty }
+                if !addresses.isEmpty { header.append(label + ": " + addresses.joined(separator: ", ")) }
+            }
+            let values = message["bodyValues"] as? [String: [String: Any]] ?? [:]
+            let parts = message["textBody"] as? [[String: Any]] ?? []
+            var body = ""
+            var truncated = false
+            for part in parts {
+                guard (part["type"] as? String)?.lowercased() == "text/plain",
+                      (part["disposition"] as? String)?.lowercased() != "attachment",
+                      let partID = part["partId"] as? String, let value = values[partID],
+                      let text = value["value"] as? String, !text.isEmpty else { continue }
+                if !body.isEmpty { body += "\n\n" }
+                body += text
+                if value["isTruncated"] as? Bool == true { truncated = true }
+                if body.utf8.count > maximum {
+                    body = String(decoding: body.utf8.prefix(maximum), as: UTF8.self)
+                    truncated = true
+                    break
+                }
+            }
+            body = body.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if body.isEmpty {
+                body = clean(message["preview"], limit: 2048)
+                truncated = true
+            }
+            if truncated { body += "\n\nOpen in Fastmail to view the full message." }
+            let attachments = message["attachments"] as? [[String: Any]] ?? []
+            let names = attachments.prefix(12).map { clean($0["name"], limit: 256) }.filter { !$0.isEmpty }
+            let files = names.isEmpty ? "" : "Attachments: " + names.joined(separator: ", ")
+            return [header.joined(separator: "\n"), body, files].filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
 
         private func get(_ key: String, _ value: Any) -> [Any] {
@@ -364,6 +528,7 @@ actor FastmailSource {
                 if reply[0] as? String == "error" {
                     switch fields["type"] as? String {
                     case "forbidden", "accountNotFound": throw Failure.unauthorized
+                    case "anchorNotFound": throw Failure.moved
                     case "rateLimit", "tooManyRequests": throw Failure.rateLimited
                     case "serverUnavailable", "serverFail": throw Failure.unavailable
                     default: throw Failure.invalidResponse

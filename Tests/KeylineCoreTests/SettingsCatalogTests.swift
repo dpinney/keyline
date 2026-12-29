@@ -2,45 +2,40 @@ import XCTest
 @testable import KeylineCore
 
 final class SettingsCatalogTests: XCTestCase {
-    func testCloudAccountsAreSeparateFromLocalSourcesAndPreferences() {
-        XCTAssertEqual(SettingsGroup.allCases.map(\.title), ["Cloud", "Local", "Keyline"])
+    func testCloudSourcesAndPreferencesStaySeparateFromLiveMacReaders() {
         XCTAssertEqual(SettingsGroup.cloud.panes, [.files, .mail, .personal, .drive])
+        XCTAssertEqual(SettingsGroup.cloud.filters, [.files, .drive, .calendar, .contacts, .mail, .reminders])
         #if os(macOS)
-        XCTAssertEqual(SettingsGroup.local.panes, [.device, .safari, .apps, .shortcuts])
+        XCTAssertEqual(SettingsGroup.visible.map(\.title), ["Cloud", "Local", "Keyline"])
+        XCTAssertEqual(SettingsGroup.local.panes, [.device])
+        XCTAssertEqual(SettingsGroup.local.filters, [.bookmark, .safari, .apps, .shortcuts])
         XCTAssertEqual(SettingsGroup.preferences.panes, [.sync, .general, .updates])
         #else
-        XCTAssertEqual(SettingsGroup.local.panes, [.safari, .apps, .shortcuts])
+        XCTAssertEqual(SettingsGroup.visible.map(\.title), ["Cloud", "Keyline"])
+        XCTAssertTrue(SettingsGroup.local.panes.isEmpty)
+        XCTAssertTrue(SettingsGroup.local.filters.isEmpty)
         XCTAssertEqual(SettingsGroup.preferences.panes, [.sync, .general])
         #endif
-        let pages = SettingsGroup.allCases.flatMap(\.panes)
+        let pages = SettingsGroup.visible.flatMap(\.panes)
         XCTAssertEqual(pages.count, Set(pages).count)
         XCTAssertEqual(Set(pages), Set(SettingsPane.allCases))
         XCTAssertEqual(Set(pages.map(\.title)).count, pages.count)
+        XCTAssertTrue(Set(pages.map(\.rawValue)).isDisjoint(with: ["apps", "safari", "shortcuts"]))
     }
 
-    func testEveryFilterAppearsOnceInItsSettingsGroup() throws {
-        let filters = SettingsGroup.allCases.flatMap(\.filters)
-        XCTAssertEqual(Set(filters), Set(SearchSource.allCases).subtracting([.sample]))
+    func testFiltersOnlyLinkToVisibleSettings() throws {
+        let filters = SettingsGroup.visible.flatMap(\.filters)
         XCTAssertEqual(filters.count, Set(filters).count)
-        XCTAssertEqual(SettingsGroup.cloud.filters, [.files, .drive, .calendar, .contacts, .mail, .reminders])
-        XCTAssertEqual(SettingsGroup.local.filters, [.bookmark, .safari, .apps, .shortcuts])
-        for group in [SettingsGroup.cloud, .local] {
+        XCTAssertNil(SettingsPane(source: nil))
+        for group in SettingsGroup.visible {
             for source in group.filters {
                 let pane = try XCTUnwrap(SettingsPane(source: source))
                 XCTAssertTrue(group.panes.contains(pane))
             }
         }
-    }
-
-    func testSourceGearLinksToTheRightSetupWithoutEnablingDeviceExtras() {
-        let expected: [SearchSource: SettingsPane] = [
-            .files: .files, .mail: .mail, .calendar: .personal, .contacts: .personal, .reminders: .personal,
-            .drive: .drive, .bookmark: .safari, .safari: .safari, .shortcuts: .shortcuts, .apps: .apps,
-            .sample: .general
-        ]
-        XCTAssertNil(SettingsPane(source: nil))
-        for source in SearchSource.allCases {
-            XCTAssertEqual(SettingsPane(source: source), expected[source])
+        for source in SearchSource.allCases where source != .sample && !filters.contains(source) {
+            XCTAssertNil(SettingsPane(source: source))
         }
+        XCTAssertEqual(SettingsPane(source: .sample), .general)
     }
 }

@@ -97,26 +97,14 @@ enum SimulatorSmoke {
     static func run(_ model: LauncherModel) async {
         do {
             try await waitUntil { SimulatorFocus.launchMilliseconds != nil }
-            // Exercise the iPhone action and both scopes without opening any shortcut.
-            let importer = AddKeylineShortcutNames()
-            importer.names = ["Quasar Planner ☀️", "Quasar Planner ☀️"]
-            _ = try await importer.perform()
-            await model.reloadShortcutNames()
-            model.source = .shortcuts
-            model.query = "qp"
-            try await waitUntil { model.selected?.title == "Quasar Planner ☀️" }
-            guard let shortcut = model.selected, shortcut.url?.host == "run-shortcut",
-                  model.results.count == 1,
-                  let added = model.shortcutCatalog.saved.first(where: { $0.name == shortcut.title }) else {
-                throw Failure(message: "Shortcut import")
+            guard model.liveFilters.isEmpty, !SettingsGroup.visible.contains(.local) else {
+                throw Failure(message: "Unavailable local readers were offered on iPhone")
             }
-            model.source = nil
-            model.query = "quasar"
-            guard model.results.contains(shortcut) else { throw Failure(message: "Shortcut in All") }
-            await model.forgetShortcut(added.id)
+            model.query = "compose email"
+            guard !model.results.contains(where: { $0.source == .apps || $0.source == .shortcuts }) else {
+                throw Failure(message: "A preset launcher was still searchable")
+            }
             model.reset()
-
-            try await verifySafariBookmarks(model)
             try await verifyDevicePairing(model)
             try await verifyMailRemoval(model)
 
@@ -130,6 +118,7 @@ enum SimulatorSmoke {
             await model.addFolder(root)
             if let error = model.actionError ?? model.folderWarning { throw Failure(message: error) }
             model.source = .files
+            try await model.verifyFileChanges(in: root)
             let listTime = try await model.measureEdits(["a", "as", "ast", "aste", "aster", "a", "ar"])
             model.query = "quartzindigo"
             guard model.results.isEmpty else { throw Failure(message: "Title mode searched a body") }
@@ -197,7 +186,6 @@ enum SimulatorSmoke {
             }
             for query in ["a", "ar", "aste", "a", "ar"] { model.query = query }
             guard model.selected?.id == row.id else { throw Failure(message: "Rapid typing changed winner") }
-            guard await model.addShortcutNames("1THT") == 1 else { throw Failure(message: "1THT setup") }
             // Use the real action selection path. The callback stops before
             // leaving the test app for an external document handler.
             guard model.beginSend(row) else { throw Failure(message: "File actions") }
@@ -212,14 +200,13 @@ enum SimulatorSmoke {
             guard opened == row, model.query == "ar", model.selected == row, model.isGlobalSearch else {
                 throw Failure(message: "Open targeted a different result")
             }
-            // Check the real Send To menu without running the user's shortcut.
+            // An absent local automation must not be offered as a destination.
             guard model.beginSend() else { throw Failure(message: "Send To unavailable") }
             model.editorText = "1tht"
             try await waitUntil { !model.navigationLoading }
-            guard model.query == "1tht" else { throw Failure(message: "Tab swallowed early typing") }
-            guard model.sendTitle == row.title, model.selected?.id == "send:1tht",
+            guard model.query == "1tht", !model.results.contains(where: { $0.id == "send:1tht" }),
                   model.cancelSend(), model.query == "ar", model.selected?.id == row.id else {
-                throw Failure(message: "1THT selection or cancellation")
+                throw Failure(message: "Uninstalled automation or cancellation")
             }
             model.query = "planning"
             guard model.enterFolder() else { throw Failure(message: "Could not browse") }
@@ -317,109 +304,53 @@ enum SimulatorSmoke {
         let key = try SyncFolder.makeKey()
         let storage = try SyncFolder.ephemeral(url: root, key: key, cacheDirectory: root.appendingPathComponent("Cache"))
         let desktop = DeviceExchange(folder: storage, mac: true)
-        let bookmarks = try SafariBookmarkSource.items([
-            .init(title: "Boston Atlas", url: "https://atlas.example/map", folders: ["Favorites"])
-        ])
-        let offer = DeviceOffer(revision: 1, bookmarks: bookmarks, history: [],
-                                shortcuts: [.init(id: UUID(), name: "Harbor Planner", tabInput: ShortcutInput.text.rawValue)])
+        let username = "paired@example.invalid"
+        let header = IMAPHeader(Data("Subject: Boston Atlas\r\n\r\n".utf8))
+        let item = header.searchItem(accountID: MailSource.accountID(for: username), uidValidity: 9, uid: 7)
+        await model.applyMail(MailSnapshot(username: username, items: [item], updatedAt: Date(), credentialsPersisted: false))
         var learning = SearchUsage()
-        learning.setPreferred(bookmarks[0], for: "geog")
-        learning.setFavorite(true, for: bookmarks[0])
-        let published = await desktop.refresh(offer: offer, options: .init(), usage: learning, sources: [.drive, .people])
-        guard published.notice == nil else { throw Failure(message: "Publishing shared index") }
-        try await desktop.sendHandoff(bookmarks[0], options: .init())
+        learning.setPreferred(item, for: "geog")
+        learning.setFavorite(true, for: item)
+        let published = await desktop.refresh(options: .init(), usage: learning, sources: [.mail, .people])
+        guard published.notice == nil else { throw Failure(message: "Publishing preferences") }
+        try await desktop.sendHandoff(item, options: .init())
         await model.pairDevices(folder: root, code: key)
-        guard model.pairing.peerSources == [.drive, .people], model.pairing.bookmarks == 1, model.pairing.shortcuts == 1,
+        guard model.pairing.peerSources == [.mail, .people],
               let restored = try SyncFolder.restore(), try restored.readCache("index") != nil
         else { throw Failure(message: model.pairing.notice ?? "Pairing device") }
-        try await waitUntil { model.incomingItem?.id == bookmarks[0].id }
-        guard model.isFavorite(bookmarks[0]) else { throw Failure(message: "Shared favorite") }
+        try await waitUntil { model.incomingItem?.id == item.id }
+        guard model.isFavorite(item) else { throw Failure(message: "Shared favorite") }
         model.revealHandoff()
-        guard model.incomingItem == nil, model.selected?.id == bookmarks[0].id,
-              model.source == .bookmark, model.query == bookmarks[0].title else {
+        guard model.incomingItem == nil, model.selected?.id == item.id,
+              model.source == .mail, model.query == item.title else {
             throw Failure(message: "Receiving a handoff")
         }
         model.reset()
         model.query = "geog"
-        guard model.selected?.id == bookmarks[0].id else { throw Failure(message: "Shared abbreviation") }
-        guard model.beginSend() else { throw Failure(message: "Bookmark destinations") }
+        guard model.selected?.id == item.id else { throw Failure(message: "Shared abbreviation") }
+        guard model.beginSend() else { throw Failure(message: "Mail destinations") }
         try await waitUntil { !model.navigationLoading }
-        model.query = "harbor"
-        guard model.selected?.title == "Harbor Planner" else { throw Failure(message: "Direct Shortcut destination") }
-        model.query = "shortcuts"
-        guard let group = model.selected, group.id == "send:shortcuts", model.advanceDestination(group) else {
-            throw Failure(message: "Nested Shortcuts")
-        }
-        model.editorText = "hp"
-        try await waitUntil { !model.navigationLoading }
-        guard let shortcut = model.selected, shortcut.title == "Harbor Planner", model.hasNextStep(shortcut),
-              model.advanceDestination(shortcut) else { throw Failure(message: "Shortcut input formats") }
-        model.editorText = "link only"
-        try await waitUntil { !model.navigationLoading }
-        guard model.selected?.id == "send:link", model.goBack(), model.query == "hp",
-              model.selected == shortcut, model.goBack(), model.query == "shortcuts",
-              model.selected == group else { throw Failure(message: "Nested destination state") }
         model.query = "continue"
         guard let target = model.selected, target.id == "send:peer", model.activateNavigationItem(target)
         else { throw Failure(message: "Continue on Mac") }
         try await waitUntil { !model.navigationLoading }
-        guard model.query == "geog", model.selected?.id == bookmarks[0].id,
+        guard model.query == "geog", model.selected?.id == item.id,
               model.actionError == nil else { throw Failure(message: "Restoring the source after a handoff") }
-        model.prefer(bookmarks[0], abbreviation: "myatlas")
+        model.prefer(item, abbreviation: "myatlas")
         await model.refreshPairing(immediate: true)
         try await waitUntil { !model.pairing.busy }
-        let synced = await desktop.refresh(offer: offer, options: .init(), usage: learning, sources: [.drive, .people])
-        let desktopIndex = SearchIndex(items: bookmarks)
-        guard synced.handoff?.resolve(in: desktopIndex, options: .init())?.id == bookmarks[0].id,
-              synced.learning?.preferredID(for: "myatlas") == bookmarks[0].id else {
+        let synced = await desktop.refresh(options: .init(), usage: learning, sources: [.mail, .people])
+        let desktopIndex = SearchIndex(items: [item])
+        guard synced.handoff?.resolve(in: desktopIndex, options: .init())?.id == item.id,
+              synced.learning?.preferredID(for: "myatlas") == item.id else {
             throw Failure(message: "Publishing iPhone abbreviation")
         }
-        model.source = .shortcuts
-        model.query = "harbor"
-        guard model.selected?.shortcutName == "Harbor Planner" else { throw Failure(message: "Shared shortcut") }
         await model.disconnectPairing()
         guard !model.pairing.connected else { throw Failure(message: model.pairing.notice ?? "Pairing remained active") }
-        guard model.results.isEmpty else { throw Failure(message: "Stale shared results") }
         guard try SyncFolder.restore() == nil else { throw Failure(message: "Removing pairing from Keychain") }
-        guard try restored.readCache("index") == nil else { throw Failure(message: "Clearing shared index") }
+        guard try restored.readCache("index") == nil else { throw Failure(message: "Clearing shared preferences") }
+        await model.applyMail(nil)
         model.reset()
-    }
-
-    private static func verifySafariBookmarks(_ model: LauncherModel) async throws {
-        guard model.bookmarkCount == 0 else { throw Failure(message: "Expected a clean bookmark index") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).html")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let html = """
-            <!DOCTYPE NETSCAPE-Bookmark-file-1>
-            <DL><p><DT><H3>Favorites</H3><DL><p>
-            <DT><A HREF="https://sundial.example/plan">Meridian Forecast</A>
-            </DL><p></DL><p>
-            """
-        try Data(html.utf8).write(to: file)
-        await model.importSafariBookmarks(file)
-        model.source = .bookmark
-        model.query = "mf"
-        let item = model.selected
-        let indexed = model.bookmarkCount == 1 && item?.source == .bookmark &&
-            item?.title == "Meridian Forecast" && item?.url?.absoluteString == "https://sundial.example/plan"
-        model.source = nil
-        model.query = "meridian"
-        let inAll = model.selected == item
-        model.source = .safari
-        let separateFromHistory = model.results.isEmpty
-        model.source = .bookmark
-        model.query = "sundial"
-        let titlesOnly = model.results.isEmpty
-        model.toggleFullText()
-        let urlMatch = model.selected == item
-        model.toggleFullText()
-        model.query = "meridian"
-        await model.clearSafariBookmarks()
-        let cleared = model.bookmarkCount == 0 && model.results.isEmpty
-        model.reset()
-        guard indexed, inAll, separateFromHistory else { throw Failure(message: "Safari bookmark filters") }
-        guard titlesOnly, urlMatch else { throw Failure(message: "Safari bookmark search modes") }
-        guard cleared else { throw Failure(message: "Clearing Safari bookmarks") }
     }
 
     private static func verifyMailRemoval(_ model: LauncherModel) async throws {
@@ -511,6 +442,64 @@ enum SimulatorSmoke {
     }
 }
 
+/// A two-row page makes the archive boundary easy to exercise in XCTest.
+/// Only this simulator's service receives the transport and in-memory store.
+enum SimulatorFastmail {
+    private struct Store: FastmailSource.TokenStore {
+        func read() throws -> Data? {
+            Data(#"{"account":"demo","username":"launcher@example.invalid","token":"fixture-read-only-123"}"#.utf8)
+        }
+        func write(_ data: Data) throws { throw FastmailSource.Failure.keychain }
+        func delete() throws { throw FastmailSource.Failure.keychain }
+    }
+
+    static func source() -> FastmailSource? {
+        guard ProcessInfo.processInfo.environment["KEYLINE_UI_FASTMAIL"] == "archive" else { return nil }
+        return FastmailSource(store: Store()) { request in
+            (200, try response(request))
+        }
+    }
+
+    private static func response(_ request: URLRequest) throws -> Data {
+        if request.url?.path == "/jmap/session" {
+            return Data(#"{"primaryAccounts":{"urn:ietf:params:jmap:mail":"demo"},"username":"launcher@example.invalid","apiUrl":"https://api.fastmail.com/jmap/api","capabilities":{"urn:ietf:params:jmap:core":{"maxObjectsInGet":2}}}"#.utf8)
+        }
+        guard let bytes = request.httpBody,
+              let packet = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+              let calls = packet["methodCalls"] as? [[Any]] else { throw FastmailSource.Failure.invalidResponse }
+        var replies = [[Any]]()
+        var ids = [String]()
+        let names = ["recent": "Juniper", "second": "Juniper Schedule", "older": "Juniper Archive"]
+        for call in calls {
+            guard call.count == 3, let args = call[1] as? [String: Any] else { throw FastmailSource.Failure.invalidResponse }
+            var fields: [String: Any] = ["accountId": "demo"]
+            switch call[0] as? String {
+            case "Email/query":
+                if let filter = args["filter"] as? [String: String] {
+                    if filter["subject"]?.lowercased() == "juniper" {
+                        ids = args["anchor"] as? String == "second" ? ["older"] : ["recent", "second"]
+                    }
+                } else { ids = ["recent"] }
+                fields["ids"] = ids
+            case "Email/get":
+                let requested = args["ids"] as? [String] ?? ids
+                fields["list"] = requested.map { id -> [String: Any] in
+                    var item: [String: Any] = ["id": id, "subject": names[id] ?? "",
+                        "receivedAt": "2026-01-02T14:04:00Z", "from": [["name": "Morgan", "email": "team@example.invalid"]]]
+                    if id == "older", args["fetchTextBodyValues"] as? Bool == true {
+                        item["textBody"] = [["partId": "part", "type": "text/plain"]]
+                        item["bodyValues"] = ["part": ["value": "The field notes are ready for review."]]
+                    }
+                    return item
+                }
+            default: throw FastmailSource.Failure.invalidResponse
+            }
+            replies.append([call[0], fields, call[2]])
+        }
+        return try JSONSerialization.data(withJSONObject: ["methodResponses": replies])
+    }
+}
+
 /// Only intercept the dedicated test session. Reject unexpected requests
 /// instead of sending anything to Google. The real sync and disk cache run.
 final class SimulatorDrive: URLProtocol, @unchecked Sendable {
@@ -585,6 +574,9 @@ final class SimulatorDrive: URLProtocol, @unchecked Sendable {
         case "/drive/v3/files/root": return #"{"id":"root"}"#
         case "/drive/v3/changes/startPageToken": return #"{"startPageToken":"initial"}"#
         case "/drive/v3/files":
+            if Self.scenario == "online", value("q")?.contains("name contains 'juniper'") == true {
+                return #"{"files":[\#(file),{"id":"new","name":"Juniper Roadmap","mimeType":"application/pdf","driveId":"team"}]}"#
+            }
             guard value("q") == "trashed = false" || value("q") == "trashed = false and fullText contains 'nebulamint'" else {
                 return #"{"files":[]}"#
             }

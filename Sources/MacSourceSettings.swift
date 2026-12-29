@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// All optional local indexes are controlled here. Turning off the master
-/// switch keeps each provider's preferences, grants and manual imports.
+/// switch hides all of them while retaining the user's preferences.
 struct MacSourceSettings: View {
     @ObservedObject var model: LauncherModel
     let addFolder: () -> Void
@@ -45,7 +45,7 @@ struct MacSourceSettings: View {
 
     @ViewBuilder
     private var automaticShortcuts: some View {
-        Toggle("Index my shortcuts", isOn: Binding(
+        Toggle("Search my Shortcuts library", isOn: Binding(
             get: { model.shortcutCatalog.automatic },
             set: { value in Task { await model.setShortcutIndexing(value) } }
         ))
@@ -97,8 +97,6 @@ private struct LiveSafariSettings: View {
                    let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                     Link("Open Full Disk Access settings", destination: url)
                 }
-                Text("To use an export, turn this off and open Safari Imports.")
-                    .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Label("\(model.bookmarkCount.formatted()) indexed", systemImage: "bookmark.fill")
                 Text("Keyline checks Safari for changes when you open the launcher and every 15 seconds while active.")

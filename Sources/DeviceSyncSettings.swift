@@ -12,9 +12,6 @@ struct DeviceSyncStatus {
     var busy = false
     var lastSync: Date?
     var indexDate: Date?
-    var bookmarks = 0
-    var history = 0
-    var shortcuts = 0
     var macLearning: Bool?
     var peerSources: Set<SharedSource>?
     var notice: String?
@@ -63,7 +60,7 @@ struct DeviceSyncSettings: View {
                     LabeledContent("Last check", value: sync.formatted(date: .abbreviated, time: .shortened))
                 }
                 if let date = status.indexDate {
-                    LabeledContent("Mac index updated") {
+                    LabeledContent("Mac last synced") {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
@@ -120,41 +117,6 @@ struct DeviceSyncSettings: View {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             copied = false
         }
-
-        #if os(macOS)
-        Section {
-            Toggle("Safari bookmarks (\(model.bookmarkCount))", isOn: option(\.bookmarks))
-            if model.deviceOptions.bookmarks, let issue = model.bookmarkIssue {
-                Text(issue.localizedDescription).foregroundStyle(.secondary).font(.footnote)
-            }
-            Toggle("Safari history (\(model.safariCount))", isOn: option(\.history))
-            if model.deviceOptions.history, let issue = model.safariLiveMessage {
-                Text(issue).foregroundStyle(.secondary).font(.footnote)
-            }
-            Toggle("Shortcuts (\(model.activeShortcuts.entries.count))", isOn: option(\.shortcuts))
-            if status.connected, (model.deviceOptions.bookmarks && model.bookmarkCount == 0) ||
-                (model.deviceOptions.history && model.safariCount == 0) {
-                HStack {
-                    Button("Safari Imports") { show(.safari) }
-                    Button("Mac-Only Sources") { show(.device) }
-                }
-                Text("Import a copy of your Safari data or set up live search on this Mac.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-        } header: {
-            Text(status.connected ? "Send to iPhone" : "Send to iPhone after pairing")
-        } footer: {
-            Text("Keyline sends indexed pages, Shortcut names and Tab input types. Install the same Shortcuts on your phone.")
-        }
-        #else
-        if status.indexDate != nil {
-            Section("From your Mac") {
-                LabeledContent("Safari bookmarks", value: status.bookmarks.formatted())
-                LabeledContent("Safari history", value: status.history.formatted())
-                LabeledContent("Shortcut names", value: status.shortcuts.formatted())
-            }
-        }
-        #endif
 
         Section {
             if status.connected, model.deviceOptions.learning, let peer = status.peerSources {

@@ -7,34 +7,24 @@ final class SharedSearchTests: XCTestCase {
         SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
     }
 
-    func testOnlineFallbackOnlyQueriesTheSelectedProvider() {
-        let cached = item("drive:a", "Annual Büdget")
-        func lookup(_ source: SearchSource?, results: [SearchItem] = [], incomplete: Bool = false,
-                    fullText: Bool = false) -> OnlineLookup {
-            OnlineLookup(source: source, fullText: fullText, query: "budget", incompleteDrive: incomplete,
-                         results: results)
-        }
+    func testSelectedProviderAlwaysChecksForNewerMatches() {
         for source in SearchSource.allCases.map(Optional.some) + [nil] {
-            XCTAssertEqual(lookup(source, incomplete: true).drive, source == .drive)
-            XCTAssertEqual(lookup(source, incomplete: true).mail, source == .mail)
-            XCTAssertEqual(lookup(source, incomplete: true).fastmail, source == .mail)
-            XCTAssertEqual(lookup(source, fullText: true).drive, source == nil || source == .drive)
-            XCTAssertEqual(lookup(source, fullText: true).mail, source == nil || source == .mail)
-            XCTAssertEqual(lookup(source, fullText: true).fastmail, source == nil || source == .mail)
+            for fullText in [true, false] {
+                let lookup = OnlineLookup(source: source, fullText: fullText, query: "budget")
+                XCTAssertEqual(lookup.drive, source == .drive || (source == nil && fullText))
+                XCTAssertEqual(lookup.mail, source == .mail || (source == nil && fullText))
+                XCTAssertEqual(lookup.fastmail, lookup.mail)
+            }
         }
-        XCTAssertTrue(lookup(.drive).drive)
-        XCTAssertTrue(lookup(.drive, results: [item("local", "Budget", .files)]).drive)
-        XCTAssertTrue(lookup(.drive, results: [item("drive:b", "Budjet")]).drive)
-        XCTAssertTrue(lookup(.drive, results: [cached], incomplete: true).drive)
-        XCTAssertFalse(lookup(.drive, results: [cached]).drive)
-        XCTAssertTrue(lookup(.mail, results: [item("mail:a", "Budget", .mail)]).mail)
     }
 
     func testAutomaticPermissionIsLocalToOneAccountAndRevocable() throws {
         let suite = "Keyline.test.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["drive": "one"], forKey: "searchAll.onlineAccounts")
         var settings = OnlineSearchPermissions(defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: "searchAll.onlineAccounts"))
         for provider in OnlineAccount.allCases {
             XCTAssertFalse(settings.allows(provider, owner: "one"))
             settings.set(provider, owner: "one", defaults: defaults)
@@ -54,29 +44,16 @@ final class SharedSearchTests: XCTestCase {
 
     func testAutomaticSearchStaysInAllAndChecksEachAccountSeparately() {
         let all = Set(OnlineAccount.allCases)
-        func lookup(_ allowed: Set<OnlineAccount>, _ hits: [SearchItem] = [], incomplete: Bool = false,
-                    query: String = "Budget", source: SearchSource? = nil) -> OnlineLookup {
-            OnlineLookup(source: source, fullText: false, query: query, incompleteDrive: incomplete,
-                         results: hits, automatic: allowed)
+        func lookup(_ allowed: Set<OnlineAccount>, query: String = "Budget", source: SearchSource? = nil) -> OnlineLookup {
+            OnlineLookup(source: source, fullText: false, query: query, automatic: allowed)
         }
-        let drive = item("drive:me:1", "Annual Büdget")
-        let inbox = item("mail:me:1", "BUDGET", .mail)
-        let fastmail = item("fastmail:me:2", "budget", .mail)
-        let unrelated = [item("local", "Budget", .files), item("mail:me:3", "Re: Budget", .mail),
-                         item("drive:me:4", "Budjet"), item("mail:local:23", "Budget", .mail)]
-        XCTAssertTrue(lookup([.drive], unrelated).drive)
-        XCTAssertFalse(lookup([.drive], unrelated).mail)
-        XCTAssertFalse(lookup([.drive], unrelated).fastmail)
-        XCTAssertTrue(lookup(all, unrelated).mail)
-        XCTAssertTrue(lookup(all, unrelated).fastmail)
-        XCTAssertTrue(lookup(all, [drive], incomplete: true).drive)
-        XCTAssertFalse(lookup(all, [drive]).drive)
-        XCTAssertFalse(lookup(all, [inbox]).mail)
-        XCTAssertTrue(lookup(all, [inbox]).fastmail)
-        XCTAssertTrue(lookup(all, [fastmail]).mail)
-        XCTAssertFalse(lookup(all, [fastmail]).fastmail)
+        for allowed: Set<OnlineAccount> in [[], [.drive], [.fastmail], [.iCloudMail], all] {
+            XCTAssertEqual(lookup(allowed).drive, allowed.contains(.drive))
+            XCTAssertEqual(lookup(allowed).mail, allowed.contains(.iCloudMail))
+            XCTAssertEqual(lookup(allowed).fastmail, allowed.contains(.fastmail))
+        }
         for text in ["", "   ", " a ", "ab\ncd", "x\u{0}y", String(repeating: "é", count: 257)] {
-            XCTAssertEqual(lookup(all, incomplete: true, query: text), lookup([], query: text))
+            XCTAssertEqual(lookup(all, query: text), lookup([], query: text))
         }
         for source in SearchSource.allCases {
             XCTAssertEqual(lookup(all, source: source), lookup([], source: source))
@@ -165,16 +142,16 @@ final class SharedSearchTests: XCTestCase {
     }
 
     @MainActor
-    func testSharedLauncherCatalogAndPrivatePairingChanges() async throws {
-        let common = await ApplicationSource.items(custom: [])
-        XCTAssertEqual(common.map(\.title), ["Maps", "Shortcuts", "Compose Email", "Compose Message"])
-        var a = SearchUsage()
-        let b = a
-        a.setFavorite(true, for: common[0])
-        XCTAssertTrue(a.hasSameRecords(as: b))
-        XCTAssertFalse(a.hasSamePairedRecords(as: b))
-        XCTAssertTrue(a.forCloudSync().hasSamePairedRecords(as: b))
-        XCTAssertTrue(a.pairedLearning { _ in false }.hasSamePairedRecords(as: b))
+    func testNoPretendAppsOrCopiedSourcesInSharedSearch() async throws {
+        let common = await ApplicationSource.items()
+        XCTAssertTrue(common.isEmpty)
+        #if !os(macOS)
+        let legacyOptIn = await ApplicationSource.items(platformExtras: true)
+        XCTAssertTrue(legacyOptIn.isEmpty)
+        #endif
+        for id in ["app:com.apple.maps", "app:compose-email", "app:link:id", "shortcut:id", "safari:id", "bookmark:id"] {
+            XCTAssertFalse(SearchUsage.portable(id))
+        }
     }
 
     func testCorrectingTheFirstOpenDoesNotOverrideExplicitChoices() {

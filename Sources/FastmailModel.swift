@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keep searchable headers in memory. Only the small status value drives SwiftUI.
+/// Keep the searchable index out of SwiftUI. Publish only the small status value.
 @MainActor
 final class FastmailModel {
     struct Status {
@@ -13,16 +13,55 @@ final class FastmailModel {
         var searchMessage: String?
     }
 
+    #if DEBUG && targetEnvironment(simulator) && os(iOS)
+    let service = SimulatorFastmail.source() ?? FastmailSource()
+    #else
     let service = FastmailSource()
+    #endif
     var checkedAt: ContinuousClock.Instant?
     var task: Task<Void, Never>?
     var needsToken = false
-    var matches: [SearchItem] = []
+    private(set) var matches: [SearchItem] = []
+    private var older: [SearchItem] = []
+    private var liveIDs = Set<String>()
+    private(set) var nextAnchor: String?
+    var expanded = false
     private var recent: [SearchItem] = []
     private var ids = Set<String>()
     private(set) var index: SearchIndex?
 
-    func contains(_ id: String) -> Bool { ids.contains(id) || matches.contains { $0.id == id } }
+    func contains(_ id: String) -> Bool { ids.contains(id) || liveIDs.contains(id) }
+
+    func resetMatches() {
+        matches = []
+        older = []
+        liveIDs = []
+        expanded = false
+        nextAnchor = nil
+    }
+
+    func accept(_ page: FastmailSource.Page, appending: Bool) {
+        if appending {
+            // Do not reorder the ranked results when the user asks for more.
+            older += page.items.filter { liveIDs.insert($0.id).inserted }
+        } else {
+            matches = page.items
+            liveIDs = Set(matches.map(\.id))
+        }
+        nextAnchor = page.nextAnchor
+    }
+
+    func expandedResults(after ranked: [SearchItem]) -> [SearchItem] {
+        let visible = Set(ranked.map(\.id))
+        return (ranked + (matches + older).filter { !visible.contains($0.id) }).uniqueMessages()
+    }
+
+    func remove(_ id: String) async -> Bool {
+        liveIDs.remove(id)
+        matches.removeAll { $0.id == id }
+        older.removeAll { $0.id == id }
+        return await replace(recent.filter { $0.id != id })
+    }
 
     func replace(_ items: [SearchItem]) async -> Bool {
         guard items != recent else { return false }
@@ -86,9 +125,13 @@ extension LauncherModel {
             // account. The service checks this namespace again before sending.
             if account.namespace != fastmail.namespace {
                 if fastmail.namespace != nil { await applyFastmail(nil) }
-                fastmail.username = account.username
-                fastmail.namespace = account.namespace
-                await updateFastmailResults(rebuildIndex: false)
+                if let saved = try await fastmailStore.service.cachedSnapshot(), saved.namespace == account.namespace {
+                    await applyFastmail(saved)
+                } else {
+                    fastmail.username = account.username
+                    fastmail.namespace = account.namespace
+                    await updateFastmailResults(rebuildIndex: false)
+                }
             }
             let snapshot = try await fastmailStore.service.refresh()
             await applyFastmail(snapshot)
@@ -123,6 +166,7 @@ extension LauncherModel {
     private func fastmailFailure(_ error: Error) async {
         fastmail.message = error.localizedDescription
         guard (error as? FastmailSource.Failure) == .unauthorized else { return }
+        forgetAutomaticSearch(.fastmail)
         fastmailStore.needsToken = true
         cancelFastmailSearch()
         let changed = await fastmailStore.replace([])
@@ -130,10 +174,34 @@ extension LauncherModel {
         await updateFastmailResults(rebuildIndex: changed)
     }
 
+    func fastmailPreview(_ item: SearchItem) async throws -> String {
+        guard let namespace = fastmail.namespace, canResolveFastmail(item.id) else { throw CancellationError() }
+        do {
+            let text = try await fastmailStore.service.preview(item.id, expectedNamespace: namespace)
+            guard fastmail.namespace == namespace, canResolveFastmail(item.id) else { throw CancellationError() }
+            return text
+        } catch let failure as FastmailSource.Failure {
+            guard fastmail.namespace == namespace else { throw CancellationError() }
+            switch failure {
+            case .unauthorized:
+                await fastmailFailure(failure)
+                throw failure
+            case .missing:
+                let changed = await fastmailStore.remove(item.id)
+                if changed { fastmail.count = max(0, fastmail.count - 1) }
+                await updateFastmailResults(rebuildIndex: changed)
+                throw failure
+            case .offline, .unavailable, .rateLimited:
+                return "Showing the saved header only. " + (failure.errorDescription ?? "")
+            default: throw failure
+            }
+        }
+    }
+
     func cancelFastmailSearch() {
         fastmailStore.task?.cancel()
         fastmailStore.task = nil
-        fastmailStore.matches = []
+        fastmailStore.resetMatches()
         if fastmail.searching { fastmail.searching = false }
         if fastmail.searchMessage != nil { fastmail.searchMessage = nil }
     }
@@ -147,6 +215,33 @@ extension LauncherModel {
         guard let request = FastmailSource.searchRequest(query: query, source: source,
             fullText: fullText, learnedID: uncached, allowInAll: allowInAll) else { return }
         let delay = request.text.isEmpty ? 100 : (source == nil && !fullText ? 500 : 350)
+        requestFastmailPage(request.text, learnedID: request.learnedID, namespace: namespace,
+                            fullText: fullText, delay: delay)
+    }
+
+    var hasMoreFastmail: Bool {
+        guard isGlobalSearch, !fastmail.searching else { return false }
+        if fastmailStore.nextAnchor != nil { return true }
+        guard !fastmailStore.expanded, !fastmailStore.matches.isEmpty else { return false }
+        return fastmailStore.expandedResults(after: results).count > results.count
+    }
+
+    func moreFastmail() {
+        guard hasMoreFastmail, let namespace = fastmail.namespace, !fastmailStore.needsToken else { return }
+        if !fastmailStore.expanded {
+            let count = results.count
+            fastmailStore.expanded = true
+            rankFastmailResults()
+            if results.count > count { return }
+        }
+        guard let anchor = fastmailStore.nextAnchor else { return }
+        requestFastmailPage(query, learnedID: nil, namespace: namespace, fullText: searchesFullText,
+                            delay: 0, anchor: anchor)
+    }
+
+    private func requestFastmailPage(_ text: String, learnedID: String?, namespace: String, fullText: Bool,
+                                     delay: Int, anchor: String? = nil) {
+        fastmail.searchMessage = nil
         fastmail.searching = true
         fastmailStore.task = Task { [weak self, service = fastmailStore.service] in
             defer {
@@ -156,12 +251,12 @@ extension LauncherModel {
                 }
             }
             do {
-                try await Task.sleep(for: .milliseconds(delay))
-                let hits = try await service.search(request.text, fullText: fullText, learnedID: request.learnedID,
-                                                    expectedNamespace: namespace)
+                if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+                let page = try await service.page(text, fullText: fullText, learnedID: learnedID,
+                                                 expectedNamespace: namespace, after: anchor)
                 guard !Task.isCancelled, let self, fastmail.namespace == namespace else { return }
-                fastmailStore.matches = hits
-                if !hits.isEmpty { rankFastmailResults() }
+                fastmailStore.accept(page, appending: anchor != nil)
+                if !page.items.isEmpty { rankFastmailResults() }
             } catch is CancellationError {
                 return
             } catch {

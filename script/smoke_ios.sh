@@ -28,7 +28,7 @@ run_tests() {
         done
     else
         options+=("-skip-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
-        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFileLaunchAndColdSearchLink)
+        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \

@@ -281,7 +281,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     private static func staysOnDevice(_ id: String) -> Bool {
-        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:link:"].contains(where: id.hasPrefix)
+        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:"].contains(where: id.hasPrefix)
     }
 
     // Encrypted device pairing is separate from legacy iCloud KVS. Only
@@ -290,37 +290,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     static func portable(_ id: String) -> Bool {
         id.hasPrefix("drive:") || id.hasPrefix("fastmail:") ||
         (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
-        id.hasPrefix("reminder:server:") || id.hasPrefix("safari:") ||
-        id.hasPrefix("bookmark:") || id.hasPrefix("shortcut:") ||
-        ["app:com.apple.maps", "app:com.apple.shortcuts", "app:compose-email", "app:compose-message",
-         "app:com.google.chrome"].contains(id)
-    }
-
-    // A previously pasted shortcut name on the phone has its own UUID.
-    // Translate only at the pairing boundary so disconnecting leaves it intact.
-    func translatingShortcuts(_ aliases: [String: String]) -> Self {
-        guard !aliases.isEmpty else { return self }
-        var result = self
-        for (original, translated) in aliases where original != translated {
-            if let star = result.stars?.removeValue(forKey: original) {
-                let merged = Star.newer(star, result.stars?[translated] ?? star)
-                result.stars?[translated] = merged
-            }
-            if let recent = result.recentOpens?.removeValue(forKey: original) {
-                let merged = max(recent, result.recentOpens?[translated] ?? 0)
-                result.recentOpens?[translated] = merged
-            }
-            if let counts = result.countsByItem.removeValue(forKey: original) {
-                result.countsByItem[translated, default: [:]].merge(counts, uniquingKeysWith: max)
-            }
-        }
-        result.preferences = preferences.mapValues { pref in
-            var next = pref
-            if let alias = aliases[pref.itemID] { next.itemID = alias }
-            if let reset = pref.pairedResetID, let alias = aliases[reset] { next.pairedResetID = alias }
-            return next
-        }
-        return result
+        id.hasPrefix("reminder:server:")
     }
 
     func pairedLearning(include: (String) -> Bool) -> Self {

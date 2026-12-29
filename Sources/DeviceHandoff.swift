@@ -15,8 +15,6 @@ struct DeviceHandoff: Codable, Equatable, Sendable, Identifiable {
     static func supports(_ item: SearchItem, options: DeviceSyncOptions) -> Bool {
         switch item.source {
         case .files: return FolderCatalog.cachedLocation(item) != nil && !item.isFolder && item.desktopDrive != true
-        case .bookmark: return options.bookmarks && item.id.hasPrefix("bookmark:")
-        case .safari: return options.history && item.id.hasPrefix("safari:")
         case .drive: return item.id.hasPrefix("drive:")
         case .reminders: return item.id.hasPrefix("reminder:server:")
         case .mail: return item.id.hasPrefix("fastmail:") ||

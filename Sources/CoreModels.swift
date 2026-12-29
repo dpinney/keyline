@@ -24,7 +24,7 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .calendar: "Calendar"
         case .contacts: "Contacts"
         case .reminders: "Reminders"
-        case .apps: "Apps & Links"
+        case .apps: "Installed Apps"
         case .shortcuts: "Apple Shortcuts"
         case .mail: "Mail"
         case .safari: "Safari History"
@@ -41,10 +41,13 @@ enum OnlineAccount: String, CaseIterable, Sendable {
 /// One local opt-in per provider, bound to its opaque account identifier.
 /// Never include this preference in learning exports or device pairing.
 struct OnlineSearchPermissions: Equatable {
-    private static let key = "searchAll.onlineAccounts"
+    // The old switch only covered missing titles. Never broaden a saved
+    // permission to send additional searches without an explicit opt-in.
+    private static let key = "searchAll.onlineAccounts.v2"
     private var owners: [String: String]
 
     init(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "searchAll.onlineAccounts")
         owners = defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:]
     }
 
@@ -62,35 +65,22 @@ struct OnlineSearchPermissions: Equatable {
     }
 }
 
-/// A direct search in Drive or Mail is explicit. In All, decide separately
-/// for each account so an unrelated local hit never masks a missing title.
+/// Search the selected account or those explicitly enabled in All. A local
+/// match says nothing about newer files or other messages with that subject.
 struct OnlineLookup: Equatable {
     let drive: Bool
     let mail: Bool
     let fastmail: Bool
 
-    init(source: SearchSource?, fullText: Bool, query: String, incompleteDrive: Bool, results: [SearchItem],
-         automatic: Set<OnlineAccount> = []) {
-        if fullText {
-            drive = source == nil || source == .drive
-            mail = source == nil || source == .mail
-            fastmail = mail
-            return
-        }
+    init(source: SearchSource?, fullText: Bool, query: String, automatic: Set<OnlineAccount> = []) {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowed = source == nil && text.count >= 2 && text.utf8.count <= 512 &&
-            !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) ? automatic : []
-        drive = (source == .drive || allowed.contains(.drive)) && (incompleteDrive || !results.contains {
-            $0.source == .drive && $0.title.localizedStandardContains(text)
-        })
-        // Mail only caches recent headers. Suppress automatic traffic on an
-        // exact subject in the same account, never on a fuzzy or local match.
-        func hasSubject(_ prefix: String) -> Bool {
-            results.contains { $0.source == .mail && !$0.id.hasPrefix("mail:local:") && $0.id.hasPrefix(prefix)
-                && $0.title.localizedCaseInsensitiveCompare(text) == .orderedSame }
-        }
-        mail = source == .mail || (allowed.contains(.iCloudMail) && !hasSubject("mail:"))
-        fastmail = source == .mail || (allowed.contains(.fastmail) && !hasSubject("fastmail:"))
+        let valid = text.count >= 2 && text.utf8.count <= 512 &&
+            !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        let all = source == nil
+        let enabled = all && valid ? automatic : []
+        drive = source == .drive || (all && fullText) || enabled.contains(.drive)
+        mail = source == .mail || (all && fullText) || enabled.contains(.iCloudMail)
+        fastmail = source == .mail || (all && fullText) || enabled.contains(.fastmail)
     }
 }
 

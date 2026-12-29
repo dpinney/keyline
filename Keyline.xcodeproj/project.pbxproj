@@ -381,8 +381,8 @@
 		F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleDriveSettings.swift; sourceTree = "<group>";
 		};
-		A901013BD6144FC0913DB8B7 /* CustomSourceSettings.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSourceSettings.swift; sourceTree = "<group>";
+		A901013BD6144FC0913DB8B7 /* FolderObservation.swift */ = {
+			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderObservation.swift; sourceTree = "<group>";
 		};
 		31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSourceSettings.swift; sourceTree = "<group>";
@@ -468,8 +468,8 @@
 		DF34D914D1F04C59930E2BF4 /* GoogleDriveSettings.swift in build */ = {
 			isa = PBXBuildFile; fileRef = F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */;
 		};
-		6143DFAF32B64C689E566B2A /* CustomSourceSettings.swift in build */ = {
-			isa = PBXBuildFile; fileRef = A901013BD6144FC0913DB8B7 /* CustomSourceSettings.swift */;
+		6143DFAF32B64C689E566B2A /* FolderObservation.swift in build */ = {
+			isa = PBXBuildFile; fileRef = A901013BD6144FC0913DB8B7 /* FolderObservation.swift */;
 		};
 		617A0F3FA5834C6AA5566DD1 /* MacSourceSettings.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */;
@@ -527,7 +527,7 @@
 			    FFE188C78BEB4F618E4CC226 /* SettingsCatalog.swift */,
 			    C484485324384EFA907E4465 /* SharedSourceSettings.swift */,
 			    F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */,
-			    A901013BD6144FC0913DB8B7 /* CustomSourceSettings.swift */,
+			    A901013BD6144FC0913DB8B7 /* FolderObservation.swift */,
 			    31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */,
 			    4CC4D02798AA03AE72F49C33 /* LauncherView.swift */,
 			    25815A834BFADC60F7E7CDA0 /* MacHotKey.swift */,
@@ -610,7 +610,7 @@
 			    885672D882D946DAB52E0FCE /* SettingsCatalog.swift in build */,
 			    4F0CC3E4045243F89C824F05 /* SharedSourceSettings.swift in build */,
 			    DF34D914D1F04C59930E2BF4 /* GoogleDriveSettings.swift in build */,
-			    6143DFAF32B64C689E566B2A /* CustomSourceSettings.swift in build */,
+			    6143DFAF32B64C689E566B2A /* FolderObservation.swift in build */,
 			    617A0F3FA5834C6AA5566DD1 /* MacSourceSettings.swift in build */,
 			    ACF744879C2EF4D19C1DB430 /* LauncherView.swift in build */,
 			    8B098DF7F7063B01B3E3EF96 /* MacHotKey.swift in build */,

@@ -40,7 +40,7 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
         var errorDescription: String? {
             switch self {
             case .invalid: "Use one shortcut name per line, up to 1,024 bytes per name."
-            case .unavailable: "Couldn’t read the Shortcuts library. Open Shortcuts, then refresh or add names below."
+            case .unavailable: "Couldn’t read the Shortcuts library. Open Shortcuts, then refresh."
             }
         }
     }
@@ -57,8 +57,7 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
 
     func input(for name: String, fromMac: ShortcutInput? = nil) -> ShortcutInput {
         if let raw = inputs?[name] { return ShortcutInput(rawValue: raw) ?? .off }
-        // This is the one built-in two-line integration. It is available
-        // only if the user has added 1THT or it exists in the shared catalog.
+        // 1THT accepts title and link when found in the local library.
         return fromMac ?? (name.lowercased() == "1tht" ? .text : .off)
     }
 
@@ -73,6 +72,33 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
     private(set) var automatic = true
     private(set) var refreshedAt: Date?
     #endif
+
+    // A pre-0.12 catalog can contain pasted names and yesterday's Mac
+    // library. Restore only configuration, never a list of launch targets.
+    static func liveSettings(from defaults: UserDefaults = .standard) -> Self {
+        struct Preferences: Decodable {
+            let inputs: [String: String]?
+            let automatic: Bool?
+        }
+        var result = Self()
+        if let data = defaults.data(forKey: storageKey + ".settings") ?? defaults.data(forKey: storageKey),
+           let preferences = try? JSONDecoder().decode(Preferences.self, from: data) {
+            result.inputs = preferences.inputs
+            #if os(macOS)
+            result.automatic = preferences.automatic ?? false
+            #endif
+        }
+        return result
+    }
+
+    func saveSettings(to defaults: UserDefaults = .standard) throws {
+        var preferences = Self()
+        preferences.inputs = inputs
+        #if os(macOS)
+        preferences.automatic = automatic
+        #endif
+        defaults.set(try JSONEncoder().encode(preferences), forKey: Self.storageKey + ".settings")
+    }
 
     static func load(from defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: storageKey),
@@ -153,6 +179,11 @@ struct ShortcutCatalog: Codable, Equatable, Sendable {
             library = []
             refreshedAt = nil
         }
+    }
+
+    mutating func clearLibrary() {
+        library = []
+        refreshedAt = nil
     }
 
     mutating func replaceLibrary(with entries: [Entry]) {
