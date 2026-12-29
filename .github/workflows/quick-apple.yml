@@ -9,7 +9,7 @@ on:
 
 # One disposable runner. This workflow cannot publish a release or sign for Apple.
 concurrency:
-  group: keyline-mac-panels-${{ github.ref }}
+  group: keyline-mac-benchmark-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -17,60 +17,21 @@ permissions:
 jobs:
   launch:
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Prepare Mac settings review
-        run: |
-          mkdir "$RUNNER_TEMP/proof"
-          xcodebuild -version
-      - name: Launch Keyline for Mac and check the packaged icon
-        run: |
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          icon="$app/Contents/Resources/AppIcon.icns"
-          codesign --verify --deep --strict "$app"
-          test -s "$icon"
-          sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..70}; do
-            sleep 1
-            kill -0 "$pid" 2>/dev/null || break
-            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
-              preview="$(sed -n 's/^Settings previews //p' "$RUNNER_TEMP/launch.log" | tail -1)"
-              test -f "$preview/files.png"
-              test -f "$preview/device-enabled.png"
-              cp "$preview"/*.png "$RUNNER_TEMP/proof/"
-              echo "Mac launch, local Drive and Spotlight passed."
-              exit 0
-            fi
-          done
-          tail -20 "$RUNNER_TEMP/launch.log"
-          exit 1
-      - name: Verify branch Release package without capture code
+      - name: Compare 0.10.0 with the proposed search on this Mac
         run: |
           candidate=2c1c68d7ba022570981e6a0126f50358db49f568
           git worktree add --detach "$RUNNER_TEMP/candidate" "$candidate"
           cd "$RUNNER_TEMP/candidate"
           test "$(git rev-parse HEAD)" = "$candidate"
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
-            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Release" \
-            ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Release/Build/Products/Release/Keyline.app"
-          test "$(lipo -archs "$app/Contents/MacOS/Keyline")" = arm64
-          codesign --verify --deep --strict "$app"
-          bash script/mac/package.sh "$app" "$RUNNER_TEMP"
-          ditto -x -k "$RUNNER_TEMP/Keyline-macOS-arm64.zip" "$RUNNER_TEMP/package"
-          codesign --verify --deep --strict "$RUNNER_TEMP/package/Keyline.app"
-          echo "Packaged and verified $candidate"
-      - name: Compare 0.10.0 with the proposed search on this Mac
-        run: |
-          cd "$RUNNER_TEMP/candidate"
+          echo "Measuring $(git rev-parse HEAD) against v0.10.0"
+          mkdir "$RUNNER_TEMP/proof"
+          swiftc -version
           baseline=dd3996f2e0077b5c7f8740a162418d9b760bf89a
           test "$(git rev-list -n 1 v0.10.0)" = "$baseline"
           git diff --exit-code "$baseline" HEAD -- script/benchmark_search.swift
@@ -81,7 +42,9 @@ jobs:
           python3 - <<'PY' | tee proof/bench.txt
           import re, statistics, subprocess
           data = dict(baseline=[],proposed=[])
-          for turn in range(7):
+          for name in data:
+              subprocess.run(['./'+name],stdout=subprocess.DEVNULL,check=True)
+          for turn in range(20):
               for name in (list(data) if turn%2==0 else list(data)[::-1]):
                   p = subprocess.run(['/usr/bin/time','-l','./'+name],text=True,capture_output=True,check=True)
                   counts = [int(c) for c in re.findall(r'(\d+) matches',p.stdout)]
@@ -95,11 +58,15 @@ jobs:
           print('Medians by build seconds, uncached median and p95 ms, index refresh ms, repeat median and p95, arrival median and p95, cycle median and p95, peak RSS MiB when available')
           for name, rows in data.items():
               print('Paired Mac',name,[round(statistics.median(col),5) for col in zip(*rows)])
+          for a,b in zip(*data.values()):
+              assert len(a)==len(b)
+          wins = [sum(row1[i] < row0[i] for row0,row1 in zip(*data.values())) for i in range(len(row))]
+          print("Faster or smaller in N of 20",wins)
           PY
-          tail -3 proof/bench.txt >> "$GITHUB_STEP_SUMMARY"
+          tail -4 proof/bench.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: Keyline-Mac-Settings
+          name: Keyline-Mac-Comparison
           path: ${{ runner.temp }}/proof
           retention-days: 2
