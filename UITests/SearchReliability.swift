@@ -35,12 +35,13 @@ enum SearchReliability {
         let calendar = row("calendar:1", "Cedar Review", .calendar)
         let person = row("contact:1", "Zoë Marlow", .contacts)
         let task = row("reminder:server:1", "Renew passport", .reminders)
+        let symbol = row("drive:test:3", "Revenue + Expenses")
         var body = row("file:2", "Unrelated Notes.txt", .files)
         body.keywords = ["Thistledown"]
         let shared = row("drive:test:2", "Juniper Ledger Archive")
         let older = row("fastmail:test:2", "Juniper Ledger", .mail)
         let rename = row(drive.id, "Juniper Ledger Final")
-        let fixtures = [drive, mail, file, calendar, person, task, body]
+        let fixtures = [drive, mail, file, calendar, person, task, symbol, body]
         let data = catalog(size - fixtures.count) + fixtures
         let start = DispatchTime.now().uptimeNanoseconds
         let index = SearchIndex(items: data)
@@ -74,6 +75,7 @@ enum SearchReliability {
         try check("cedar review", .calendar, [calendar])
         try check("zoe marlow", .contacts, [person])
         try check("renew pass", .reminders, [task])
+        try check("+", nil, [symbol])
         try check("thistledown", nil, [])
         try check("thistledown", .files, [body], fullText: true)
         try check("thistledown", .mail, [older], live: [older], fullText: true)

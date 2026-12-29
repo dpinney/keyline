@@ -363,10 +363,12 @@ struct SearchIndex: Sendable {
         let titleMask: UInt64
         let keywords: [[UInt32]]?
         let extensionLength: UInt8
+        let symbols: UInt16
 
         init(_ item: SearchItem) {
             self.item = item
             extensionLength = Self.fileExtensionLength(item)
+            symbols = SearchText.symbols(item.title)
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
             // Store each scalar once, with the position of its word. Avoid
@@ -450,6 +452,22 @@ struct SearchIndex: Sendable {
         let source: SearchSource
         let keywords: Bool
         let desktopDrive: Bool
+        let first: UInt8
+        let symbols: UInt16
+        let singleExtra: UInt8
+
+        init(_ entry: Entry) {
+            mask = entry.titleMask
+            source = entry.item.source
+            keywords = entry.keywords != nil
+            desktopDrive = entry.item.desktopDrive == true
+            symbols = entry.symbols
+            first = UInt8(clamping: entry.compact.first ?? 0)
+            // Zero sends short titles and one-letter filenames to the
+            // exact / filename tiers in the normal matcher.
+            let extra = entry.compact.count - 1
+            singleExtra = extra > Int(entry.extensionLength) ? UInt8(min(100, extra)) : 0
+        }
     }
 
     private let filters: [Filter]
@@ -524,8 +542,7 @@ struct SearchIndex: Sendable {
         filters.reserveCapacity(sorted.count)
         for (offset, entry) in sorted.enumerated() {
             offsets[entry.item.id] = offset
-            filters.append(Filter(mask: entry.titleMask, source: entry.item.source, keywords: entry.keywords != nil,
-                                  desktopDrive: entry.item.desktopDrive == true))
+            filters.append(Filter(entry))
             if sorted.count >= 512 {
                 // Include both word prefixes and leading initials. One common
                 // extension (e.g. .pdf) otherwise puts every row in the P bucket.
@@ -667,6 +684,11 @@ struct SearchIndex: Sendable {
                                         recent: checkUsage && usage.isRecent(entry.item.id),
                                         archiveOrder: entry.item.source == .mail && !archiveOrder.isEmpty
                                             ? archiveOrder[entry.item.id] ?? 0 : 0)
+            add(candidate)
+        }
+
+        @inline(__always)
+        func add(_ candidate: RankedEntry) {
             // Full folder views can show thousands of matches. Sort those
             // in one pass rather than shifting the array for each insertion.
             if limit > 128 {
@@ -690,6 +712,8 @@ struct SearchIndex: Sendable {
             }
         } else {
             let hasExternal = !provided.isEmpty
+            let single = compact.count == 1 ? compact[0] : 0
+            let symbols = SearchText.symbols(literal)
             @inline(__always)
             func visit(_ index: Int) {
                 let filter = filters[index]
@@ -697,6 +721,7 @@ struct SearchIndex: Sendable {
                 if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
                    index != scopedOffset, index != globalOffset, !hasExternal,
                    !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
+                if filter.symbols & symbols != symbols, index != scopedOffset, index != globalOffset, !hasExternal { return }
                 consider(entries[index], at: index)
             }
 
@@ -709,7 +734,23 @@ struct SearchIndex: Sendable {
             }
             if limit <= 128, let bucket,
                let offsets = wordStarts[bucket], offsets.count >= limit {
-                for offset in offsets { visit(offset) }
+                // The bucket proves a word starts with this letter. Score
+                // ordinary titles from the compact filters only. Keep the
+                // regular path for exact names, files like A.txt and boosts.
+                if single > 0, single < 128, !hasExternal, let boosted {
+                    for index in offsets {
+                        let row = filters[index]
+                        if let source, !source.includes(row.source, desktopDrive: row.desktopDrive) { continue }
+                        if row.singleExtra == 0 || index == scopedOffset || index == globalOffset || boosted.contains(index) {
+                            visit(index)
+                        } else {
+                            let quality = Self.wordQuality(prefix: row.first == single, extra: Int(row.singleExtra))
+                            add(RankedEntry(index: index, tier: .strong, opens: 0, quality: quality))
+                        }
+                    }
+                } else {
+                    for index in offsets { visit(index) }
+                }
                 if results.count == limit, let last = results.last, last.tier.rawValue >= MatchTier.strong.rawValue {
                     for offset in Set([scopedOffset, globalOffset].compactMap({ $0 }))
                         where !results.contains(where: { $0.index == offset }) {
@@ -847,16 +888,21 @@ struct SearchIndex: Sendable {
     }
 
     @inline(__always)
+    private static func wordQuality(prefix: Bool, extra: Int) -> Int {
+        (prefix ? 500 : 300) - extra
+    }
+
+    @inline(__always)
     private static func match(_ entry: Entry, words: [[UInt32]], compact: [UInt32]) -> (MatchTier, Int)? {
         guard compact.count <= entry.compact.count else { return nil }
         let extra = min(entry.compact.count - compact.count, 100)
         if matchesPrefix(entry.compact, at: 0, compact) {
             if extra == 0 { return (.exact, 0) }
             if extra == Int(entry.extensionLength) { return (.filename, 0) }
-            return (.strong, 500 - extra)
+            return (.strong, wordQuality(prefix: true, extra: extra))
         }
         if compact.count == 1, let first = compact.first {
-            if entry.wordOffsets.contains(where: { entry.compact[$0] == first }) { return (.strong, 300 - extra) }
+            if entry.wordOffsets.contains(where: { entry.compact[$0] == first }) { return (.strong, wordQuality(prefix: false, extra: extra)) }
             guard let offset = entry.compact.firstIndex(of: first) else { return nil }
             return (.fuzzy, 400 - min(offset, 100) - extra)
         }
@@ -872,7 +918,7 @@ struct SearchIndex: Sendable {
             let end = position + 1 < entry.wordOffsets.count ? entry.wordOffsets[position + 1] : entry.compact.count
             guard queryWord.count <= end - start, matchesPrefix(entry.compact, at: start, queryWord) else { continue }
             nextWord += 1
-            if nextWord == words.count { return (.strong, 300 - extra) }
+            if nextWord == words.count { return (.strong, wordQuality(prefix: false, extra: extra)) }
         }
 
         var matched = 0
@@ -926,6 +972,21 @@ private enum SearchText {
 
     static func scalars(_ text: String) -> [UInt32] {
         text.unicodeScalars.map(\.value)
+    }
+
+    // A punctuation query has no letters for the usual mask. Normalize
+    // canonical equivalents and verify possible matches with String.contains.
+    static func symbols(_ text: String) -> UInt16 {
+        let normalized = text.utf8.allSatisfy { $0 < 128 } ? text : text.decomposedStringWithCanonicalMapping
+        var mask: UInt16 = 0
+        for byte in normalized.utf8 {
+            switch byte {
+            case 0...32, 48...57, 65...90, 97...122: continue
+            case 128...255: mask |= 1 << 15
+            default: mask |= 1 << (byte & 15)
+            }
+        }
+        return mask
     }
 
     static func mask(of letters: [UInt32]) -> UInt64 {
