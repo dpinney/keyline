@@ -1,60 +1,86 @@
 name: Quick Mac and iPhone check
 on:
   workflow_dispatch:
-    inputs:
-      installers:
-        description: "Also package and verify both installers"
-        type: boolean
-        default: false
-
-# One disposable runner. This workflow cannot publish a release or sign for Apple.
-concurrency:
-  group: keyline-cloud-actions-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 jobs:
-  launch:
+  keyboard:
+    name: Observe the release launcher outside XCTest
     runs-on: xcode-27
-    timeout-minutes: 14
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          ref: 045839d25cd4d844249b7f2943eb23deb4d45fa5
           persist-credentials: false
-      - name: Prepare Mac settings review
+      - name: Build a single Release simulator app for both iPhones
         run: |
-          mkdir "$RUNNER_TEMP/proof"
-          echo "Checking application source from $(git rev-parse HEAD^ 2>/dev/null || echo 818be30)"
+          set -eu
+          test "$(git rev-parse HEAD)" = "045839d25cd4d844249b7f2943eb23deb4d45fa5"
+          mkdir -p "$RUNNER_TEMP/proof"
           xcodebuild -version
-      - name: Launch Keyline for Mac and check the packaged icon
+          python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
+          cat "$RUNNER_TEMP/profiles"
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/Keyline" \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGN_IDENTITY=- ARCHS=arm64 build
+          app="$RUNNER_TEMP/Keyline/Build/Products/Release-iphonesimulator/Keyline.app"
+          python3 script/verify_iphone.py "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.10.2
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 30
+      - name: Observe clean launches and ordinary returns without XCTest
         run: |
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
-          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
-          icon="$app/Contents/Resources/AppIcon.icns"
-          codesign --verify --deep --strict "$app"
-          test -s "$icon"
-          sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for i in {1..70}; do
-            sleep 1
-            kill -0 "$pid" 2>/dev/null || break
-            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
-              preview="$(sed -n 's/^Settings previews //p' "$RUNNER_TEMP/launch.log" | tail -1)"
-              test -f "$preview/files.png"
-              test -f "$preview/device-enabled.png"
-              cp "$preview"/*.png "$RUNNER_TEMP/proof/"
-              echo "Mac launch, local Drive and Spotlight passed."
-              exit 0
-            fi
-          done
-          tail -20 "$RUNNER_TEMP/launch.log"
-          exit 1
+          set -euo pipefail
+          app="$RUNNER_TEMP/Keyline/Build/Products/Release-iphonesimulator/Keyline.app"
+          bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          exercise_phone() (
+            profile="$1" runtime="$2" model="$3"
+            out="$RUNNER_TEMP/proof/$profile"
+            mkdir -p "$out"
+            phone=$(xcrun simctl create KeylineKeyboard "$model" "$runtime")
+            cleanup() {
+              xcrun simctl shutdown "$phone" || true
+              xcrun simctl delete "$phone" || true
+            }
+            trap cleanup EXIT
+            echo "Testing $profile $model"
+            xcrun simctl boot "$phone"
+            xcrun simctl bootstatus "$phone" -b > /dev/null
+            xcrun simctl install "$phone" "$app"
+            capture() {
+              xcrun simctl io "$phone" screenshot "$out/$1.png"
+            }
+            for pass in 1 2 3 4 5; do
+              started=$(xcrun simctl launch --terminate-running-process "$phone" "$bundle")
+              echo "$profile launch $pass $started"
+              sleep 4
+              capture "launch-$pass"
+              if [[ "$pass" == 1 ]]; then
+                sleep 23
+                capture "first-settled"
+              else
+                sleep 3
+              fi
+            done
+            xcrun simctl openurl "$phone" 'keyline://search?q=plum'
+            sleep 3
+            capture link
+            xcrun simctl launch "$phone" com.apple.Preferences
+            sleep 4
+            again=$(xcrun simctl launch "$phone" "$bundle")
+            echo "$profile resumed $again"
+            sleep 4
+            capture return
+            predicate='subsystem == "org.pinney.keyline" AND category == "SearchFocus"'
+            xcrun simctl spawn "$phone" log show --last 15m --style compact --predicate "$predicate" \
+              | grep 'First focus' | tee "$out/timings.txt" || true
+          )
+          while read -r profile runtime model; do
+            exercise_phone "$profile" "$runtime" "$model" </dev/null
+          done < "$RUNNER_TEMP/profiles"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: Keyline-Cloud-Actions
+          name: Keyline-standalone-keyboard
           path: ${{ runner.temp }}/proof
           retention-days: 2
