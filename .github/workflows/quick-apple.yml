@@ -17,11 +17,12 @@ permissions:
 jobs:
   launch:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Prepare Mac settings review
         run: |
           mkdir "$RUNNER_TEMP/proof"
@@ -51,6 +52,51 @@ jobs:
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
+      - name: Verify branch Release package without capture code
+        run: |
+          candidate=2c1c68d7ba022570981e6a0126f50358db49f568
+          git worktree add --detach "$RUNNER_TEMP/candidate" "$candidate"
+          cd "$RUNNER_TEMP/candidate"
+          test "$(git rev-parse HEAD)" = "$candidate"
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Release" \
+            ONLY_ACTIVE_ARCH=YES build
+          app="$RUNNER_TEMP/Release/Build/Products/Release/Keyline.app"
+          test "$(lipo -archs "$app/Contents/MacOS/Keyline")" = arm64
+          codesign --verify --deep --strict "$app"
+          bash script/mac/package.sh "$app" "$RUNNER_TEMP"
+          ditto -x -k "$RUNNER_TEMP/Keyline-macOS-arm64.zip" "$RUNNER_TEMP/package"
+          codesign --verify --deep --strict "$RUNNER_TEMP/package/Keyline.app"
+          echo "Packaged and verified $candidate"
+      - name: Compare 0.10.0 with the proposed search on this Mac
+        run: |
+          cd "$RUNNER_TEMP/candidate"
+          baseline=dd3996f2e0077b5c7f8740a162418d9b760bf89a
+          test "$(git rev-list -n 1 v0.10.0)" = "$baseline"
+          git diff --exit-code "$baseline" HEAD -- script/benchmark_search.swift
+          for src in CoreModels SearchIndex; do git show "$baseline:Sources/$src.swift" > "$RUNNER_TEMP/$src.swift"; done
+          swiftc -O "$RUNNER_TEMP/CoreModels.swift" "$RUNNER_TEMP/SearchIndex.swift" script/benchmark_search.swift -o "$RUNNER_TEMP/baseline"
+          swiftc -O Sources/CoreModels.swift Sources/SearchIndex.swift script/benchmark_search.swift -o "$RUNNER_TEMP/proposed"
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY' | tee proof/bench.txt
+          import re, statistics, subprocess
+          data = dict(baseline=[],proposed=[])
+          for turn in range(7):
+              for name in (list(data) if turn%2==0 else list(data)[::-1]):
+                  p = subprocess.run(['/usr/bin/time','-l','./'+name],text=True,capture_output=True,check=True)
+                  counts = [int(c) for c in re.findall(r'(\d+) matches',p.stdout)]
+                  print(turn, name, p.stdout.strip(), flush=True)
+                  if turn == 0 and name == 'baseline': expected = counts
+                  assert len(counts) == 4 and counts == expected
+                  row = [float(n) for n in re.findall(r'(?:build|median|p95) ([\d.]+) (?:s|ms)',p.stdout)]
+                  rss = re.search(r'(\d+)\s+maximum resident set size',p.stderr)
+                  if rss: row.append(int(rss[1])/2**20)
+                  data[name].append(row)
+          print('Medians by build seconds, uncached median and p95 ms, index refresh ms, repeat median and p95, arrival median and p95, cycle median and p95, peak RSS MiB when available')
+          for name, rows in data.items():
+              print('Paired Mac',name,[round(statistics.median(col),5) for col in zip(*rows)])
+          PY
+          tail -3 proof/bench.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
