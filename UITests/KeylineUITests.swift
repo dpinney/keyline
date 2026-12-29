@@ -14,14 +14,18 @@ final class KeylineUITests: XCTestCase {
         field.typeText("fast")
         XCTAssertEqual(field.value as? String, "fast")
         #if targetEnvironment(simulator)
+        capture("Keyline-iPhone-Launch-Keyboard")
         // Return to the same process with no tap, URL or App Intent to
         // request focus for the field.
         XCUIDevice.shared.press(.home)
-        XCTAssertNotEqual(app.state, .runningForeground)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                      app.state == .runningBackgroundSuspended, app.debugDescription)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText(" again")
         XCTAssertEqual(field.value as? String, "fast again")
+        capture("Keyline-iPhone-Return-Keyboard")
         #endif
         app.buttons["Clear search"].tap()
         let files = app.buttons["Files"]
@@ -237,6 +241,7 @@ final class KeylineUITests: XCTestCase {
         field.typeText("compass")
         tapButton("Search Google Drive online", in: app)
         XCTAssertTrue(remote.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Online · Check index"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(field.value as? String, "compass")
         capture("Keyline-iPhone-Drive-No-Index")
         tapButton("Actions for Annual Compass Plan", in: app)

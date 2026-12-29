@@ -191,7 +191,7 @@ struct ShortcutSettings: View {
             .disabled(adding || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
         }
-        DisclosureGroup("Use a shortcut with Send To") {
+        DisclosureGroup("Use a shortcut as an action") {
             #if os(macOS)
             Text("Right-click a shortcut in search and choose Input from Tab. Pick the kind of text it accepts.")
             #else

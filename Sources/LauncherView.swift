@@ -1343,6 +1343,15 @@ struct LauncherView: View {
             } else if model.folderBusy && model.hasFileGrants {
                 Text(model.showingCachedFiles ? "Searching saved titles · Refreshing…" : "Refreshing Files…")
                     .foregroundStyle(.secondary)
+            } else if model.showingOnlineDriveResults {
+                if let message = model.driveMessage {
+                    Button("Online · Check index") { settings(.drive) }
+                        .buttonStyle(.plain)
+                        .help(message)
+                        .foregroundStyle(accent)
+                } else {
+                    Text("Online results").foregroundStyle(.secondary)
+                }
             } else if model.driveOffline, model.source == nil || model.source == .drive || model.source == .files {
                 Button {
                     Task { await model.refreshDrive() }
