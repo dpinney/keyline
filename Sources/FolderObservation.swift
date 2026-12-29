@@ -40,8 +40,8 @@ final class FolderObservation {
         for url in wanted where current[url] == nil {
             current[url] = Registration(url: url, directory: kind == .folders) { [weak self] in
                 Task { @MainActor in
-                    guard let self, active, groups[kind]?[url] != nil else { return }
-                    changed(kind)
+                    guard let self, self.active, self.groups[kind]?[url] != nil else { return }
+                    self.changed(kind)
                 }
             }
         }
