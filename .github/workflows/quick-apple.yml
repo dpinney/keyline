@@ -10,7 +10,7 @@ on:
 # One disposable runner. This workflow cannot publish a release or sign for Apple.
 concurrency:
   group: keyline-core-qa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -21,30 +21,42 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 51a12a5985346e8f9ba88f26ec6de1892e864d37
+          ref: 91ba1688d30ee79d347a356664cf48e963aa2c24
           persist-credentials: false
       - name: Prepare launcher checks on a disposable Mac
         run: |
           mkdir "$RUNNER_TEMP/proof"
-          test "$(git rev-parse HEAD)" = "51a12a5985346e8f9ba88f26ec6de1892e864d37"
+          test "$(git rev-parse HEAD)" = "91ba1688d30ee79d347a356664cf48e963aa2c24"
           echo "Checking exact PR commit $(git rev-parse HEAD)"
           xcodebuild -version
-      - name: Archive and verify both Mac channels without signing credentials
+      - name: Launch Keyline for Mac and check the packaged icon
         run: |
-          swiftc -parse-as-library script/TestFlightStatus.swift -o "$RUNNER_TEMP/status"
-          "$RUNNER_TEMP/status" --test
-          bash script/mac/archive.sh
-          PYTHONPATH=script python3 -B - <<'PY'
-          import os, testflight
-          from pathlib import Path
-          temp=Path(os.environ['RUNNER_TEMP'])
-          app=temp/'Keyline-Mac.xcarchive/Products/Applications/Keyline.app'
-          testflight.prepare_mac_access(app,'A123456789',temp)
-          PY
-          bash script/mac/package.sh "$RUNNER_TEMP/direct/Keyline.app" "$RUNNER_TEMP"
-          ditto -x -k "$RUNNER_TEMP/Keyline-macOS-arm64.zip" "$RUNNER_TEMP/release"
-          codesign --verify --deep --strict "$RUNNER_TEMP/release/Keyline.app"
-      - name: Test Drive setup and relaunch on compact iPhone
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
+          app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
+          icon="$app/Contents/Resources/AppIcon.icns"
+          codesign --verify --deep --strict "$app"
+          test -s "$icon"
+          sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
+          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..70}; do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || break
+            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
+              grep -E 'Keyline .*checks passed|Keyline input to list|Keyline live create' "$RUNNER_TEMP/launch.log"
+              echo "Mac launch, local Drive and Spotlight passed."
+              exit 0
+            fi
+          done
+          tail -20 "$RUNNER_TEMP/launch.log"
+          exit 1
+      - name: Run Mac tests
+        if: success() || failure()
+        run: |
+          swift test --quiet 2>&1 | tee "$RUNNER_TEMP/unit.log" | grep -E 'error:|failed|Executed .*tests, with .*failure' | tail -25
+        shell: bash
+      - name: Test Drive retry, launch focus and native Quick Look on compact iPhone
         if: success() || failure()
         env:
           KEYLINE_PHONE_PROFILE: compact-debug
@@ -55,7 +67,7 @@ jobs:
           s=Path("script/smoke_ios.sh").read_text()
           start=s.index("    local tests=(")
           end=s.index("    xcodebuild -project",start)
-          subset="""    local tests=(testAccountSetupAndRelaunch)
+          subset="""    local tests=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink)
               local options=(-onlyUsePackageVersionsFromResolvedFile)
               for test in "${tests[@]}"; do
                   options+=("-only-testing:KeylineUITests/KeylineUITests/$test")
