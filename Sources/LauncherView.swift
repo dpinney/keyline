@@ -93,22 +93,13 @@ struct LauncherView: View {
     }
 
     private var showFileSetup: Bool {
-        // Don't flash the first-run card before restoring a returning user's grants.
-        if model.initialLoad && model.source == nil && model.isGlobalSearch { return false }
-        guard !model.hasFileGrants, model.incomingItem == nil || model.source != nil else { return false }
-        if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return model.results.isEmpty }
-        if model.source == nil, let first = model.results.first,
-           model.isFavorite(first) || model.isRecent(first) { return false }
-        guard model.isGlobalSearch else { return false }
+        guard !model.hasFileGrants, !model.initialLoad, model.results.isEmpty else { return false }
+        if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return true }
+        guard model.isGlobalSearch, model.source == .files else { return false }
         #if os(macOS)
         if model.platformExtras && model.spotlightScope != .off { return false }
         #endif
-        return (model.source == .files && model.results.isEmpty && (!model.hasQuery || model.account == nil)) ||
-            (model.source == nil && !model.hasQuery && model.account == nil)
-    }
-
-    private var showDriveSetup: Bool {
-        showFileSetup && model.isGlobalSearch && model.source == nil && !model.initialLoad && !model.driveBusy
+        return !model.hasQuery || model.account == nil
     }
 
     private var spacing: CGFloat {
@@ -174,14 +165,16 @@ struct LauncherView: View {
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
             if model.sendTitle != nil || model.preparingDestinations { navigationBar }
-            else if !compact { header }
             search
-            // Mount the native field first. Tabs, menus and scrolling results
+            // Mount the native field first. Menus and scrolling results
             // can be laid out when source restoration starts on the next pass.
             if model.ready {
                 shareBanner
-                if model.isGlobalSearch && !model.preparingDestinations { sourcePicker }
-                else if model.sendTitle == nil && !model.preparingDestinations { navigationBar }
+                if model.isGlobalSearch && !model.preparingDestinations {
+                    if !compact { searchTools }
+                } else if model.sendTitle == nil && !model.preparingDestinations {
+                    navigationBar
+                }
                 if model.preparingDestinations {
                     ProgressView("Finding destinations…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -394,26 +387,63 @@ struct LauncherView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.turn.down.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(launcherTeal, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            Text("Keyline")
-                .font(.system(.headline, design: .monospaced))
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .accessibilityAddTraits(.isHeader)
-                #if DEBUG && targetEnvironment(simulator) && os(iOS)
-                .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
-                .accessibilityValue(model.smokeTiming)
-                #endif
-            Spacer()
-            if model.ready { headerControls }
+    private var searchTools: some View {
+        HStack(spacing: 4) {
+            Menu {
+                filterChoices
+            } label: {
+                HStack(spacing: 5) {
+                    Text(model.source?.title ?? "All")
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(accent.opacity(0.10), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            #endif
+            .accessibilityLabel("Search filter")
+            .accessibilityValue(model.source?.title ?? "All")
+            .accessibilityIdentifier("search-filter")
+            .help("Filter results by source")
+            if model.source != nil {
+                Button { selectSource(nil) } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Clear filter")
+                .help("Search all sources")
+            }
+            Spacer(minLength: 0)
+            headerControls
         }
-        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var launcherActions: some View {
+        if model.sendTitle == nil {
+            Button(model.browsing ? "Back to search" : "Browse folders",
+                   systemImage: model.browsing ? "magnifyingglass" : "folder") {
+                cancelPending()
+                model.toggleBrowse()
+            }
+            #if os(iOS)
+            .keyboardShortcut("b", modifiers: .command)
+            #endif
+            Divider()
+            sourceActions
+        }
     }
 
     @ViewBuilder
@@ -423,34 +453,19 @@ struct LauncherView: View {
                 .controlSize(.small)
                 .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
         }
-        if model.sendTitle == nil {
-            Menu {
-                sourceActions
-            } label: {
-                Image(systemName: "plus").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            #if os(macOS)
-            .menuStyle(.borderlessButton)
-            #endif
-            .fixedSize()
-            .accessibilityLabel("Add or refresh files")
-            .help("Add or refresh files")
-            Button {
-                cancelPending()
-                model.toggleBrowse()
-            } label: {
-                Image(systemName: model.browsing ? "magnifyingglass" : "folder")
-                    .font(.system(size: 17))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(model.browsing ? accent : .secondary)
-            #if os(iOS)
-            .keyboardShortcut("b", modifiers: .command)
-            #endif
-            .help(model.browsing ? "Back to search" : "Browse folders")
-            .accessibilityLabel(model.browsing ? "Back to search" : "Browse folders")
+        Menu {
+            launcherActions
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .menuIndicator(.hidden)
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+        .fixedSize()
+        .accessibilityLabel("Launcher actions")
+        .help("Browse, add or refresh sources")
         Button {
             settings()
         } label: {
@@ -467,10 +482,19 @@ struct LauncherView: View {
 
     private var search: some View {
         HStack(spacing: 6) {
-            Image(systemName: model.sendTitle != nil ? "arrow.turn.up.right" : "magnifyingglass")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(accent)
+            Image(systemName: model.sendTitle != nil ? "arrow.turn.up.right" : "arrow.turn.down.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(launcherTeal, in: RoundedRectangle(cornerRadius: 8))
+                .padding(.trailing, 4)
+                #if DEBUG && targetEnvironment(simulator) && os(iOS)
+                .accessibilityLabel("Keyline")
+                .accessibilityIdentifier("keyline-smoke-\(model.smokeStatus)")
+                .accessibilityValue(model.smokeTiming)
+                #else
                 .accessibilityHidden(true)
+                #endif
             LauncherSearchField(
                 text: Binding(get: { model.editorText }, set: { text in
                     if text != model.editorText {
@@ -537,14 +561,12 @@ struct LauncherView: View {
             }
             if compact && model.ready {
                 Menu {
-                    if model.sendTitle == nil {
-                        Button(model.browsing ? "Back to search" : "Browse folders", systemImage: "folder") {
-                            cancelPending()
-                            model.toggleBrowse()
+                    if model.isGlobalSearch {
+                        Menu(model.source?.title ?? "All", systemImage: "line.3.horizontal.decrease") {
+                            filterChoices
                         }
-                        .keyboardShortcut("b", modifiers: .command)
-                        sourceActions
                     }
+                    launcherActions
                     Button("Sources and settings", systemImage: "gearshape") { settings() }
                         .keyboardShortcut(",", modifiers: .command)
                 } label: {
@@ -575,12 +597,6 @@ struct LauncherView: View {
                     .launcherPrimaryButton()
                 Button("Pin Files", systemImage: "pin") { pick(.documents) }
                     .buttonStyle(.bordered)
-            }
-            if showDriveSetup {
-                Divider()
-                Button(model.googleConfigured ? "Sign in with Google" : "Set up Google Drive",
-                       systemImage: "externaldrive", action: connectDrive)
-                    .frame(minHeight: 44)
             }
         }
     }
@@ -750,42 +766,23 @@ struct LauncherView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if !compact { headerControls }
             }
         }
     }
 
-    private var sourcePicker: some View {
-        HStack(spacing: 4) {
-            sourceTabs
-            Menu {
-                Button("All") { selectSource(nil) }
-                ForEach([SettingsGroup.cloud, .local], id: \.self) { group in
-                    Section(group.title) {
-                        ForEach(group.filters, id: \.self) { source in
-                            Button(source.title) { selectSource(source) }
-                        }
-                        if group == .local && model.showExamples {
-                            Button(SearchSource.sample.title) { selectSource(.sample) }
-                        }
-                    }
+    @ViewBuilder
+    private var filterChoices: some View {
+        Button("All") { selectSource(nil) }
+        ForEach([SettingsGroup.cloud, .local], id: \.self) { group in
+            Section(group.title) {
+                ForEach(group.filters, id: \.self) { source in
+                    Button(source.title) { selectSource(source) }
                 }
-            } label: {
-                Image(systemName: "chevron.down.circle")
-                    .font(.system(size: 16))
-                    #if os(iOS)
-                    .frame(width: 40, height: compact ? 36 : 44)
-                    #else
-                    .frame(width: 32, height: 32)
-                    #endif
-                    .contentShape(Rectangle())
+                if group == .local && model.showExamples {
+                    Button(SearchSource.sample.title) { selectSource(.sample) }
+                }
             }
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("All search filters")
-            .help("All search filters")
-            #if os(macOS)
-            .menuStyle(.borderlessButton)
-            #endif
         }
     }
 
@@ -793,47 +790,6 @@ struct LauncherView: View {
         cancelPending()
         model.source = source
         model.refocus()
-    }
-
-    private var sourceTabs: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    sourceButton(nil).id("all")
-                    ForEach(SettingsGroup.tabs(selected: model.source), id: \.self) { source in
-                        sourceButton(source).id(source.rawValue)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .fixedSize(horizontal: false, vertical: true)
-            .onChange(of: model.source, initial: true) { _, source in
-                scroll.scrollTo(source?.rawValue ?? "all")
-            }
-            .onChange(of: model.launchRequest) { _, _ in scroll.scrollTo("all") }
-        }
-    }
-
-    private func sourceButton(_ source: SearchSource?) -> some View {
-        let selected = source == model.source
-        let label = source?.title ?? "All"
-        return Button {
-            selectSource(source)
-        } label: {
-            Text(source == .drive ? "Drive" : label)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .foregroundStyle(selected ? accent : .secondary)
-                .background(selected ? accent.opacity(0.12) : Color.clear, in: Capsule())
-                #if os(iOS)
-                .frame(minHeight: compact ? 36 : 44)
-                #endif
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var resultList: some View {
@@ -925,6 +881,7 @@ struct LauncherView: View {
         let learned = selected && model.learnedTarget == item.id
         let favorite = model.isGlobalSearch && model.isFavorite(item)
         let recent = model.isGlobalSearch && !model.hasQuery && !favorite && model.isRecent(item)
+        let saved = model.showingHome && !favorite && !recent
         let suggested = model.isSuggested(item)
         let canSend = model.canSend(item)
         let canEnter = model.canEnterFolder(item)
@@ -946,8 +903,8 @@ struct LauncherView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
                             .font(.body.weight(selected ? .semibold : .medium))
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            .truncationMode(item.source == .files && !item.isFolder ? .middle : .tail)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                            .truncationMode((item.source == .files || item.source == .drive) && !item.isFolder ? .middle : .tail)
                         Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -961,7 +918,7 @@ struct LauncherView: View {
                             .help(suggested ? "Frequently used with this type of item" : favorite ? "Favorite" : "Recently opened")
                             .accessibilityHidden(true)
                     }
-                    if learned {
+                    if learned || saved {
                         Image(systemName: "pin.fill")
                             .font(.caption)
                             .foregroundStyle(accent)
@@ -984,16 +941,15 @@ struct LauncherView: View {
             .accessibilityLabel(item.title)
             .accessibilityValue(detail + (favorite ? ", favorite" : recent ? ", recent" : "")
                                 + (suggested ? ", suggested destination" : "")
-                                + (learned ? ", learned abbreviation" : ""))
+                                + (learned || saved ? ", learned abbreviation" : ""))
             #if os(iOS)
-            if model.sendTitle == nil && !item.isFolder && item.source != .apps &&
-                (!dynamicTypeSize.isAccessibilitySize || selected) {
+            if selected && model.sendTitle == nil && !item.isFolder && item.source != .apps {
                 Button { _ = preview(item) } label: {
                     Image(systemName: "eye").font(.system(size: 16))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(selected ? accent : Color.secondary)
+                .foregroundStyle(accent)
                 .accessibilityLabel("Quick Look for \(item.title)")
             }
             #endif
@@ -1012,7 +968,7 @@ struct LauncherView: View {
                 .accessibilityLabel("Actions for \(item.title)")
             }
         }
-        .background(selected ? accent.opacity(0.11) : surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
+        .background(selected ? accent.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 11))
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: 11)
@@ -1119,35 +1075,102 @@ struct LauncherView: View {
 
     @ViewBuilder
     private var onlineSearchOptions: some View {
-        if model.isGlobalSearch, !model.searchesFullText,
-           model.source == nil || model.source == .files,
-           model.query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 {
-            let drive = model.account != nil && (model.driveCoveragePartial || model.driveBusy ||
-                !model.results.contains { $0.source == .drive })
-            let mail = model.source == nil && (model.mailUsername != nil || model.fastmail.username != nil)
-            if drive || mail {
-                HStack(spacing: 16) {
-                    Text("Search online").foregroundStyle(.secondary)
-                    if drive {
-                        Button("Drive") { selectSource(.drive) }
-                            .accessibilityLabel("Search Google Drive online")
-                    }
-                    if mail {
-                        Button("Mail") { selectSource(.mail) }
-                            .accessibilityLabel("Search mail online")
-                    }
+        let manual = model.manualOnlineSources
+        if !manual.isEmpty {
+            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout(spacing: 16))
+            layout {
+                Text("Search online").foregroundStyle(.secondary)
+                if manual.contains(.drive) {
+                    Button("Drive") { selectSource(.drive) }
+                        .accessibilityLabel("Search Google Drive online")
                 }
-                .font(.callout)
-                .buttonStyle(.borderless)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.horizontal, 16)
+                if manual.contains(.mail) {
+                    Button("Mail") { selectSource(.mail) }
+                        .accessibilityLabel("Search mail online")
+                }
+            }
+            .font(.callout)
+            .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var includesDrive: Bool {
+        model.isGlobalSearch && (model.source == nil || model.source == .drive || model.source == .files)
+    }
+
+    private var searchProgress: String? {
+        if model.lookupInProgress || model.fastmail.searching {
+            if model.searchesFullText { return "Searching contents…" }
+            if model.source == .drive { return "Checking Drive online…" }
+            if model.source == .mail { return "Checking mail subjects…" }
+            return "Searching online…"
+        }
+        if searchingFileIndex { return "Searching Spotlight…" }
+        if model.initialLoad { return "Loading saved items…" }
+        if includesDrive && model.driveBusy && model.driveCount == 0 { return "Building your Drive index…" }
+        if searchingMail { return "Reading Mail…" }
+        if model.refreshingFiles && (model.source == nil || model.source == .files) {
+            return "Refreshing Files…"
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var emptyHome: some View {
+        if model.incomingItem == nil && !model.initialLoad {
+            if model.needsSourceSetup {
+                Button("Set up sources", systemImage: "plus.circle") { settings() }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                Text("Search files, mail, contacts and more.").foregroundStyle(.secondary)
+            } else {
+                Text("Favorites and recent items appear here.").foregroundStyle(.secondary)
             }
         }
     }
 
-    private var lookupLabel: String {
-        if model.searchesFullText { return "Searching contents…" }
-        return model.source == .drive ? "Checking Drive online…" : "Checking mail subjects…"
+    private var retryDrive: some View {
+        Button {
+            Task { await model.refreshDrive() }
+        } label: {
+            Text("Drive offline · Retry")
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.driveBusy)
+        .help(model.driveMessage ?? "")
+        .foregroundStyle(accent)
+    }
+
+    @ViewBuilder
+    private var emptySearch: some View {
+        if let progress = searchProgress {
+            ProgressView(progress).controlSize(.small)
+        } else if let issue = model.lookupStatus ?? fileIndexStatus {
+            Text(issue).foregroundStyle(.secondary)
+        } else if includesDrive && model.driveOffline {
+            retryDrive
+            Text(model.driveCount > 0 ? "Only saved Drive titles are available." : "No Drive titles are saved yet.")
+                .foregroundStyle(.secondary)
+        } else if includesDrive && model.driveBusy {
+            ProgressView("Updating Drive titles…").controlSize(.small)
+        } else if includesDrive && model.account != nil && model.driveMessage != nil && !model.manualOnlineSources.isEmpty {
+            Text("The Drive index is incomplete.").foregroundStyle(.secondary)
+        } else if includesDrive && model.driveCoveragePartial {
+            Text("Some shared drives couldn’t be searched.").foregroundStyle(.secondary)
+        } else if (model.source == .files || model.source == nil), let warning = model.folderWarning {
+            Text(warning).foregroundStyle(.secondary)
+            Button("Check folder access") { settings(.files) }
+        } else if model.hasQuery {
+            Text(model.manualOnlineSources.isEmpty ? "No matching items" : "No matches on this device")
+                .font(.headline)
+        } else {
+            Text("No indexed items").font(.headline)
+        }
     }
 
     private var emptyResults: some View {
@@ -1158,6 +1181,8 @@ struct LauncherView: View {
             } else if model.browsing {
                 Text(model.hasQuery ? "No matching items" : model.browseAtRoot ? "Add a folder to get started" : "This folder is empty")
                     .font(.headline)
+            } else if model.showingHome {
+                emptyHome
             } else if model.source == .files && !model.hasQuery {
                 #if os(macOS)
                 Text("Search Files").font(.headline)
@@ -1269,21 +1294,8 @@ struct LauncherView: View {
                     Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
                         .launcherPrimaryButton()
                 }
-            } else if model.lookupInProgress {
-                ProgressView(lookupLabel).controlSize(.small)
-            } else if model.initialLoad || model.folderBusy && model.hasFileGrants && model.source == .files {
-                ProgressView("Loading indexed items…").controlSize(.small)
-            } else if searchingMail {
-                ProgressView("Searching Mail…").controlSize(.small)
-            } else if searchingFileIndex {
-                ProgressView("Searching Spotlight…").controlSize(.small)
             } else {
-                Text(model.driveBusy && model.driveCount == 0 ? "Building your Drive index…"
-                     : model.hasQuery ? "No matching items" : "No indexed items")
-                    .font(.headline)
-                if model.hasQuery {
-                    Text("Try initials or another part of the name.").foregroundStyle(.secondary)
-                }
+                emptySearch
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1325,12 +1337,11 @@ struct LauncherView: View {
                 #else
                 Text("Type to filter").foregroundStyle(.secondary)
                 #endif
-            } else if model.lookupInProgress {
-                ProgressView().controlSize(.small).accessibilityLabel(lookupLabel)
-            } else if searchingMail {
-                ProgressView().controlSize(.small).accessibilityLabel("Searching Mail")
-            } else if searchingFileIndex {
-                ProgressView().controlSize(.small).accessibilityLabel("Searching Spotlight")
+            } else if model.results.isEmpty {
+                // The empty state already explains progress and recovery.
+                EmptyView()
+            } else if let progress = searchProgress {
+                ProgressView().controlSize(.small).accessibilityLabel(progress)
             } else if let message = model.lookupStatus {
                 Text(message).foregroundStyle(.secondary)
             } else if let message = fileIndexStatus {
@@ -1352,21 +1363,9 @@ struct LauncherView: View {
                 } else {
                     Text("Online results").foregroundStyle(.secondary)
                 }
-            } else if model.driveOffline, model.source == nil || model.source == .drive || model.source == .files {
-                Button {
-                    Task { await model.refreshDrive() }
-                } label: {
-                    Text("Drive offline · Retry")
-                        #if os(iOS)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                        #endif
-                }
-                .buttonStyle(.plain)
-                .disabled(model.driveBusy)
-                .help(model.driveMessage ?? "")
-                .foregroundStyle(accent)
-            } else if !model.driveOffline, let message = model.driveMessage, model.source != .drive || model.account != nil {
+            } else if includesDrive && model.driveOffline {
+                retryDrive
+            } else if includesDrive, let message = model.driveMessage, model.source != .drive || model.account != nil {
                 Button("Drive needs attention") { settings(.drive) }
                     .buttonStyle(.plain)
                     .help(message)
@@ -1425,7 +1424,7 @@ struct LauncherView: View {
 
     private var searchingMail: Bool {
         if model.fastmail.searching { return true }
-        guard model.source == .mail else { return false }
+        guard model.source == .mail || model.source == nil && model.hasQuery else { return false }
         #if os(macOS)
         if model.appleMailSearching || model.appleMailBusy { return true }
         #endif
@@ -1442,7 +1441,10 @@ struct LauncherView: View {
 
     private var fileIndexStatus: String? {
         if let message = model.fastmail.searchMessage { return message }
-        if model.source == .mail, let message = model.fastmail.message { return message }
+        if model.source == .mail || (model.source == nil && model.hasQuery) {
+            if let message = model.fastmail.message { return message }
+            if model.mailCount == 0, let message = model.mailMessage { return message }
+        }
         #if os(macOS)
         if model.source == .mail {
             return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription

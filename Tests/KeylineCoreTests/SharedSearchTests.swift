@@ -17,8 +17,10 @@ final class SharedSearchTests: XCTestCase {
         for source in SearchSource.allCases.map(Optional.some) + [nil] {
             XCTAssertEqual(lookup(source, incomplete: true).drive, source == .drive)
             XCTAssertEqual(lookup(source, incomplete: true).mail, source == .mail)
+            XCTAssertEqual(lookup(source, incomplete: true).fastmail, source == .mail)
             XCTAssertEqual(lookup(source, fullText: true).drive, source == nil || source == .drive)
             XCTAssertEqual(lookup(source, fullText: true).mail, source == nil || source == .mail)
+            XCTAssertEqual(lookup(source, fullText: true).fastmail, source == nil || source == .mail)
         }
         XCTAssertTrue(lookup(.drive).drive)
         XCTAssertTrue(lookup(.drive, results: [item("local", "Budget", .files)]).drive)
@@ -26,6 +28,103 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertTrue(lookup(.drive, results: [cached], incomplete: true).drive)
         XCTAssertFalse(lookup(.drive, results: [cached]).drive)
         XCTAssertTrue(lookup(.mail, results: [item("mail:a", "Budget", .mail)]).mail)
+    }
+
+    func testAutomaticPermissionIsLocalToOneAccountAndRevocable() throws {
+        let suite = "Keyline.test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = OnlineSearchPermissions(defaults: defaults)
+        for provider in OnlineAccount.allCases {
+            XCTAssertFalse(settings.allows(provider, owner: "one"))
+            settings.set(provider, owner: "one", defaults: defaults)
+            let saved = OnlineSearchPermissions(defaults: defaults)
+            XCTAssertTrue(saved.allows(provider, owner: "one"))
+            XCTAssertFalse(saved.allows(provider, owner: "two"))
+            XCTAssertFalse(saved.allows(provider, owner: nil))
+            XCTAssertFalse(saved.allows(provider, owner: ""))
+            for other in OnlineAccount.allCases where other != provider {
+                XCTAssertFalse(saved.allows(other, owner: "one"))
+            }
+            settings.set(provider, owner: nil, defaults: defaults)
+            XCTAssertFalse(OnlineSearchPermissions(defaults: defaults).allows(provider, owner: "one"))
+        }
+        XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
+    }
+
+    func testAutomaticSearchStaysInAllAndChecksEachAccountSeparately() {
+        let all = Set(OnlineAccount.allCases)
+        func lookup(_ allowed: Set<OnlineAccount>, _ hits: [SearchItem] = [], incomplete: Bool = false,
+                    query: String = "Budget", source: SearchSource? = nil) -> OnlineLookup {
+            OnlineLookup(source: source, fullText: false, query: query, incompleteDrive: incomplete,
+                         results: hits, automatic: allowed)
+        }
+        let drive = item("drive:me:1", "Annual Büdget")
+        let inbox = item("mail:me:1", "BUDGET", .mail)
+        let fastmail = item("fastmail:me:2", "budget", .mail)
+        let unrelated = [item("local", "Budget", .files), item("mail:me:3", "Re: Budget", .mail),
+                         item("drive:me:4", "Budjet"), item("mail:local:23", "Budget", .mail)]
+        XCTAssertTrue(lookup([.drive], unrelated).drive)
+        XCTAssertFalse(lookup([.drive], unrelated).mail)
+        XCTAssertFalse(lookup([.drive], unrelated).fastmail)
+        XCTAssertTrue(lookup(all, unrelated).mail)
+        XCTAssertTrue(lookup(all, unrelated).fastmail)
+        XCTAssertTrue(lookup(all, [drive], incomplete: true).drive)
+        XCTAssertFalse(lookup(all, [drive]).drive)
+        XCTAssertFalse(lookup(all, [inbox]).mail)
+        XCTAssertTrue(lookup(all, [inbox]).fastmail)
+        XCTAssertTrue(lookup(all, [fastmail]).mail)
+        XCTAssertFalse(lookup(all, [fastmail]).fastmail)
+        for text in ["", "   ", " a ", "ab\ncd", "x\u{0}y", String(repeating: "é", count: 257)] {
+            XCTAssertEqual(lookup(all, incomplete: true, query: text), lookup([], query: text))
+        }
+        for source in SearchSource.allCases {
+            XCTAssertEqual(lookup(all, source: source), lookup([], source: source))
+        }
+    }
+
+    func testHomeOnlyIncludesAvailableFavoritesRecentsAndGlobalTitleChoices() {
+        let starred = item("drive:1", "Zulu")
+        let recent = item("drive:2", "Yellow")
+        let saved = item("drive:3", "Xerox")
+        let scoped = item("drive:4", "Scope")
+        let body = item("drive:5", "Private")
+        let gone = item("drive:6", "Unavailable")
+        let rows = [starred, recent, saved, scoped, body, item("app:1", "Alpha", .apps)]
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: rows)
+        XCTAssertTrue(ranking.home().isEmpty)
+        ranking.usage.recordOpen(starred, query: "z")
+        ranking.usage.recordOpen(recent, query: "yellow")
+        ranking.usage.setFavorite(true, for: gone)
+        ranking.usage.setFavorite(true, for: starred)
+        ranking.usage.setPreferred(saved, for: "xx")
+        ranking.usage.setPreferred(saved, for: "copy")
+        ranking.usage.setPreferred(scoped, for: "sc", source: .drive)
+        ranking.usage.recordOpen(body, query: "hidden", fullText: true)
+        XCTAssertEqual(ranking.home(), [starred, recent, saved])
+        XCTAssertEqual(ranking.home { $0.filter { $0.id != starred.id } }, [recent, saved])
+        XCTAssertEqual(ranking.search("copy").first, saved)
+        ranking.usage.setFavorite(false, for: starred)
+        XCTAssertEqual(ranking.home(), [recent, starred, saved])
+        ranking.index = SearchIndex(items: [recent])
+        XCTAssertEqual(ranking.home(), [recent])
+    }
+
+    func testCloudRenameReplacesTheCachedRowWithoutCollapsingNamesakes() {
+        let old = item("drive:1", "August Budget")
+        let fresh = item(old.id, "October Budget")
+        let other = item("drive:2", fresh.title)
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [old, other])
+        ranking.usage.setPreferred(old, for: "budget")
+        XCTAssertEqual(ranking.search("budget").first, old)
+        let late = ranking.search("budget", indexedTitleMatches: [fresh, fresh, other])
+        XCTAssertEqual(late, [fresh, other])
+        let body = ranking.search("invoices", fullText: true, contentMatches: [fresh, fresh])
+        XCTAssertEqual(body, [fresh])
+        XCTAssertEqual(ranking.search("budget").first, old)
+        XCTAssertEqual(ranking.index.item(withID: old.id), old)
     }
 
     @MainActor

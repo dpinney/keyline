@@ -10,6 +10,9 @@ final class LauncherModel: ObservableObject {
     #endif
     @Published private var searchText = ""
     @Published private var filter: SearchSource?
+    // A URL or handoff is not a request to forward its contents. Navigation
+    // and account refreshes must keep the original query local.
+    private var localLaunchQuery = false
     // A user can type immediately after Tab, even if resolving a provider
     // bookmark or building a destination index takes longer than one frame.
     @Published private var nextFilter: String?
@@ -25,6 +28,7 @@ final class LauncherModel: ObservableObject {
         get { searchText }
         set {
             guard newValue != searchText else { return }
+            if isGlobalSearch && newValue.isEmpty { localLaunchQuery = false }
             searchText = newValue
             updateSearch()
         }
@@ -46,6 +50,71 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var lookupInProgress = false
     var fullTextSearching: Bool { searchesFullText && lookupInProgress }
     @Published private(set) var lookupStatus: String?
+    @Published private var onlinePermissions = OnlineSearchPermissions()
+
+    private func accountKey(for provider: OnlineAccount) -> String? {
+        switch provider {
+        case .drive: account?.id
+        case .iCloudMail: mailPrefix
+        case .fastmail: fastmail.namespace
+        }
+    }
+
+    func automaticallySearches(_ provider: OnlineAccount) -> Bool {
+        onlinePermissions.allows(provider, owner: accountKey(for: provider))
+    }
+
+    func setAutomaticSearch(_ enabled: Bool, for provider: OnlineAccount) {
+        guard let owner = accountKey(for: provider), automaticallySearches(provider) != enabled else { return }
+        onlinePermissions.set(provider, owner: enabled ? owner : nil)
+        guard isGlobalSearch, source == nil, !searchesFullText, hasQuery else { return }
+        if provider == .fastmail {
+            cancelFastmailSearch()
+            rank(retaining: selectedID)
+            scheduleFastmailSearch()
+        } else {
+            scheduleLookup(keepingSelection: true)
+        }
+    }
+
+    func forgetAutomaticSearch(_ provider: OnlineAccount) {
+        onlinePermissions.set(provider, owner: nil)
+    }
+
+    var showingHome: Bool { isGlobalSearch && source == nil && !hasQuery && !showExamples }
+
+    var needsSourceSetup: Bool {
+        !initialLoad && enabledSharedSources.isEmpty && !platformExtras && !pairing.connected &&
+            searchableBookmarks == 0 && searchableHistory == 0 && shortcutCount == 0 && appShortcuts.isEmpty
+    }
+
+    // Offer the explicit filters for accounts which haven't received this
+    // query. A link can seed the field, but only the user can send its text.
+    var manualOnlineSources: Set<SearchSource> {
+        guard isGlobalSearch, source == nil || source == .files, !searchesFullText,
+              query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }
+        var manual = Set<SearchSource>()
+        if account != nil, !driveOffline,
+           source == .files || localLaunchQuery || !automaticallySearches(.drive),
+           driveCoveragePartial || driveBusy || !results.contains(where: { $0.source == .drive }) {
+            manual.insert(.drive)
+        }
+        if source == nil,
+           (mailUsername != nil && (localLaunchQuery || !automaticallySearches(.iCloudMail))) ||
+           (fastmail.username != nil && (localLaunchQuery || !automaticallySearches(.fastmail))) {
+            manual.insert(.mail)
+        }
+        return manual
+    }
+
+    private var lookupPlan: OnlineLookup {
+        let allowed = !localLaunchQuery && source == nil && !searchesFullText
+            ? Set(OnlineAccount.allCases.filter { automaticallySearches($0) }) : []
+        return OnlineLookup(source: source, fullText: searchesFullText, query: query,
+                            incompleteDrive: driveCache == nil || driveCoveragePartial || driveBusy ||
+                                driveCache?.snapshot.isProvisional == true || driveNotice != nil,
+                            results: results, automatic: allowed)
+    }
     #if os(macOS)
     @Published private(set) var spotlightScope = SpotlightScope(defaults: .standard)
     @Published private(set) var spotlightSearching = false
@@ -68,8 +137,8 @@ final class LauncherModel: ObservableObject {
     @Published private var driveNotice: DriveNotice?
     var driveOffline: Bool { driveNotice == .offline }
     var showingOnlineDriveResults: Bool {
-        isGlobalSearch && source == .drive && !lookupMatches.isEmpty &&
-            results.contains { $0.source == .drive && !ranking.index.contains(id: $0.id) }
+        isGlobalSearch && (source == .drive || source == nil) && !lookupMatches.isEmpty &&
+            results.contains { $0.source == .drive && ranking.index.item(withID: $0.id)?.title != $0.title }
     }
     var driveMessage: String? {
         switch driveNotice {
@@ -585,6 +654,7 @@ final class LauncherModel: ObservableObject {
         cancelNavigationLoad()
         page = .search
         history = []
+        localLaunchQuery = !query.isEmpty
         searchText = query
         filter = nil
         updateSearch()
@@ -730,6 +800,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func clearDrive() async {
+        forgetAutomaticSearch(.drive)
         account = nil
         driveCache = nil
         if !isGlobalSearch || navigationLoading { reset() }
@@ -953,6 +1024,7 @@ final class LauncherModel: ObservableObject {
         let account = snapshot?.username ?? username
         let changedAccount = mailUsername != account
         if changedAccount {
+            if mailUsername != nil { forgetAutomaticSearch(.iCloudMail) }
             mailUsername = account
             if let origin = page.send?.origin, origin.source == .mail, origin.id.hasPrefix("mail:"),
                origin.mailRowID == nil, !mailAvailable(origin) {
@@ -2323,6 +2395,7 @@ final class LauncherModel: ObservableObject {
             if previousAccount != nil && (!isGlobalSearch || navigationLoading) { reset() }
             refreshedAt = nil
         }
+        if let previousAccount, previousAccount.id != signedIn.id { forgetAutomaticSearch(.drive) }
         account = signedIn
         if previousAccount?.id != signedIn.id { refreshLookup(for: .drive, accountChanged: true) }
         showExamples = false
@@ -2402,13 +2475,15 @@ final class LauncherModel: ObservableObject {
         scheduleSpotlight()
         scheduleAppleMailSearch()
         #endif
-        scheduleFastmailSearch()
+        cancelFastmailSearch()
         scheduleLookup(keepingSelection: false)
+        scheduleFastmailSearch()
     }
 
     private func scheduleFastmailSearch() {
-        guard fastmail.username != nil else { return }
-        searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText))
+        guard fastmail.username != nil, !localLaunchQuery || source == .mail || searchesFullText else { return }
+        searchFastmail(learnedID: usage.learnedID(for: query, source: source, fullText: searchesFullText),
+                       allowInAll: lookupPlan.fastmail)
     }
 
     func rankFastmailResults() {
@@ -2509,7 +2584,7 @@ final class LauncherModel: ObservableObject {
         // An in-flight title lookup can span the first page and the final
         // index. Only an account change invalidates those title results.
         guard isGlobalSearch, searchesFullText || accountChanged,
-              source == changedSource || (source == nil && searchesFullText) else { return }
+              source == changedSource || source == nil else { return }
         scheduleLookup(keepingSelection: true)
     }
 
@@ -2524,13 +2599,10 @@ final class LauncherModel: ObservableObject {
     private func scheduleLookup(keepingSelection: Bool) {
         cancelLookup()
         rank(retaining: keepingSelection ? selectedID : nil)
-        guard isGlobalSearch else { return }
+        guard isGlobalSearch, !localLaunchQuery || source != nil || searchesFullText else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullText = searchesFullText
-        let plan = OnlineLookup(source: source, fullText: fullText, query: text,
-                                incompleteDrive: driveCache == nil || driveCoveragePartial ||
-                                    driveCache?.snapshot.isProvisional == true || driveBusy,
-                                results: results)
+        let plan = lookupPlan
         let driveAccount = plan.drive ? account : nil
         let snapshot = driveCache?.snapshot
         let username = plan.mail ? mailUsername : nil
@@ -2543,8 +2615,9 @@ final class LauncherModel: ObservableObject {
             return
         }
         lookupInProgress = true
+        let delay = fullText ? 300 : (source == nil ? 500 : 400)
         lookupTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(fullText ? 300 : 400)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             await self?.searchMore(text, fullText: fullText, driveAccount: driveAccount, snapshot: snapshot,
                                    username: username, files: files, documents: documents)
         }
@@ -2591,6 +2664,7 @@ final class LauncherModel: ObservableObject {
             for await match in group {
                 guard !Task.isCancelled else { return }
                 lookupMatches.append(contentsOf: match.items)
+                if match.driveOffline { driveNotice = .offline }
                 if match.partial { partial.append(match.source.title) }
                 if match.failed { unavailable.append(match.source.title) }
                 if !match.items.isEmpty { rank(retaining: selectedID) }
@@ -2650,7 +2724,9 @@ final class LauncherModel: ObservableObject {
         mergePairedLearning()
         driveBrowser = prepared?.1
         if isGlobalSearch {
-            rank()
+            // A deliberate choice already follows its ID across a full
+            // rebuild, even if that item moved beyond the normal result limit.
+            rank(retaining: hasQuery && chosenID == nil ? selectedID : nil)
         } else {
             await refreshBrowsePage()
         }
@@ -2659,6 +2735,14 @@ final class LauncherModel: ObservableObject {
     private func visibleRows(_ matches: [SearchItem]) -> [SearchItem] {
         var rows = matches
         if source == nil || source == .files || source == .drive {
+            // Rebuilding is asynchronous. Hide the old account immediately,
+            // while admitting authenticated results before the first page.
+            let prefix = driveCache.map { "drive:\($0.snapshot.accountID):" }
+            rows.removeAll { item in
+                guard item.source == .drive else { return false }
+                guard account != nil else { return true }
+                return prefix.map { !item.id.hasPrefix($0) } ?? !lookupMatches.contains(item)
+            }
             rows = fileLocations.unique(rows, retaining: chosenID)
         }
         if source == nil || source == .contacts || source == .calendar || source == .reminders {
@@ -2717,6 +2801,11 @@ final class LauncherModel: ObservableObject {
         var target = isGlobalSearch ? usage.learnedID(for: query, source: source, fullText: searchesFullText) : nil
         switch page {
         case .search:
+            if showingHome {
+                let home = ranking.home(visible: visibleRows)
+                if home != results { results = home }
+                break
+            }
             #if os(macOS)
             let learnedURLs = Set(learnedFiles.compactMap { $0.url?.standardizedFileURL })
             let matches = learnedFiles + spotlightItems.filter { item in
@@ -3135,6 +3224,7 @@ private struct LookupResult: Sendable {
     var items: [SearchItem] = []
     var partial = false
     var failed = false
+    var driveOffline = false
 
     static func search(
         _ source: SearchSource,
@@ -3145,6 +3235,11 @@ private struct LookupResult: Sendable {
             return Self(source: source, items: items, partial: partial)
         } catch is CancellationError {
             return Self(source: source)
+        } catch GoogleOAuth.Failure.connection where source == .drive {
+            return Self(source: source, driveOffline: true)
+        } catch let error as URLError where source == .drive &&
+            (error.code == .notConnectedToInternet || error.code == .networkConnectionLost) {
+            return Self(source: source, driveOffline: true)
         } catch {
             return Self(source: source, failed: true)
         }

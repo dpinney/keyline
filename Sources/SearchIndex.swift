@@ -84,6 +84,21 @@ struct SearchUsage: Codable, Equatable, Sendable {
         }
     }
 
+    // All opens on the user's own choices. Don't expose terms learned in
+    // Full Text or in a particular filter on the unfiltered home screen.
+    fileprivate var homeIDs: [String] {
+        var ids = quickIDs
+        var seen = Set(ids)
+        let learned = preferences.compactMap { key, value -> Preference? in
+            key.hasPrefix(":") && value.hasTarget && !seen.contains(value.itemID) ? value : nil
+        }.sorted {
+            if $0.explicit != $1.explicit { return $0.explicit }
+            return $0.stamp == $1.stamp ? $0.itemID < $1.itemID : $0.stamp > $1.stamp
+        }
+        for item in learned where seen.insert(item.itemID).inserted { ids.append(item.itemID) }
+        return ids
+    }
+
     fileprivate var openedIDs: Dictionary<String, [String: Int]>.Keys { countsByItem.keys }
 
     // A short query may match thousands of titles. When only a handful
@@ -609,9 +624,19 @@ struct SearchIndex: Sendable {
         let contentIDs = fullText ? Set(contentMatches.map(\.id)) : []
         let indexedTitleIDs = Set(indexedTitleMatches.map(\.id))
         var seen = Set<String>()
+        var replaced = Set<Int>()
         let provided = fullText ? indexedTitleMatches + contentMatches : indexedTitleMatches
-        let additional = provided.compactMap { item in
-            offsetsByID[item.id] == nil && seen.insert(item.id).inserted ? Entry(item) : nil
+        let additional = provided.compactMap { item -> Entry? in
+            guard seen.insert(item.id).inserted else { return nil }
+            if let offset = offsetsByID[item.id] {
+                // A cloud rename can arrive ahead of the changes feed. Score
+                // and open the current title, without mutating the saved index.
+                let cached = entries[offset].item
+                guard item.source == .drive, cached.source == .drive,
+                      item.title != cached.title else { return nil }
+                replaced.insert(offset)
+            }
+            return Entry(item)
         }.sorted { $0.precedes($1) }
         let queryMask = SearchText.mask(of: compact)
         // Never autocorrect initials, version numbers, dates or literal symbols.
@@ -630,6 +655,7 @@ struct SearchIndex: Sendable {
 
         @inline(__always)
         func consider(_ entry: Entry, at index: Int) {
+            if !replaced.isEmpty && replaced.contains(index) { return }
             if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true,
                                             shortcutLauncher: entry.shortcutLauncher) { return }
             let match: (tier: MatchTier, quality: Int)?
@@ -979,6 +1005,11 @@ private enum SearchText {
 /// Cache only the first window of local matches, never remote responses
 /// or a second copy of the full catalog.
 struct LauncherRanking {
+    func home(visible: ([SearchItem]) -> [SearchItem] = { $0 }) -> [SearchItem] {
+        let candidates = usage.homeIDs.compactMap { index.item(withID: $0) }
+        return Array(visible(candidates).prefix(SearchIndex.defaultLimit))
+    }
+
     /// Preserve the highlighted row under a finger when a provider finishes.
     /// A new keystroke or a resolved abbreviation always gets fresh ranking.
     static func stabilize(_ rows: [SearchItem], keeping id: String?, old: [SearchItem],

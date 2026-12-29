@@ -5,6 +5,7 @@ import Foundation
 final class FastmailModel {
     struct Status {
         var username: String?
+        var namespace: String?
         var count = 0
         var busy = false
         var searching = false
@@ -78,12 +79,18 @@ extension LauncherModel {
         fastmail.busy = true
         defer { fastmail.busy = false }
         do {
-            let username = try await fastmailStore.service.connectedUsername()
-            guard username != nil else {
+            guard let account = try await fastmailStore.service.connectedAccount() else {
                 if fastmail.username != nil { await applyFastmail(nil) }
                 return
             }
-            fastmail.username = username
+            // Don't wait for a large header refresh before searching a saved
+            // account. The service checks this namespace again before sending.
+            if account.namespace != fastmail.namespace {
+                if fastmail.namespace != nil { await applyFastmail(nil) }
+                fastmail.username = account.username
+                fastmail.namespace = account.namespace
+                await updateFastmailResults(rebuildIndex: false)
+            }
             let snapshot = try await fastmailStore.service.refresh()
             await applyFastmail(snapshot)
         } catch is CancellationError {
@@ -99,12 +106,16 @@ extension LauncherModel {
         fastmailStore.checkedAt = ContinuousClock.now
         // A periodic refresh with unchanged headers should not dislodge a
         // selected archive hit. In-flight searches need a new session.
-        if let snapshot, snapshot.username == fastmail.username, !changed,
+        if let snapshot, snapshot.namespace == fastmail.namespace, snapshot.username == fastmail.username, !changed,
            !fastmail.searching, fastmail.message == nil, fastmail.searchMessage == nil,
            !fastmailStore.needsToken { return }
         cancelFastmailSearch()
         fastmailStore.needsToken = false
+        if snapshot == nil || (fastmail.namespace != nil && snapshot?.namespace != fastmail.namespace) {
+            forgetAutomaticSearch(.fastmail)
+        }
         fastmail.username = snapshot?.username
+        fastmail.namespace = snapshot?.namespace
         fastmail.count = rows.count
         fastmail.message = nil
         await updateFastmailResults(rebuildIndex: changed)
@@ -128,16 +139,15 @@ extension LauncherModel {
         if fastmail.searchMessage != nil { fastmail.searchMessage = nil }
     }
 
-    /// All searches recent subjects on-device. Send a title query only in
-    /// the Mail filter. Resolve older learned targets by opaque ID alone.
-    func searchFastmail(learnedID: String?) {
+    func searchFastmail(learnedID: String?, allowInAll: Bool) {
         cancelFastmailSearch()
-        guard fastmail.username != nil, !fastmailStore.needsToken, isGlobalSearch,
+        guard let namespace = fastmail.namespace, !fastmailStore.needsToken, isGlobalSearch,
               source == .mail || source == nil, hasQuery else { return }
         let fullText = searchesFullText
         let uncached = learnedID.flatMap { fastmailStore.contains($0) ? nil : $0 }
         guard let request = FastmailSource.searchRequest(query: query, source: source,
-            fullText: fullText, learnedID: uncached) else { return }
+            fullText: fullText, learnedID: uncached, allowInAll: allowInAll) else { return }
+        let delay = request.text.isEmpty ? 100 : (source == nil && !fullText ? 500 : 350)
         fastmail.searching = true
         fastmailStore.task = Task { [weak self, service = fastmailStore.service] in
             defer {
@@ -147,9 +157,10 @@ extension LauncherModel {
                 }
             }
             do {
-                try await Task.sleep(for: .milliseconds(request.learnedID == nil ? 350 : 100))
-                let hits = try await service.search(request.text, fullText: fullText, learnedID: request.learnedID)
-                guard !Task.isCancelled, let self else { return }
+                try await Task.sleep(for: .milliseconds(delay))
+                let hits = try await service.search(request.text, fullText: fullText, learnedID: request.learnedID,
+                                                    expectedNamespace: namespace)
+                guard !Task.isCancelled, let self, fastmail.namespace == namespace else { return }
                 fastmailStore.matches = hits
                 if !hits.isEmpty { rankFastmailResults() }
             } catch is CancellationError {

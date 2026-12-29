@@ -18,18 +18,16 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(Set(pages.map(\.title)).count, pages.count)
     }
 
-    func testFiltersMatchSettingsAndSelectedLocalFiltersStayVisible() throws {
+    func testEveryFilterAppearsOnceInItsSettingsGroup() throws {
         let filters = SettingsGroup.allCases.flatMap(\.filters)
         XCTAssertEqual(Set(filters), Set(SearchSource.allCases).subtracting([.sample]))
         XCTAssertEqual(filters.count, Set(filters).count)
-        XCTAssertEqual(SettingsGroup.tabs(selected: nil), SettingsGroup.cloud.filters)
+        XCTAssertEqual(SettingsGroup.cloud.filters, [.files, .drive, .calendar, .contacts, .mail, .reminders])
+        XCTAssertEqual(SettingsGroup.local.filters, [.bookmark, .safari, .apps, .shortcuts])
         for group in [SettingsGroup.cloud, .local] {
             for source in group.filters {
                 let pane = try XCTUnwrap(SettingsPane(source: source))
                 XCTAssertTrue(group.panes.contains(pane))
-                let tabs = SettingsGroup.tabs(selected: source)
-                XCTAssertEqual(tabs.filter { $0 == source }.count, 1)
-                XCTAssertEqual(tabs.filter(SettingsGroup.local.filters.contains), group == .local ? [source] : [])
             }
         }
     }

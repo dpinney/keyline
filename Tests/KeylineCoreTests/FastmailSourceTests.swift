@@ -137,6 +137,35 @@ final class FastmailSourceTests: XCTestCase {
         XCTAssertEqual(opaque?.learnedID, target)
         XCTAssertEqual(FastmailSource.searchRequest(query: " test ", source: .mail, fullText: false, learnedID: nil)?.text, "test")
         XCTAssertEqual(FastmailSource.searchRequest(query: "public", source: nil, fullText: true, learnedID: nil)?.text, "public")
+        XCTAssertEqual(FastmailSource.searchRequest(query: " report ", source: nil, fullText: false,
+                                                   learnedID: nil, allowInAll: true)?.text, "report")
+        XCTAssertNil(FastmailSource.searchRequest(query: "r", source: nil, fullText: false,
+                                                 learnedID: nil, allowInAll: true))
+        XCTAssertNil(FastmailSource.searchRequest(query: "report", source: .files, fullText: false,
+                                                 learnedID: nil, allowInAll: true))
+    }
+
+    func testAutomaticSubjectSearchRequiresTheConsentingAccount() async throws {
+        let server = try MockHTTP([
+            session(), reply(query([])), reply(query(["M3"]), headers(["M3"]))
+        ])
+        let service = source(server)
+        let snapshot = try await service.connect(token: token)
+        XCTAssertFalse(snapshot.namespace.isEmpty)
+        XCTAssertFalse(snapshot.namespace.contains(snapshot.username))
+        let active = try await service.connectedAccount()
+        XCTAssertEqual(active?.namespace, snapshot.namespace)
+        do {
+            _ = try await service.search("private", fullText: false, expectedNamespace: "other")
+            XCTFail("An account switch must cancel a pending search")
+        } catch is CancellationError {}
+        let before = await server.sent
+        XCTAssertEqual(before.count, 2)
+        let result = try await service.search("Survey", fullText: false, expectedNamespace: snapshot.namespace)
+        XCTAssertEqual(result.map(\.title), ["Survey Report M3"])
+        let sent = await server.sent
+        XCTAssertEqual(sent.count, 3)
+        XCTAssertEqual(try args(sent[2])["filter"] as? [String: String], ["subject": "Survey"])
     }
 
     func testSubjectAndTextUseSingleRequestAndLearnedIDFetchesNoQuery() async throws {
@@ -216,7 +245,7 @@ final class FastmailSourceTests: XCTestCase {
         catch { XCTAssertEqual(error as? FastmailSource.Failure, .keychain) }
         XCTAssertEqual(store.data, previous)
         let restored = source(server, store)
-        let username = try await restored.connectedUsername()
+        let username = try await restored.connectedAccount()?.username
         XCTAssertEqual(username, "alex@example.com")
         for _ in 0...1 {
             do { _ = try await restored.search("mail", fullText: false); XCTFail("Revoked token") }

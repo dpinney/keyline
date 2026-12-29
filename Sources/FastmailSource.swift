@@ -11,6 +11,7 @@ actor FastmailSource {
 
     struct Snapshot: Sendable {
         let username: String
+        let namespace: String
         let items: [SearchItem]
     }
 
@@ -44,6 +45,10 @@ actor FastmailSource {
         let account: String
         let username: String
         var description: String { "FastmailCredentials(<redacted>)" }
+        var namespace: String {
+            let hash = SHA256.hash(data: Data(account.utf8))
+            return "fastmail:" + hash.prefix(16).map { String(format: "%02x", $0) }.joined() + ":"
+        }
     }
 
     private let store: any TokenStore
@@ -65,8 +70,9 @@ actor FastmailSource {
         self.transport = transport
     }
 
-    func connectedUsername() throws -> String? {
-        try session?.credentials.username ?? stored()?.username
+    func connectedAccount() throws -> (username: String, namespace: String)? {
+        guard let saved = try session?.credentials ?? stored() else { return nil }
+        return (saved.username, saved.namespace)
     }
 
     private func stored() throws -> Credentials? {
@@ -121,7 +127,7 @@ actor FastmailSource {
         denied = false
         retryAfter = nil
         recent = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-        return Snapshot(username: next.credentials.username, items: items)
+        return Snapshot(username: next.credentials.username, namespace: next.credentials.namespace, items: items)
     }
 
     func disconnect() throws {
@@ -150,24 +156,28 @@ actor FastmailSource {
         }
     }
 
-    /// Keep ordinary launcher input local. A previously learned remote
-    /// message can be resolved from All using its opaque identifier alone.
+    /// Without permission to send text, a learned remote message can still
+    /// be resolved from All by its opaque identifier alone.
     static func searchRequest(query: String, source: SearchSource?, fullText: Bool,
-                              learnedID: String?) -> (text: String, learnedID: String?)? {
+                              learnedID: String?, allowInAll: Bool = false) -> (text: String, learnedID: String?)? {
         guard source == nil || source == .mail else { return nil }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let target = learnedID.flatMap { $0.hasPrefix("fastmail:") ? $0 : nil }
-        if (source == .mail || fullText) && text.count >= 2 { return (text, target) }
+        if (source == .mail || fullText || allowInAll) && text.count >= 2 { return (text, target) }
         guard let target else { return nil }
         return ("", target)
     }
 
     /// An empty query retrieves a saved target by ID without sending the
     /// abbreviation. Only IDs in the current account's namespace may be used.
-    func search(_ query: String, fullText: Bool, learnedID: String? = nil) async throws -> [SearchItem] {
+    func search(_ query: String, fullText: Bool, learnedID: String? = nil,
+                expectedNamespace: String? = nil) async throws -> [SearchItem] {
         try Task.checkCancellation()
         guard !denied else { throw Failure.unauthorized }
+        if let expectedNamespace, try connectedAccount()?.namespace != expectedNamespace {
+            throw CancellationError()
+        }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 512, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { throw Failure.query }
@@ -279,10 +289,7 @@ actor FastmailSource {
         let api: URL
         let batch: Int
         let transport: Transport
-        private var prefix: String {
-            let hash = SHA256.hash(data: Data(credentials.account.utf8))
-            return "fastmail:" + hash.prefix(16).map { String(format: "%02x", $0) }.joined() + ":"
-        }
+        private var prefix: String { credentials.namespace }
 
         func emailID(from id: String) -> String? {
             let namespace = prefix
