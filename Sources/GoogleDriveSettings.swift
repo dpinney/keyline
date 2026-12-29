@@ -34,7 +34,7 @@ struct GoogleDriveSettings: View {
                     }
                     .disabled(model.driveBusy)
                 }
-                if (model.driveMessage != nil && !model.driveOffline) || model.googleWarning != nil {
+                if model.canReconnectDrive {
                     Button("Reconnect Google Drive", systemImage: "person.crop.circle") {
                         Task { await model.connectDrive() }
                     }

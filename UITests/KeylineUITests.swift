@@ -425,11 +425,14 @@ final class KeylineUITests: XCTestCase {
         field.tap()
         field.typeText("ar")
         XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        XCTAssertTrue(eye.isHittable)
+        XCTAssertFalse(fileRow.isSelected, "Missing abbreviations must not arm Return on a different file")
         let forget = app.buttons["Forget abbreviation"]
         XCTAssertTrue(forget.waitForExistence(timeout: 15), app.debugDescription)
         capture("Keyline-iPhone-Abbreviation")
         forget.tap()
         XCTAssertTrue(forget.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(fileRow.isSelected)
         app.buttons["Actions for Aster Report.txt"].tap()
         tapButton("Quick Look", in: app)
         // The launcher remains in the accessibility tree underneath Quick Look.

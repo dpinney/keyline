@@ -144,10 +144,15 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var driveBusy = false
     private enum DriveNotice: Equatable {
         case offline
+        case indexUnavailable
         case message(String)
     }
     @Published private var driveNotice: DriveNotice?
     var driveOffline: Bool { driveNotice == .offline }
+    var canReconnectDrive: Bool {
+        if case .message = driveNotice { return true }
+        return googleWarning != nil
+    }
     var showingOnlineDriveResults: Bool {
         isGlobalSearch && (source == .drive || source == nil) && !lookupMatches.isEmpty &&
             results.contains { $0.source == .drive && ranking.index.item(withID: $0.id)?.title != $0.title }
@@ -157,6 +162,8 @@ final class LauncherModel: ObservableObject {
         case .offline:
             return driveCount > 0 ? "Drive is offline. You can still search saved titles."
                 : "Drive is offline. Connect to the internet to load file titles."
+        case .indexUnavailable:
+            return "Drive couldn’t update the index. You can search online or try Rebuild Drive index."
         case .message(let text): return text
         case nil: return nil
         }
@@ -2468,7 +2475,9 @@ final class LauncherModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            driveNotice = Self.offline(error) ? .offline : .message(error.localizedDescription)
+            if Self.offline(error) { driveNotice = .offline }
+            else if error is URLError { driveNotice = .indexUnavailable }
+            else { driveNotice = .message(error.localizedDescription) }
         }
     }
 

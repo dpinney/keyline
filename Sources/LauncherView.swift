@@ -652,8 +652,8 @@ struct LauncherView: View {
     private var controls: some View {
         #if os(iOS)
         if !compact && !model.preparingDestinations && !model.results.isEmpty &&
-            (model.hasQuery || model.sendTitle != nil || !showFileSetup) && !dynamicTypeSize.isAccessibilitySize {
-            let single = model.results.count == 1 && model.selected != nil
+            model.selectedID != nil && !dynamicTypeSize.isAccessibilitySize {
+            let single = model.results.count == 1
             HStack(spacing: 0) {
                 if model.sendTitle != nil {
                     Button {
@@ -943,13 +943,15 @@ struct LauncherView: View {
                                 + (suggested ? ", suggested destination" : "")
                                 + (learned || saved ? ", learned abbreviation" : ""))
             #if os(iOS)
-            if selected && model.sendTitle == nil && !item.isFolder && item.source != .apps {
+            // A missing abbreviation deliberately leaves its replacement
+            // unselected. The one remaining file can still be inspected.
+            if (selected || model.results.count == 1) && model.sendTitle == nil && !item.isFolder && item.source != .apps {
                 Button { _ = preview(item) } label: {
                     Image(systemName: "eye").font(.system(size: 16))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(accent)
+                .foregroundStyle(selected ? accent : Color.secondary)
                 .accessibilityLabel("Quick Look for \(item.title)")
             }
             #endif

@@ -299,8 +299,7 @@ enum SimulatorSmoke {
             model.source = .files
             model.smokeStatus = "PASS"
         } catch {
-            // The diagnostic lives in the launcher header, which is hidden
-            // inside a destination. Unwind before reporting a failed step.
+            // Unwind the destination before reporting a failed step.
             model.launchSearch()
             model.smokeStatus = error.localizedDescription
         }
