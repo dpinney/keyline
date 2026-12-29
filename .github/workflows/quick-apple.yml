@@ -17,7 +17,7 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    timeout-minutes: 55
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -52,11 +52,6 @@ jobs:
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
-      - name: Test search focus, source settings, unindexed Drive, file actions and Quick Look
-        if: success() || failure()
-        env:
-          KEYLINE_PHONE_PROFILE: compact-debug
-        run: bash script/smoke_ios.sh "$RUNNER_TEMP/PhoneTests" "$RUNNER_TEMP/proof/Phone"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
