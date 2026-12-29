@@ -455,12 +455,15 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
         capture("Keyline-iPhone-General")
         tapButton("Export learning", in: app, scrollIfNeeded: true)
+        // Files starts a separate process on a fresh simulator. The sheet
+        // can be visible well before it exposes its controls to XCTest.
+        let pickerTimeout: TimeInterval = 60
         let save = app.buttons["Save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(save.waitForExistence(timeout: pickerTimeout), app.debugDescription)
         let local = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label == %@", "On My iPhone", "On My iPhone")
         ).firstMatch
-        XCTAssertTrue(local.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(local.waitForExistence(timeout: pickerTimeout), app.debugDescription)
         capture("Keyline-iPhone-Files-Export")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 10), app.debugDescription)
@@ -476,7 +479,7 @@ final class KeylineUITests: XCTestCase {
             app.tabBars.buttons["Browse"].tap()
             if !file.waitForExistence(timeout: 2), local.exists { local.tap() }
         }
-        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(file.waitForExistence(timeout: pickerTimeout), app.debugDescription)
         file.tap()
         let open = app.buttons["Open"]
         XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
