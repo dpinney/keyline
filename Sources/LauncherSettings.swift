@@ -78,7 +78,7 @@ struct LauncherSettings: View {
                 detail(selection)
             }
         }
-        .frame(width: 735, height: 608)
+        .frame(width: 735, height: 628)
     }
     #else
     private var settings: some View {
@@ -165,7 +165,7 @@ struct LauncherSettings: View {
         #if os(macOS)
         case .device: "Spotlight and Apple Mail"
         case .general: "Hotkey and suggestions"
-        case .updates: "Automatic updates"
+        case .updates: "Installed \(UpdateSettings.installed)"
         #else
         case .general: "Suggestions and learning"
         #endif
@@ -401,15 +401,15 @@ private struct MacShortcutSettings: View {
 
 private struct UpdateSettings: View {
     @ObservedObject var launcher: MacLauncherDelegate
-    private var installed: String {
+    static let installed: String = {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
         return "\(version) (\(build))"
-    }
+    }()
 
     var body: some View {
         Section("Updates") {
-            LabeledContent("Installed version", value: installed)
+            LabeledContent("Installed version", value: Self.installed)
             if launcher.canUpdate {
                 Toggle("Install updates automatically", isOn: Binding(
                     get: { launcher.automaticUpdates }, set: { launcher.setAutomaticUpdates($0) }
