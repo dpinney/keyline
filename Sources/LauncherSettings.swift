@@ -255,9 +255,9 @@ struct LauncherSettings: View {
                     }
             }
         } header: {
-            Text("Send To")
+            Text("Actions")
         } footer: {
-            Text("Tab or the send arrow shows frequent choices first for each kind of item. History stays on this device.")
+            Text("Press Tab or tap the arrow on a result to see frequent destinations first. History stays on this device.")
         }
         Section {
             if cloudAvailable {
