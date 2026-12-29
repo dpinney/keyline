@@ -16,8 +16,8 @@ struct GoogleDriveSettings: View {
     }
 
     var body: some View {
-        Section("Google Drive") {
-            Text("Sign in on each device for account-wide search. Full Text sends your query to Google.")
+        Section("Account-wide search") {
+            Text("Sign in on each device to search Drive titles offline. Full Text sends your query to Google.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let account = model.account {
                 Label(account.email ?? "Connected", systemImage: "checkmark.circle")
@@ -48,7 +48,7 @@ struct GoogleDriveSettings: View {
                     Task { await model.connectDrive() }
                 }
                 .disabled(model.driveBusy)
-                Text("Search filenames and folders offline after the first sync. Keyline asks for read-only file information.")
+                Text("Keyline requests read-only access to file information.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 clientSetup
@@ -88,6 +88,7 @@ struct GoogleDriveSettings: View {
         } else {
             Section {
                 Button("Open Files & Folders", systemImage: "folder", action: manageFolders)
+                    .accessibilityIdentifier("drive-open-files")
                 Text("If the folder appears in Files or Finder, add it directly without a Google client ID.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

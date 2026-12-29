@@ -109,7 +109,7 @@ Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its
 
 | Section | What belongs here |
 | --- | --- |
-| **Mac & iPhone** | **Files & Folders**, **Mail Accounts** (Fastmail and iCloud Mail), **Calendar, Contacts & Reminders**, and **Device Sync**. |
+| **Mac & iPhone** | **Files & Folders**, **Mail Accounts** (Fastmail and iCloud Mail), **Permissions** (Calendar, Contacts and Reminders), and **Device Sync**. |
 | **Custom setup & imports** | Account-wide **Google Drive** search, **Safari Imports**, **Shortcuts** added by name, and **App Launchers** you create. |
 | **This Mac** or **This iPhone** | Optional platform features, **General** preferences and, on Mac, **Updates**. |
 
@@ -198,7 +198,7 @@ Return or a tap looks up the selected record again using its local identifier. F
 - **Apps** includes Maps, Shortcuts, Compose Email and Compose Message on both devices. Enable **Mac-Only Sources** for installed and running apps.
 - **Custom launchers** work on either device. To add an app, create a shortcut in Apple Shortcuts with an **Open App** action. In Keyline, open **Settings → App Launchers → Add an app launcher**, give the item a searchable name, and enter the exact shortcut name. You can also enter an app's launch URL. Custom launchers are stored on the device.
 
-Use the Contacts and Reminders filters or Settings to grant access. iOS supports limited Contacts access when the system offers it.
+Use the Contacts and Reminders filters or **Settings → Permissions** to grant access. iOS supports limited Contacts access when the system offers it.
 
 ## Connect Fastmail on Mac or iPhone
 

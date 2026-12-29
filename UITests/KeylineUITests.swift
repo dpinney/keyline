@@ -66,7 +66,16 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-apps"].exists)
         XCTAssertTrue(app.buttons["settings-shortcuts"].exists)
         capture("Keyline-iPhone-Custom")
-        if !app.buttons["settings-files"].isHittable { app.swipeDown() }
+        tapButton("settings-apps", in: app)
+        XCTAssertTrue(app.navigationBars["App Launchers"].waitForExistence(timeout: 8))
+        capture("Keyline-iPhone-App-Launchers")
+        backToSettings(app)
+        tapButton("settings-shortcuts", in: app, scrollIfNeeded: true)
+        let addNames = app.buttons["Add Names"]
+        XCTAssertTrue(addNames.waitForExistence(timeout: 8))
+        XCTAssertFalse(addNames.isEnabled)
+        capture("Keyline-iPhone-Shortcuts")
+        backToSettings(app)
         XCTAssertTrue(app.staticTexts["settings-group-custom"].waitForExistence(timeout: 8))
         tapButton("settings-safari", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
@@ -77,6 +86,7 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Import Safari bookmarks"].waitForExistence(timeout: 8))
         backToSettings(app)
         tapButton("settings-personal", in: app, scrollIfNeeded: true)
+        XCTAssertTrue(app.navigationBars["Permissions"].waitForExistence(timeout: 8))
         for name in ["Calendar", "Contacts", "Reminders"] {
             XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
         }
@@ -87,6 +97,7 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["settings-pin-files"].label, "Pin Files")
+        capture("Keyline-iPhone-Files-Settings")
         backToSettings(app)
         tapButton("settings-drive", in: app, scrollIfNeeded: true)
         // Exercise the same editor on a preconfigured build. Never start
@@ -144,6 +155,11 @@ final class KeylineUITests: XCTestCase {
             let setup = app.buttons["Set up Google Drive"]
             XCTAssertTrue(setup.waitForExistence(timeout: 10))
             setup.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            // A user who only wants one folder can skip the Google client setup.
+            tapButton("drive-open-files", in: app, scrollIfNeeded: true)
+            XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
+            app.navigationBars.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(field.waitForExistence(timeout: 8))
         }
         app.terminate()
@@ -437,6 +453,7 @@ final class KeylineUITests: XCTestCase {
         launchSettings(app)
         tapButton("settings-general", in: app, scrollIfNeeded: true)
         XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
+        capture("Keyline-iPhone-General")
         tapButton("Export learning", in: app, scrollIfNeeded: true)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
