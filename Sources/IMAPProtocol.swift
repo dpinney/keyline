@@ -291,16 +291,17 @@ enum IMAPWire {
         return quoted(value)
     }
 
-    static func textSearch(_ query: String) throws -> SearchCommand {
+    static func textSearch(_ query: String, subjectOnly: Bool = false) throws -> SearchCommand {
+        let field = subjectOnly ? "SUBJECT" : "TEXT"
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let bytes = Data(value.utf8)
         guard !bytes.isEmpty, bytes.count <= 512,
               bytes.allSatisfy({ $0 >= 32 && $0 != 127 })
         else { throw MailSourceError.invalidSearch }
         if bytes.allSatisfy({ $0 < 127 }) {
-            return SearchCommand(command: "UID SEARCH TEXT " + quoted(value), literal: nil)
+            return SearchCommand(command: "UID SEARCH \(field) " + quoted(value), literal: nil)
         }
-        return SearchCommand(command: "UID SEARCH CHARSET UTF-8 TEXT {\(bytes.count)}", literal: bytes)
+        return SearchCommand(command: "UID SEARCH CHARSET UTF-8 \(field) {\(bytes.count)}", literal: bytes)
     }
 
     private static func quoted(_ value: String) -> String {

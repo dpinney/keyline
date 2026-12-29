@@ -7,6 +7,27 @@ final class SharedSearchTests: XCTestCase {
         SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
     }
 
+    func testOnlineFallbackOnlyQueriesTheSelectedProvider() {
+        let cached = item("drive:a", "Annual Büdget")
+        func lookup(_ source: SearchSource?, results: [SearchItem] = [], incomplete: Bool = false,
+                    fullText: Bool = false) -> OnlineLookup {
+            OnlineLookup(source: source, fullText: fullText, query: "budget", incompleteDrive: incomplete,
+                         results: results)
+        }
+        for source in SearchSource.allCases.map(Optional.some) + [nil] {
+            XCTAssertEqual(lookup(source, incomplete: true).drive, source == .drive)
+            XCTAssertEqual(lookup(source, incomplete: true).mail, source == .mail)
+            XCTAssertEqual(lookup(source, fullText: true).drive, source == nil || source == .drive)
+            XCTAssertEqual(lookup(source, fullText: true).mail, source == nil || source == .mail)
+        }
+        XCTAssertTrue(lookup(.drive).drive)
+        XCTAssertTrue(lookup(.drive, results: [item("local", "Budget", .files)]).drive)
+        XCTAssertTrue(lookup(.drive, results: [item("drive:b", "Budjet")]).drive)
+        XCTAssertTrue(lookup(.drive, results: [cached], incomplete: true).drive)
+        XCTAssertFalse(lookup(.drive, results: [cached]).drive)
+        XCTAssertTrue(lookup(.mail, results: [item("mail:a", "Budget", .mail)]).mail)
+    }
+
     @MainActor
     func testSharedLauncherCatalogAndPrivatePairingChanges() async throws {
         let common = await ApplicationSource.items(custom: [])

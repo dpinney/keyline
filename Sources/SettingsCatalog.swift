@@ -1,41 +1,56 @@
 /// Keep the same setup routes in the sidebar, on the phone and from filters.
 /// Groups describe setup, not the contents of a particular user's indexes.
 enum SettingsGroup: CaseIterable, Hashable {
-    case shared, custom, device
+    case cloud, local, preferences
 
     var title: String {
         switch self {
-        case .shared: "Mac & iPhone"
-        case .custom: "Custom setup & imports"
-        case .device:
-            #if os(macOS)
-            "This Mac"
-            #else
-            "This iPhone"
-            #endif
+        case .cloud: "Cloud"
+        case .local: "Local"
+        case .preferences: "Keyline"
         }
     }
 
     var panes: [SettingsPane] {
         switch self {
-        case .shared: [.files, .mail, .personal, .sync]
-        case .custom: [.drive, .safari, .shortcuts, .apps]
-        case .device:
+        case .cloud: [.files, .mail, .personal, .drive]
+        case .local:
             #if os(macOS)
-            [.device, .general, .updates]
+            [.device, .safari, .apps, .shortcuts]
             #else
-            [.device, .general]
+            [.safari, .apps, .shortcuts]
+            #endif
+        case .preferences:
+            #if os(macOS)
+            [.sync, .general, .updates]
+            #else
+            [.sync, .general]
             #endif
         }
+    }
+
+    var filters: [SearchSource] {
+        switch self {
+        case .cloud: [.files, .drive, .calendar, .contacts, .mail, .reminders]
+        case .local: [.bookmark, .safari, .apps, .shortcuts]
+        case .preferences: []
+        }
+    }
+
+    // Always show the current filter, even when it came from the menu or a deep link.
+    static func tabs(selected: SearchSource?) -> [SearchSource] {
+        let primary = cloud.filters
+        guard let selected, !primary.contains(selected) else { return primary }
+        return primary + [selected]
     }
 }
 
 enum SettingsPane: String, CaseIterable, Hashable {
     case files, mail, personal, sync
     case drive, safari, shortcuts, apps
-    case device, general
+    case general
     #if os(macOS)
-    case updates
+    case device, updates
     #endif
 
     init?(source: SearchSource?) {
@@ -56,18 +71,16 @@ enum SettingsPane: String, CaseIterable, Hashable {
         switch self {
         case .files: "Files & Folders"
         case .mail: "Mail Accounts"
-        case .personal: "Permissions"
+        case .personal: "Apple Sources"
         case .sync: "Device Sync"
         case .drive: "Google Drive"
         case .safari: "Safari Imports"
-        case .shortcuts: "Shortcuts"
-        case .apps: "App Launchers"
+        case .shortcuts: "Apple Shortcuts"
+        case .apps: "Apps & Links"
         case .general: "General"
         #if os(macOS)
         case .device: "Mac-Only Sources"
         case .updates: "Updates"
-        #else
-        case .device: "iPhone App Links"
         #endif
         }
     }
@@ -86,8 +99,6 @@ enum SettingsPane: String, CaseIterable, Hashable {
         #if os(macOS)
         case .device: "macbook"
         case .updates: "arrow.down.circle"
-        #else
-        case .device: "iphone"
         #endif
         }
     }

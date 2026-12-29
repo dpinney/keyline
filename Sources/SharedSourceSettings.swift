@@ -11,7 +11,7 @@ struct FileAccessSettings: View {
 
     var body: some View {
         Section {
-            Text("Choose the same iCloud Drive folder on both devices, or pin individual files. Full Text also looks inside supported documents.")
+            Text("Choose the same iCloud Drive folder on your Mac and iPhone. You can also pin files. Local folders stay on this device.")
                 .font(.footnote).foregroundStyle(.secondary)
             Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
                 .accessibilityIdentifier("settings-add-folder")
@@ -23,7 +23,7 @@ struct FileAccessSettings: View {
         } header: {
             Text("Search by filename")
         } footer: {
-            Text("Writable folders also let you copy and move files with Send To.")
+            Text("Full Text looks inside supported documents. Use Actions to copy or move files to writable folders.")
         }
         if model.hasFileGrants {
             Section {
@@ -83,10 +83,16 @@ struct MailAccountSettings: View {
                     editingMail = true
                 }
                 .disabled(model.mailBusy)
-                Text(model.mailMessage ?? "Search Inbox, Sent and Archive. Full Text sends your query to iCloud.")
+                Text(model.mailMessage ?? "Search Inbox, Sent and Archive.")
                     .font(.footnote).foregroundStyle(.secondary)
+                searchPolicy
             }
         }
+    }
+
+    private var searchPolicy: some View {
+        Text("Mail checks older subjects online. In All, choose Search online or Full Text to send a query to iCloud.")
+            .font(.footnote).foregroundStyle(.secondary)
     }
 
     @ViewBuilder
@@ -152,6 +158,7 @@ struct MailAccountSettings: View {
             if let message = model.mailMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
+            searchPolicy
         }
         if editingMail {
             DisclosureGroup("Get an app-specific password") {
@@ -211,7 +218,7 @@ struct PersonalAccessSettings: View {
         } header: {
             Text("Access on this device")
         } footer: {
-            Text("Grant access on each device. Results depend on the accounts and lists available there.")
+            Text("Use the same accounts on your Mac and iPhone and grant access on each device. Local calendars, lists and contacts stay on that device.")
         }
     }
 }

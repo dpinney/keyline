@@ -72,13 +72,13 @@ struct LauncherSettings: View {
                 List(selection: Binding<SettingsPane?>(
                     get: { selection }, set: { if let pane = $0 { selection = pane } }
                 )) { navigation }
-                .listStyle(.sidebar)
-                .frame(width: 236)
+                .listStyle(.inset)
+                .frame(width: 246)
                 Divider()
                 detail(selection)
             }
         }
-        .frame(width: 725, height: 592)
+        .frame(width: 735, height: 628)
     }
     #else
     private var settings: some View {
@@ -112,20 +112,12 @@ struct LauncherSettings: View {
                     if pane != .updates || launcher != nil {
                         rowLabel(pane)
                             .tag(pane)
+                            .listRowSeparator(.hidden)
                             .accessibilityIdentifier("settings-\(pane.rawValue)")
                     }
                     #else
-                    if pane == .device {
-                        Toggle(isOn: Binding(
-                            get: { model.platformExtras },
-                            set: { enabled in Task { await model.setPlatformExtras(enabled) } }
-                        )) { rowLabel(pane) }
-                        .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
-                        .accessibilityIdentifier("settings-device")
-                    } else {
-                        NavigationLink(value: pane) { rowLabel(pane) }
-                            .accessibilityIdentifier("settings-\(pane.rawValue)")
-                    }
+                    NavigationLink(value: pane) { rowLabel(pane) }
+                        .accessibilityIdentifier("settings-\(pane.rawValue)")
                     #endif
                 }
             } header: {
@@ -144,7 +136,7 @@ struct LauncherSettings: View {
     private func rowLabel(_ pane: SettingsPane) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(pane.title).foregroundStyle(.primary)
+                Text(pane.title)
                 Text(summary(pane)).font(.caption).foregroundStyle(.secondary)
             }
             .lineLimit(nil)
@@ -167,15 +159,14 @@ struct LauncherSettings: View {
         case .drive:
             model.account != nil ? "\(model.driveCount.formatted()) indexed"
                 : model.googleConfigured ? "Sign in with Google" : "Requires a Google client ID"
-        case .safari: "Bookmarks and browsing history"
-        case .shortcuts: "Add shortcuts by name"
-        case .apps: "Custom links and shortcuts"
+        case .safari: "Import bookmarks and history"
+        case .shortcuts: "Run automations by name"
+        case .apps: "Open apps and websites"
         #if os(macOS)
-        case .device: "Spotlight, Apple Mail and more"
-        case .general: "Hotkey, suggestions and learning"
-        case .updates: "Version and automatic updates"
+        case .device: "Spotlight and Apple Mail"
+        case .general: "Hotkey and suggestions"
+        case .updates: "Installed \(UpdateSettings.installed)"
         #else
-        case .device: "Google Maps and Chrome"
         case .general: "Suggestions and learning"
         #endif
         }
@@ -185,7 +176,7 @@ struct LauncherSettings: View {
         let folders = model.folderRoots.count
         let pins = model.pinnedFiles.count
         guard folders > 0 else {
-            return pins > 0 ? "\(pins.formatted()) pinned" : "Choose folders or pin files"
+            return pins > 0 ? "\(pins.formatted()) pinned" : "iCloud Drive and folders"
         }
         let label = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
         return pins > 0 ? "\(label) · \(pins.formatted()) pinned" : label
@@ -216,7 +207,7 @@ struct LauncherSettings: View {
             case .drive: GoogleDriveSettings(model: model) { show(.files) }
             case .safari:
                 SafariImportSettings(model: model, showingHistory: $showingHistory,
-                                     errorMessage: $errorMessage, pick: pick) { show(.device) }
+                                     errorMessage: $errorMessage, pick: pick, show: show)
             case .apps: AppLauncherSettings(model: model)
             case .shortcuts: ShortcutSettings(model: model)
             case .general: general
@@ -225,8 +216,6 @@ struct LauncherSettings: View {
                 if let launcher { UpdateSettings(launcher: launcher) }
             case .device:
                 MacSourceSettings(model: model, addFolder: { pick(.folder) }, manageFolders: { show(.files) })
-            #else
-            case .device: EmptyView() // The iPhone switch is directly in the list.
             #endif
             }
         }
@@ -267,9 +256,9 @@ struct LauncherSettings: View {
                     }
             }
         } header: {
-            Text("Send To")
+            Text("Actions")
         } footer: {
-            Text("Tab or the send arrow shows frequent choices first for each kind of item. History stays on this device.")
+            Text("Press Tab or tap the arrow on a result to see frequent destinations first. History stays on this device.")
         }
         Section {
             if cloudAvailable {
@@ -412,15 +401,15 @@ private struct MacShortcutSettings: View {
 
 private struct UpdateSettings: View {
     @ObservedObject var launcher: MacLauncherDelegate
-    private var installed: String {
+    static let installed: String = {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
         return "\(version) (\(build))"
-    }
+    }()
 
     var body: some View {
         Section("Updates") {
-            LabeledContent("Installed version", value: installed)
+            LabeledContent("Installed version", value: Self.installed)
             if launcher.canUpdate {
                 Toggle("Install updates automatically", isOn: Binding(
                     get: { launcher.automaticUpdates }, set: { launcher.setAutomaticUpdates($0) }

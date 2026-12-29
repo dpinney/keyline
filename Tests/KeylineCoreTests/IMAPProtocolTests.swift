@@ -77,7 +77,15 @@ final class IMAPProtocolTests: XCTestCase {
         XCTAssertEqual(unicode.command, "UID SEARCH CHARSET UTF-8 TEXT {5}")
         XCTAssertEqual(unicode.literal, Data("Café".utf8))
 
+        let subject = try IMAPWire.textSearch(#" plan "B"\2026 "#, subjectOnly: true)
+        XCTAssertEqual(subject.command, #"UID SEARCH SUBJECT "plan \"B\"\\2026""#)
+        XCTAssertNil(subject.literal)
+        let international = try IMAPWire.textSearch("Café", subjectOnly: true)
+        XCTAssertEqual(international.command, "UID SEARCH CHARSET UTF-8 SUBJECT {5}")
+        XCTAssertEqual(international.literal, unicode.literal)
+
         for input in ["one\r\nK3 LOGOUT", "one\0two", String(repeating: "a", count: 513)] {
+            XCTAssertThrowsError(try IMAPWire.textSearch(input, subjectOnly: true))
             XCTAssertThrowsError(try IMAPWire.textSearch(input)) {
                 XCTAssertEqual($0 as? MailSourceError, .invalidSearch)
             }

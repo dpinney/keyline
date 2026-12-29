@@ -119,6 +119,19 @@ private struct LauncherLifecycle: ViewModifier {
               let shortcut = model.shortcutCatalog.saved.first(where: { $0.name == "Juniper Review" }),
               model.shortcutInput(for: shortcut.name) == .off else { throw CocoaError(.fileReadCorruptFile) }
         model.setShortcutInput(.text, for: shortcut.name)
+        for (filter, expected) in [("open", SendChoice.SubjectAction.open), ("ql", .quickLook)] {
+            guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
+            model.editorText = filter
+            try await waitForLauncher()
+            var target: SearchItem?
+            guard let row = model.selected, model.activateNavigationItem(row, onSubject: { action, origin in
+                if action == expected { target = origin }
+            }) else { throw CocoaError(.fileReadCorruptFile) }
+            try await waitForLauncher()
+            guard target == file, model.isGlobalSearch, model.query == "hf", model.selected == file else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
         guard model.beginSend(file) else { throw CocoaError(.fileReadCorruptFile) }
         model.editorText = "jr"
         try await waitForLauncher()

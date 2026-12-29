@@ -10,7 +10,7 @@ struct SafariImportSettings: View {
     @Binding var showingHistory: Bool
     @Binding var errorMessage: String?
     let pick: (SettingsImport) -> Void
-    let manageDevice: () -> Void
+    let show: (SettingsPane) -> Void
 
     private var live: Bool {
         #if os(macOS)
@@ -32,7 +32,9 @@ struct SafariImportSettings: View {
                 Text(showingHistory
                      ? "Keyline reads live history on this Mac. Turn off live history before importing a copy."
                      : "Keyline reads live bookmarks on this Mac. Turn off live bookmarks before importing a copy.")
-                Button("Manage Mac-Only Sources", action: manageDevice)
+                #if os(macOS)
+                Button("Manage Mac-Only Sources") { show(.device) }
+                #endif
             } else {
                 manualImport
             }
@@ -130,7 +132,9 @@ struct ShortcutSettings: View {
     #endif
 
     var body: some View {
-        Section("Apple Shortcuts") {
+        Section("Run an automation") {
+            Text("Add the name of a shortcut you made in Apple’s Shortcuts app, like “Start Focus”. Select it in Keyline to run it on this device.")
+                .font(.footnote).foregroundStyle(.secondary)
             #if os(macOS)
             let entries = model.activeShortcuts.entries
             if model.platformExtras && model.shortcutCatalog.automatic {
@@ -146,14 +150,14 @@ struct ShortcutSettings: View {
                     copied = NSPasteboard.general.setString(names, forType: .string)
                 }
                 .onChange(of: entries) { _, _ in copied = false }
-                Text("Use Device Sync for automatic updates, or paste the names into Shortcuts settings on iPhone.")
+                Text("Use Device Sync to share names, or paste them into Apple Shortcuts in Keyline settings on iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             #else
             if model.pairing.shortcuts > 0 {
                 Label("\(model.pairing.shortcuts.formatted()) from Mac", systemImage: "lock.icloud")
             }
-            Text("Use Device Sync to get names from your Mac, or add names here. A shortcut must exist on this iPhone to run.")
+            Text("Device Sync can bring names from your Mac. The shortcuts themselves must exist on this iPhone.")
                 .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("Import from the Shortcuts app") {
                 Text("Create a shortcut with these three actions, then run it whenever you add new shortcuts.")
@@ -187,7 +191,7 @@ struct ShortcutSettings: View {
             .disabled(adding || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if let status { Text(status).font(.footnote).foregroundStyle(.secondary) }
         }
-        DisclosureGroup("Use a shortcut with Send To") {
+        DisclosureGroup("Use a shortcut as an action") {
             #if os(macOS)
             Text("Right-click a shortcut in search and choose Input from Tab. Pick the kind of text it accepts.")
             #else
@@ -226,8 +230,20 @@ struct AppLauncherSettings: View {
     @State private var savingApp = false
 
     var body: some View {
-        Section("Custom launchers") {
-            Text("Add a launch URL or the exact name of an Open App shortcut. Set up the same launcher separately on each device.")
+        Section("Built in") {
+            Text("Search for Maps, Shortcuts, Compose Email or Compose Message to open the app or start a new message.")
+                .font(.footnote).foregroundStyle(.secondary)
+            #if os(iOS)
+            Toggle("Include Google Maps and Chrome", isOn: Binding(
+                get: { model.platformExtras },
+                set: { enabled in Task { await model.setPlatformExtras(enabled) } }
+            ))
+            .disabled(model.changingSources || model.bookmarkBusy || model.safariBusy)
+            .accessibilityIdentifier("settings-device")
+            #endif
+        }
+        Section("On this device") {
+            Text("Give a website or app link a name to find it in Keyline. You can also enter the name of an Apple shortcut that opens an app.")
                 .font(.footnote).foregroundStyle(.secondary)
             ForEach(model.appShortcuts) { shortcut in
                 HStack {
@@ -242,14 +258,14 @@ struct AppLauncherSettings: View {
                     .accessibilityLabel("Remove \(shortcut.name)")
                 }
             }
-            DisclosureGroup("Add an app launcher", isExpanded: $editingApp) {
+            DisclosureGroup("Add an app or link", isExpanded: $editingApp) {
                 TextField("Name in Keyline", text: $appName)
-                TextField("Shortcut name or launch URL", text: $appDestination)
+                TextField("URL or shortcut name", text: $appDestination)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     #endif
-                Button("Save app launcher") {
+                Button("Save") {
                     let name = appName
                     let destination = appDestination
                     savingApp = true

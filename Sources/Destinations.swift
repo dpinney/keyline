@@ -138,7 +138,10 @@ enum DestinationGroup: String, Sendable {
 }
 
 struct SendChoice: Sendable {
+    enum SubjectAction: Sendable { case open, quickLook }
+
     enum Action: Sendable {
+        case subject(SubjectAction)
         case reference, originalLink, share, copy(to: String)
         case compose, person(DestinationPerson), address(DestinationPerson, String)
         case shortcut(String), run(String, String, ActionInput.Format), plan(PlanningKind), group(DestinationGroup), handoff
@@ -156,6 +159,8 @@ struct SendChoice: Sendable {
     static func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: Action) -> Self {
         var row = makeRow(id, title, detail, icon)
         switch action {
+        case .subject(.open): row.keywords = ["open", "launch"]
+        case .subject(.quickLook): row.keywords = ["preview", "quicklook"]
         case .reference: row.keywords = title == "Copy link" ? ["clipboard", "copy URL"] : ["clipboard"]
         case .originalLink: row.keywords = ["copy link", "copy URL", "clipboard", "source"]
         case .share: row.keywords = ["share sheet", "AirDrop"]
@@ -169,6 +174,38 @@ struct SendChoice: Sendable {
         default: break
         }
         return Self(row: row, action: action)
+    }
+
+    // These act on the item captured by Tab, never on a destination or the
+    // current search selection. A Drive web link is not a document preview.
+    static func forSubject(_ input: ActionInput) -> [Self] {
+        let item = input.item
+        let detail: String
+        switch item.source {
+        case .files:
+            guard input.isFile else { return [] }
+            detail = item.isFolder ? "Browse this folder" : "Open in an app"
+        case .bookmark, .safari, .drive:
+            guard input.link?.isWebLink == true else { return [] }
+            detail = input.link?.host ?? "Open link"
+        case .contacts: detail = "View contact"
+        case .calendar: detail = "View event"
+        case .reminders: detail = "View reminder"
+        case .mail: detail = "View in Mail"
+        case .apps, .shortcuts:
+            guard item.url != nil else { return [] }
+            if item.shortcutName != nil {
+                return [.command("open", "Run Shortcut", "Run in Apple Shortcuts", "play", .subject(.open))]
+            }
+            guard item.source == .apps else { return [] }
+            detail = "Open app or link"
+        case .sample: return []
+        }
+        var rows: [Self] = [.command("open", "Open", detail, "arrow.up.right.square", .subject(.open))]
+        if input.isFile && !item.isFolder {
+            rows.append(.command("quick-look", "Quick Look", "Preview this file", "eye", .subject(.quickLook)))
+        }
+        return rows
     }
 
     private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
@@ -210,7 +247,8 @@ struct DestinationCatalog: Sendable {
     let shortcuts: [SendChoice]
 
     init(input: ActionInput, people: [DestinationPerson], shortcuts items: [SearchItem],
-         inputs: [String: ShortcutInput] = [:], canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?) {
+         inputs: [String: ShortcutInput] = [:], canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?,
+         isBatch: Bool = false) {
         let item = input.item
         let reference = input.isIncomingText ? "Copy text" : input.isFile ? "Copy path" : input.link == nil ? "Copy title" : "Copy link"
         var main: [SendChoice] = [
@@ -284,7 +322,14 @@ struct DestinationCatalog: Sendable {
             main.append(.command("shortcuts", "Shortcuts", "Choose a Shortcut for this item", "square.stack.3d.up",
                                  .group(.shortcuts)))
         }
-        primary = main
+        if isBatch {
+            primary = main.filter {
+                if case .reference = $0.action { return false }
+                return true
+            }
+        } else {
+            primary = SendChoice.forSubject(input) + main
+        }
     }
 }
 

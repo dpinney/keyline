@@ -177,27 +177,46 @@ actor DriveSync {
         suppliedSession = session
     }
 
-    func searchFullText(_ query: String, snapshot: DriveSnapshot, accessToken: String) async throws -> DriveTextMatches {
+    /// Lookups never wait for a complete snapshot or write a partial listing
+    /// to disk. Use the same account namespace as the index being built.
+    func search(_ query: String, fullText: Bool, snapshot: DriveSnapshot?,
+                expectedPermissionID: String?, accessToken: String) async throws -> DriveTextMatches {
         try Task.checkCancellation()
-        guard query.utf8.count <= 1_024 else { throw DriveSyncError.searchQueryTooLong }
+        guard query.utf8.count <= 1_024,
+              !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { throw DriveSyncError.searchQueryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return DriveTextMatches(items: [], coverageIsPartial: false) }
         guard terms.count <= 24 else { throw DriveSyncError.searchQueryTooLong }
-        let predicates = terms.map { term in
-            let escaped = term
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "'", with: "\\'")
-            return "fullText contains '\(escaped)'"
+        let accountID: String
+        if let snapshot {
+            accountID = snapshot.accountID
+        } else {
+            let about: DriveAbout = try await get("about", ["fields": "user(permissionId)"], accessToken)
+            accountID = about.user.permissionId
         }
-        let expression = (["trashed = false"] + predicates).joined(separator: " and ")
+        guard !accountID.isEmpty else { throw DriveSyncError.invalidResponse }
+        if let expectedPermissionID, accountID != expectedPermissionID { throw DriveSyncError.accountChanged }
+
+        func escape(_ value: String) -> String {
+            value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        }
+        let tokens = terms.map { "fullText contains '\(escape(String($0)))'" }.joined(separator: " and ")
+        // Drive's name operator only matches prefixes. Include word matches
+        // for “Budget” in “Annual Budget”, then require a local title match.
+        let predicate = fullText ? tokens : "(name contains '\(escape(query))' or (\(tokens)))"
+        let expression = "trashed = false and " + predicate
         let resultLimit = 200
         let search = try await listAcrossDrives(previous: snapshot, token: accessToken,
                                                 query: expression, maxResults: resultLimit)
         try Task.checkCancellation()
         var paths: [String: String] = [:]
-        let items = search.files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
-            $0.searchItem(accountID: snapshot.accountID, files: snapshot.files, paths: &paths)
+        let files = snapshot?.files ?? search.files
+        let candidates = search.files.values.sorted { $0.id < $1.id }.prefix(resultLimit).map {
+            $0.searchItem(accountID: accountID, files: files, paths: &paths)
         }
+        let items = fullText ? candidates : SearchIndex(items: candidates).search(query, limit: resultLimit)
+        try Task.checkCancellation()
         return DriveTextMatches(items: items, coverageIsPartial: search.partial)
     }
 

@@ -43,14 +43,16 @@ actor MailSource {
         }
     }
 
-    func searchText(_ query: String) async throws -> ([SearchItem], Bool) {
+    func search(_ query: String, fullText: Bool, username: String) async throws -> ([SearchItem], Bool) {
         try Task.checkCancellation()
         // Don't re-submit a revoked app password as the user types.
         guard !needsNewPassword else { throw MailSourceError.loginRejected }
-        guard let credentials = try sessionCredentials ?? MailKeychain.read() else { return ([], false) }
+        guard let credentials = try sessionCredentials ?? MailKeychain.read(),
+              credentials.username == username else { throw CancellationError() }
         let revision = accountRevision
         do {
-            let result = try await Self.loadMail(credentials, search: IMAPWire.textSearch(query))
+            let command = try IMAPWire.textSearch(query, subjectOnly: !fullText)
+            let result = try await Self.loadMail(credentials, search: command)
             guard revision == accountRevision else { throw CancellationError() }
             return (result.items, result.partial)
         } catch MailSourceError.loginRejected {
