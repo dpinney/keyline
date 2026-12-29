@@ -293,6 +293,9 @@ private struct LauncherLifecycle: ViewModifier {
                             try await verifySharedLauncher()
                             await model.setPlatformExtras(true)
                             guard model.platformExtras else { return }
+                            #if DEBUG
+                            try await LauncherSettings.capture(model)
+                            #endif
                             try await verifyLocalDrive()
                         } catch {
                             let code = (error as NSError).code

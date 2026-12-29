@@ -466,9 +466,11 @@ extension LauncherSettings {
         guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("KeylineSettingsPreview")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for pane in SettingsPane.allCases {
+        let panes: [SettingsPane] = model.platformExtras ? [.device, .files, .sync, .shortcuts] : SettingsPane.allCases
+        for pane in panes {
             let host = NSHostingView(rootView: LauncherSettings(model: model, qaPane: pane))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: model.platformExtras ? .darkAqua : .aqua)
             window.isReleasedWhenClosed = false
             window.contentView = host
             window.center()
@@ -478,7 +480,8 @@ extension LauncherSettings {
             guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw CocoaError(.fileReadUnknown) }
             host.cacheDisplay(in: host.bounds, to: rep)
             guard let data = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileReadUnknown) }
-            try data.write(to: folder.appendingPathComponent(pane.rawValue + ".png"))
+            let suffix = model.platformExtras ? "-enabled.png" : ".png"
+            try data.write(to: folder.appendingPathComponent(pane.rawValue + suffix))
             window.close()
         }
         FileHandle.standardOutput.write(Data(("Settings previews " + folder.path + "\n").utf8))

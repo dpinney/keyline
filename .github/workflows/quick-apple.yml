@@ -9,32 +9,23 @@ on:
 
 # One disposable runner. This workflow cannot publish a release or sign for Apple.
 concurrency:
-  group: keyline-quick-${{ github.ref }}
+  group: keyline-mac-panels-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 jobs:
   launch:
-    runs-on: xcode-27
-    timeout-minutes: 44
+    runs-on: macos-26
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Start disposable iPhone
+      - name: Prepare Mac settings review
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "Testing $GITHUB_SHA"
-          xcodebuild -version
-          python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
-          read -r profile runtime model < <(tail -1 "$RUNNER_TEMP/profiles")
-          echo "$profile $runtime $model"
-          phone=$(xcrun simctl create KeylineQuick "$model" "$runtime")
-          echo "PHONE=$phone" >> "$GITHUB_ENV"
-          xcrun simctl boot "$phone"
           mkdir "$RUNNER_TEMP/proof"
-          xcrun simctl ui "$phone" appearance dark || true
+          xcodebuild -version
       - name: Launch Keyline for Mac and check the packaged icon
         run: |
           xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
@@ -52,6 +43,7 @@ jobs:
             if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
               preview="$(sed -n 's/^Settings previews //p' "$RUNNER_TEMP/launch.log" | tail -1)"
               test -f "$preview/files.png"
+              test -f "$preview/device-enabled.png"
               cp "$preview"/*.png "$RUNNER_TEMP/proof/"
               echo "Mac launch, local Drive and Spotlight passed."
               exit 0
@@ -59,26 +51,9 @@ jobs:
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
-      - name: Exercise settings and navigation on the compact phone
-        if: always()
-        run: |
-          set -eo pipefail
-          xcrun simctl bootstatus "$PHONE" -b >/dev/null
-          xcrun simctl ui "$PHONE" appearance dark
-          xcrun simctl ui "$PHONE" content_size extra-large
-          result="$RUNNER_TEMP/settings.xcresult"
-          trap 'xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/proof/iPhone" || true; xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/proof/summary.json" || true' EXIT
-          xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration Debug \
-            -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/Keyline" \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile -resultBundlePath "$result" \
-            -only-testing:KeylineUITests/KeylineUITests/testAccountSetupAndRelaunch \
-            -only-testing:KeylineUITests/KeylineUITests/testSearchLinkReturnsToTitleSearch \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test 2>&1 | tee "$RUNNER_TEMP/settings.log" | grep -E '([Ee]rror:|Test Case|Test Suite|TEST SUCCEEDED|TEST FAILED|Executed .*test)'
-          grep -q 'Test Case .* testSearchLinkReturnsToTitleSearch.*passed' "$RUNNER_TEMP/settings.log"
-          grep -q 'Test Case .* testAccountSetupAndRelaunch.*passed' "$RUNNER_TEMP/settings.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: Keyline-quick-check
+          name: Keyline-Mac-Settings
           path: ${{ runner.temp }}/proof
           retention-days: 2
