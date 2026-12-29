@@ -47,9 +47,17 @@ final class LauncherModel: ObservableObject {
     private var suggestionRevision = 0
     @Published private(set) var changingSources = false
     @Published private(set) var searchesFullText = false
-    @Published private(set) var lookupInProgress = false
+    @Published private var lookupTasks: [SearchSource: Task<Void, Never>] = [:]
+    @Published private var lookupIssues: [SearchSource: String] = [:]
+    var lookupInProgress: Bool { !lookupTasks.isEmpty }
     var fullTextSearching: Bool { searchesFullText && lookupInProgress }
-    @Published private(set) var lookupStatus: String?
+    var lookupStatus: String? {
+        if searchesFullText && isGlobalSearch && hasQuery && query.trimmingCharacters(in: .whitespacesAndNewlines).count < 2,
+           source == nil || source == .drive || source == .files || source == .mail {
+            return "Type at least two characters to search contents."
+        }
+        return lookupIssues.isEmpty ? nil : lookupIssues.values.sorted().joined(separator: " ")
+    }
     @Published private var onlinePermissions = OnlineSearchPermissions()
 
     private func accountKey(for provider: OnlineAccount) -> String? {
@@ -73,7 +81,7 @@ final class LauncherModel: ObservableObject {
             rank(retaining: selectedID)
             scheduleFastmailSearch()
         } else {
-            scheduleLookup(keepingSelection: true)
+            scheduleLookup(for: provider == .drive ? .drive : .mail)
         }
     }
 
@@ -84,8 +92,13 @@ final class LauncherModel: ObservableObject {
     var showingHome: Bool { isGlobalSearch && source == nil && !hasQuery && !showExamples }
 
     var needsSourceSetup: Bool {
-        !initialLoad && enabledSharedSources.isEmpty && !platformExtras && !pairing.connected &&
+        !initialLoad && !driveBusy && !mailBusy && !fastmail.busy && !refreshingFiles &&
+            enabledSharedSources.isEmpty && !platformExtras && !pairing.connected &&
             searchableBookmarks == 0 && searchableHistory == 0 && shortcutCount == 0 && appShortcuts.isEmpty
+    }
+
+    private var incompleteDrive: Bool {
+        driveCache == nil || driveCoveragePartial || driveBusy || driveCache?.snapshot.isProvisional == true || driveNotice != nil
     }
 
     // Offer the explicit filters for accounts which haven't received this
@@ -96,7 +109,8 @@ final class LauncherModel: ObservableObject {
         var manual = Set<SearchSource>()
         if account != nil, !driveOffline,
            source == .files || localLaunchQuery || !automaticallySearches(.drive),
-           driveCoveragePartial || driveBusy || !results.contains(where: { $0.source == .drive }) {
+           OnlineLookup(source: .drive, fullText: false, query: query, incompleteDrive: incompleteDrive,
+                        results: results).drive {
             manual.insert(.drive)
         }
         if source == nil,
@@ -111,9 +125,7 @@ final class LauncherModel: ObservableObject {
         let allowed = !localLaunchQuery && source == nil && !searchesFullText
             ? Set(OnlineAccount.allCases.filter { automaticallySearches($0) }) : []
         return OnlineLookup(source: source, fullText: searchesFullText, query: query,
-                            incompleteDrive: driveCache == nil || driveCoveragePartial || driveBusy ||
-                                driveCache?.snapshot.isProvisional == true || driveNotice != nil,
-                            results: results, automatic: allowed)
+                            incompleteDrive: incompleteDrive, results: results, automatic: allowed)
     }
     #if os(macOS)
     @Published private(set) var spotlightScope = SpotlightScope(defaults: .standard)
@@ -132,10 +144,15 @@ final class LauncherModel: ObservableObject {
     @Published private(set) var driveBusy = false
     private enum DriveNotice: Equatable {
         case offline
+        case indexUnavailable
         case message(String)
     }
     @Published private var driveNotice: DriveNotice?
     var driveOffline: Bool { driveNotice == .offline }
+    var canReconnectDrive: Bool {
+        if case .message = driveNotice { return true }
+        return googleWarning != nil
+    }
     var showingOnlineDriveResults: Bool {
         isGlobalSearch && (source == .drive || source == nil) && !lookupMatches.isEmpty &&
             results.contains { $0.source == .drive && ranking.index.item(withID: $0.id)?.title != $0.title }
@@ -145,6 +162,8 @@ final class LauncherModel: ObservableObject {
         case .offline:
             return driveCount > 0 ? "Drive is offline. You can still search saved titles."
                 : "Drive is offline. Connect to the internet to load file titles."
+        case .indexUnavailable:
+            return "Drive couldn’t update the index. You can search online or try Rebuild Drive index."
         case .message(let text): return text
         case nil: return nil
         }
@@ -368,7 +387,6 @@ final class LauncherModel: ObservableObject {
     }
     private var ranking = LauncherRanking()
     private var lookupMatches: [SearchItem] = []
-    private var lookupTask: Task<Void, Never>?
     // Keep the user's choice independent of the currently available rows.
     // A provider refresh can temporarily leave it outside the index.
     private var chosenID: String?
@@ -815,9 +833,16 @@ final class LauncherModel: ObservableObject {
     func refreshDrive(force: Bool = false) async {
         guard account != nil, !driveBusy else { return }
         guard force || driveOffline || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        let retry = driveOffline
         driveBusy = true
-        defer { driveBusy = false }
         await syncDrive(forceFullScan: force)
+        driveBusy = false
+        // An online title search can recover even if the full sync cannot.
+        // Keep any mail or local matches in place while retrying only Drive.
+        if retry && !driveOffline && isGlobalSearch && hasQuery && (source == .drive || source == nil),
+           lookupTasks[.drive] == nil, !showingOnlineDriveResults {
+            scheduleLookup(for: .drive)
+        }
     }
 
     #if os(macOS)
@@ -1053,7 +1078,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func canOpenMail(_ item: SearchItem) -> Bool {
-        mailAvailable(item) || fastmailStore.canResolve(item.id)
+        mailAvailable(item) || canResolveFastmail(item.id)
     }
 
     private func startSafariBookmarks() async {
@@ -2449,14 +2474,17 @@ final class LauncherModel: ObservableObject {
             }
         } catch is CancellationError {
             return
-        } catch GoogleOAuth.Failure.connection {
-            // On a cold launch the first network request refreshes the token.
-            driveNotice = .offline
-        } catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
-            driveNotice = .offline
         } catch {
-            driveNotice = .message(error.localizedDescription)
+            if Self.offline(error) { driveNotice = .offline }
+            else if error is URLError { driveNotice = .indexUnavailable }
+            else { driveNotice = .message(error.localizedDescription) }
         }
+    }
+
+    private static func offline(_ error: Error) -> Bool {
+        if (error as? GoogleOAuth.Failure) == .connection { return true }
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .notConnectedToInternet || code == .networkConnectionLost
     }
 
     private func updateDriveSummary() {
@@ -2476,7 +2504,7 @@ final class LauncherModel: ObservableObject {
         scheduleAppleMailSearch()
         #endif
         cancelFastmailSearch()
-        scheduleLookup(keepingSelection: false)
+        scheduleLookup()
         scheduleFastmailSearch()
     }
 
@@ -2585,98 +2613,86 @@ final class LauncherModel: ObservableObject {
         // index. Only an account change invalidates those title results.
         guard isGlobalSearch, searchesFullText || accountChanged,
               source == changedSource || source == nil else { return }
-        scheduleLookup(keepingSelection: true)
+        scheduleLookup(for: changedSource)
     }
 
-    private func cancelLookup() {
-        lookupTask?.cancel()
-        lookupTask = nil
-        lookupMatches.removeAll()
-        if lookupInProgress { lookupInProgress = false }
-        if lookupStatus != nil { lookupStatus = nil }
-    }
-
-    private func scheduleLookup(keepingSelection: Bool) {
-        cancelLookup()
-        rank(retaining: keepingSelection ? selectedID : nil)
+    // Changing the query replaces every pending request. A refresh, retry or
+    // permission change affects only its own source, including its live hits.
+    private func scheduleLookup(for changed: SearchSource? = nil) {
+        if let changed {
+            lookupTasks.removeValue(forKey: changed)?.cancel()
+            lookupIssues[changed] = nil
+            lookupMatches.removeAll { $0.source == changed }
+        } else {
+            for task in lookupTasks.values { task.cancel() }
+            if !lookupTasks.isEmpty { lookupTasks.removeAll() }
+            if !lookupIssues.isEmpty { lookupIssues.removeAll() }
+            lookupMatches.removeAll()
+        }
+        rank(retaining: changed == nil ? nil : selectedID)
         guard isGlobalSearch, !localLaunchQuery || source != nil || searchesFullText else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2 else { return }
         let fullText = searchesFullText
         let plan = lookupPlan
-        let driveAccount = plan.drive ? account : nil
-        let snapshot = driveCache?.snapshot
-        let username = plan.mail ? mailUsername : nil
-        let searchFiles = fullText && (source == nil || source == .files)
-        let documents = searchFiles ? pinnedFiles : []
-        let files = searchFiles ? folderItems : []
-        guard driveAccount != nil || username != nil || !files.isEmpty || !documents.isEmpty else { return }
-        guard text.count >= 2 else {
-            if fullText && !text.isEmpty { lookupStatus = "Type at least two characters to search contents." }
-            return
+        let delay = Duration.milliseconds(fullText ? 300 : (source == nil ? 500 : 400))
+
+        if changed == nil || changed == .drive, plan.drive, let account, !driveOffline {
+            let snapshot = driveCache?.snapshot
+            enqueueLookup(.drive, after: delay) { [auth, drive] in
+                try await auth.withAccessToken(for: account.id) { token in
+                    let match = try await drive.search(text, fullText: fullText, snapshot: snapshot,
+                                                       expectedPermissionID: account.permissionID, accessToken: token)
+                    return (match.items, match.coverageIsPartial)
+                }
+            }
         }
-        lookupInProgress = true
-        let delay = fullText ? 300 : (source == nil ? 500 : 400)
-        lookupTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-            await self?.searchMore(text, fullText: fullText, driveAccount: driveAccount, snapshot: snapshot,
-                                   username: username, files: files, documents: documents)
+        if changed == nil || changed == .mail, plan.mail, let username = mailUsername {
+            enqueueLookup(.mail, after: delay) { [mail] in
+                try await mail.search(text, fullText: fullText, username: username)
+            }
+        }
+        if changed == nil || changed == .files, fullText, source == nil || source == .files,
+           !pinnedFiles.isEmpty || !folderItems.isEmpty {
+            let documents = pinnedFiles
+            let files = folderItems
+            enqueueLookup(.files, after: delay) { [localText, folders, pins] in
+                let match = try await localText.search(query: text, items: documents + files) { id in
+                    if id.hasPrefix("pin:") { return try await pins.resolve(id) }
+                    return try await folders.resolve(id)
+                }
+                return (match.items, match.partial)
+            }
         }
     }
 
-    private func searchMore(_ text: String, fullText: Bool, driveAccount: GoogleAuth.Account?,
-                            snapshot: DriveSnapshot?, username: String?, files: [SearchItem],
-                            documents: [SearchItem]) async {
-        await withTaskGroup(of: LookupResult.self) { group in
-            if let driveAccount {
-                group.addTask { [auth, drive] in
-                    await LookupResult.search(.drive) {
-                        try await auth.withAccessToken(for: driveAccount.id) { token in
-                            let match = try await drive.search(text, fullText: fullText, snapshot: snapshot,
-                                                               expectedPermissionID: driveAccount.permissionID,
-                                                               accessToken: token)
-                            return (match.items, match.coverageIsPartial)
-                        }
-                    }
+    private func enqueueLookup(_ provider: SearchSource, after delay: Duration,
+                               operation: @escaping @Sendable () async throws -> ([SearchItem], Bool)) {
+        lookupTasks[provider] = Task { [weak self] in
+            defer {
+                // A replacement owns the slot after cancellation.
+                if !Task.isCancelled { self?.lookupTasks[provider] = nil }
+            }
+            let name = provider == .mail ? "iCloud Mail" : provider.title
+            do {
+                try await Task.sleep(for: delay)
+                let (items, partial) = try await operation()
+                guard !Task.isCancelled, let self else { return }
+                if partial { lookupIssues[provider] = "Partial results in \(name)." }
+                if !items.isEmpty {
+                    lookupMatches.append(contentsOf: items)
+                    rank(retaining: selectedID)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if provider == .drive && Self.offline(error) {
+                    driveNotice = .offline
+                } else {
+                    lookupIssues[provider] = Self.offline(error) ? "\(name) is offline." : "Search unavailable in \(name)."
                 }
             }
-            if let username {
-                group.addTask { [mail] in
-                    await LookupResult.search(.mail) {
-                        try await mail.search(text, fullText: fullText, username: username)
-                    }
-                }
-            }
-            if !files.isEmpty || !documents.isEmpty {
-                group.addTask { [localText, folders, pins] in
-                    await LookupResult.search(.files) {
-                        try Task.checkCancellation()
-                        let match = try await localText.search(query: text, items: documents + files) { id in
-                            if id.hasPrefix("pin:") { return try await pins.resolve(id) }
-                            return try await folders.resolve(id)
-                        }
-                        return (match.items, match.partial)
-                    }
-                }
-            }
-
-            var partial: [String] = []
-            var unavailable: [String] = []
-            for await match in group {
-                guard !Task.isCancelled else { return }
-                lookupMatches.append(contentsOf: match.items)
-                if match.driveOffline { driveNotice = .offline }
-                if match.partial { partial.append(match.source.title) }
-                if match.failed { unavailable.append(match.source.title) }
-                if !match.items.isEmpty { rank(retaining: selectedID) }
-            }
-            guard !Task.isCancelled else { return }
-            let messages = [
-                unavailable.isEmpty ? nil : "Search unavailable in \(unavailable.sorted().joined(separator: ", ")).",
-                partial.isEmpty ? nil : "Partial results in \(partial.sorted().joined(separator: ", "))."
-            ].compactMap { $0 }
-            lookupStatus = messages.isEmpty ? nil : messages.joined(separator: " ")
-            lookupInProgress = false
-            lookupTask = nil
         }
     }
 
@@ -3121,7 +3137,7 @@ extension LauncherModel {
         var merged = usage
         let localIDs = Dictionary(shortcutAliases.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         merged.mergePaired(incoming.translatingShortcuts(localIDs)) { id in
-            index.contains(id: id) || fastmailStore.canResolve(id)
+            index.contains(id: id) || canResolveFastmail(id)
         }
         guard !merged.hasSamePairedRecords(as: usage) else { return false }
         objectWillChange.send()
@@ -3215,33 +3231,6 @@ private enum LauncherPage: Sendable {
         case .search: nil
         case .folders(_, _, _, let send, _): send
         case .send(let send, _, _): send
-        }
-    }
-}
-
-private struct LookupResult: Sendable {
-    let source: SearchSource
-    var items: [SearchItem] = []
-    var partial = false
-    var failed = false
-    var driveOffline = false
-
-    static func search(
-        _ source: SearchSource,
-        operation: () async throws -> ([SearchItem], Bool)
-    ) async -> Self {
-        do {
-            let (items, partial) = try await operation()
-            return Self(source: source, items: items, partial: partial)
-        } catch is CancellationError {
-            return Self(source: source)
-        } catch GoogleOAuth.Failure.connection where source == .drive {
-            return Self(source: source, driveOffline: true)
-        } catch let error as URLError where source == .drive &&
-            (error.code == .notConnectedToInternet || error.code == .networkConnectionLost) {
-            return Self(source: source, driveOffline: true)
-        } catch {
-            return Self(source: source, failed: true)
         }
     }
 }

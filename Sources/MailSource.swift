@@ -115,13 +115,17 @@ actor MailSource {
         let connection = session.connection
         connection.start(queue: session.queue)
         defer { connection.cancel() }
-        return try await withTaskCancellationHandler {
-            try await session.readMail(
-                username: username, shortUsername: shortUsername, password: password,
-                accountID: accountID, search: search
-            )
-        } onCancel: {
-            connection.cancel()
+        do {
+            return try await withTaskCancellationHandler {
+                try await session.readMail(
+                    username: username, shortUsername: shortUsername, password: password,
+                    accountID: accountID, search: search
+                )
+            } onCancel: {
+                connection.cancel()
+            }
+        } catch NWError.posix(let code) where code == .ENETDOWN || code == .ENETUNREACH || code == .ENOTCONN {
+            throw URLError(.notConnectedToInternet)
         }
     }
 }

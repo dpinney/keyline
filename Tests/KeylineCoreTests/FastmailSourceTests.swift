@@ -163,9 +163,26 @@ final class FastmailSourceTests: XCTestCase {
         XCTAssertEqual(before.count, 2)
         let result = try await service.search("Survey", fullText: false, expectedNamespace: snapshot.namespace)
         XCTAssertEqual(result.map(\.title), ["Survey Report M3"])
+        let id = try XCTUnwrap(result.first?.id)
+        XCTAssertEqual(FastmailSource.emailID(from: id, namespace: snapshot.namespace), "M3")
+        for wrong in ["fastmail:other:M3", snapshot.namespace, id + "/bad", id + ":more"] {
+            XCTAssertNil(FastmailSource.emailID(from: wrong, namespace: snapshot.namespace))
+        }
         let sent = await server.sent
         XCTAssertEqual(sent.count, 3)
         XCTAssertEqual(try args(sent[2])["filter"] as? [String: String], ["subject": "Survey"])
+    }
+
+    func testOfflineIsDifferentFromAServiceFailure() async throws {
+        for code in [URLError.Code.notConnectedToInternet, .networkConnectionLost, .timedOut] {
+            let service = FastmailSource(store: MemoryStore()) { _ in throw URLError(code) }
+            do {
+                _ = try await service.connect(token: token)
+                XCTFail("A failed connection cannot return an empty mailbox")
+            } catch let error as FastmailSource.Failure {
+                XCTAssertEqual(error, code == .timedOut ? .unavailable : .offline)
+            }
+        }
     }
 
     func testSubjectAndTextUseSingleRequestAndLearnedIDFetchesNoQuery() async throws {

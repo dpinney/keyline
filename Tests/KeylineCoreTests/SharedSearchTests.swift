@@ -127,6 +127,43 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertEqual(ranking.index.item(withID: old.id), old)
     }
 
+    func testHomeRefillsHiddenRowsAndResolvesCachedChoicesAgainstCurrentTitles() {
+        let rows = (0..<112).map { item("drive:\($0)", "File \($0)") }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: rows)
+        for (i, row) in rows.enumerated() {
+            ranking.usage.setPreferred(row, for: "pick\(i)")
+        }
+        let visible = Set(rows.prefix(38).map(\.id))
+        XCTAssertEqual(ranking.home { $0.filter { visible.contains($0.id) } },
+                       Array(rows.prefix(38).reversed().prefix(32)))
+        XCTAssertEqual(ranking.home(), Array(rows.reversed().prefix(32)))
+        let renamed = item(rows[4].id, "A new filename")
+        ranking.index = SearchIndex(items: [renamed, rows[1]])
+        XCTAssertEqual(ranking.home(), [renamed, rows[1]])
+        ranking.usage.setFavorite(true, for: rows[1])
+        XCTAssertEqual(ranking.home(), [rows[1], renamed])
+        ranking.usage.forgetPreference(for: "pick4", source: nil, fullText: false)
+        XCTAssertEqual(ranking.home(), [rows[1]])
+        ranking.usage = SearchUsage()
+        XCTAssertTrue(ranking.home().isEmpty)
+    }
+
+    func testRenamedDriveWinnerCanDropBelowTheCachedWindow() {
+        let original = item("drive:one", "Budget")
+        let renamed = item(original.id, "Briefly updated general ideas")
+        let others = (0..<70).map { item("drive:\($0)", "Budget \($0)") }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: [original] + others)
+        XCTAssertEqual(ranking.search("budget").first, original)
+        let full = SearchIndex(items: others + [renamed]).search("budget", indexedTitleMatches: [renamed])
+        XCTAssertFalse(full.contains(renamed))
+        XCTAssertEqual(ranking.search("budget", indexedTitleMatches: [renamed]), full)
+        let kept = ranking.search("budget", indexedTitleMatches: [renamed], retaining: original.id)
+        XCTAssertEqual(kept.last, renamed)
+        XCTAssertEqual(kept.count, full.count)
+    }
+
     @MainActor
     func testSharedLauncherCatalogAndPrivatePairingChanges() async throws {
         let common = await ApplicationSource.items(custom: [])
