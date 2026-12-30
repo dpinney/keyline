@@ -1,0 +1,34 @@
+name: Keyline iOS review preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyline-ios-review
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.repository == 'dpinney/keyline' && github.ref == 'refs/heads/main'
+    environment: testflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: script
+      - name: Check the release guard with fixtures
+        run: /usr/bin/python3 -B script/store_preflight.py --test
+      - name: Inspect the iOS draft without releasing or submitting anything
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_preflight.py --inspect
