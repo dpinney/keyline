@@ -278,7 +278,6 @@ jobs:
           xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme Keyline -configuration Release \
             -destination 'generic/platform=iOS' \
-            -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
             -archivePath "$RUNNER_TEMP/Keyline-iPhone.xcarchive" \
             CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf-with-dsym archive
@@ -340,7 +339,6 @@ jobs:
           xcodebuild -quiet -project Keyline.xcodeproj \
             -scheme KeylinePhoneTests -configuration Release \
             -destination 'generic/platform=iOS' \
-            -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/Keyline-iOS" \
             CODE_SIGNING_ALLOWED=NO build-for-testing
           products="$RUNNER_TEMP/Keyline-iOS/Build/Products/Release-iphoneos"

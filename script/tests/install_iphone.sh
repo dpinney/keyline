@@ -23,7 +23,7 @@ case "$name" in
         if [[ $* == *"install app"* && -n ${fail_install:-} ]]; then exit 1; fi
         if [[ $* == *"process launch"* && -n ${fail_launch:-} ]]; then exit 1; fi ;;
     xcodebuild)
-        [[ " $* " == *" -onlyUsePackageVersionsFromResolvedFile "* ]] || exit 1
+        [[ " $* " != *" -onlyUsePackageVersionsFromResolvedFile "* ]] || exit 1
         if [[ -n ${need_xcode:-} && ${DEVELOPER_DIR:-} != /Applications/Xcode.app/Contents/Developer ]]; then exit 1; fi
         if [[ $* == *"-showBuildSettings"* ]]; then
             printf '[{"target":"Keyline","buildSettings":{"DEVELOPMENT_TEAM":"%s"}}]\n' "${configured:-}"

@@ -45,7 +45,6 @@ struct InstallerProject {
     func prepare(_ signing: SigningChoice?) throws {
         let fm = FileManager.default
         let projectFile = "Keyline.xcodeproj/project.pbxproj"
-        let lockfile = "Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
         guard !Self.revision.isEmpty, let zip = Bundle.main.url(forResource: "Project", withExtension: "zip") else {
             throw Issue("This download is incomplete. Download Keyline iPhone Installer again.")
         }
@@ -60,7 +59,7 @@ struct InstallerProject {
         try extract.run()
         extract.waitUntilExit()
         guard extract.terminationStatus == 0,
-              [projectFile, lockfile, "Sources/KeylineApp.swift", "Configuration/Info.plist", "script/install_iphone.sh"]
+              [projectFile, "Configuration/Defaults.xcconfig", "Sources/KeylineApp.swift", "Configuration/Info.plist", "script/install_iphone.sh"]
                 .allSatisfy({ fm.fileExists(atPath: temporary.appendingPathComponent($0).path) }) else {
             throw Issue("Couldn’t unpack the iPhone project. Download the installer again.")
         }

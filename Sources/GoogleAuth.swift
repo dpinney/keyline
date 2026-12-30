@@ -1,6 +1,5 @@
 import AuthenticationServices
 import Foundation
-@preconcurrency import GoogleSignIn
 import Security
 
 #if os(macOS)
@@ -15,9 +14,9 @@ final class GoogleAuth {
         let id: String
         let email: String?
 
-        // Older Google Sign-In sessions used a different Google user ID.
         var permissionID: String? {
-            id.hasPrefix("drive:") ? String(id.dropFirst("drive:".count)) : nil
+            guard id.hasPrefix("drive:"), id != "drive:" else { return nil }
+            return String(id.dropFirst("drive:".count))
         }
     }
 
@@ -32,9 +31,6 @@ final class GoogleAuth {
     private var bearer: (token: String, expires: Date)?
     private var pendingRefresh: Task<String, Error>?
     private(set) var warning: String?
-    private var useLegacy: Bool {
-        client != nil && client == builtIn && defaults.string(forKey: Self.sessionKey) == nil
-    }
 
     init(bundle: Bundle = .main, defaults: UserDefaults = .standard,
          makeOAuth: @escaping (GoogleClient) -> GoogleOAuth = { GoogleOAuth(client: $0) }) {
@@ -50,32 +46,18 @@ final class GoogleAuth {
 
     var hasSavedSignIn: Bool {
         guard client != nil else { return false }
-        if useLegacy { return GIDSignIn.sharedInstance.hasPreviousSignIn() }
         return defaults.string(forKey: Self.sessionKey).flatMap(UUID.init(uuidString:)) != nil
     }
 
-    var account: Account? {
-        if let credential { return credential.account }
-        guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { return nil }
-        return try? legacyAccount(user)
-    }
+    var account: Account? { credential?.account }
 
     func restore() async throws -> Account? {
         if let account { return account }
         guard let client, hasSavedSignIn else { return nil }
-        if useLegacy {
-            do {
-                let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-                try Task.checkCancellation()
-                return try legacyAccount(user)
-            } catch let error as GIDSignInError where error.code == .hasNoAuthInKeychain {
-                return nil
-            }
-        }
         // Read the owner locally. A cold start can use the matching index
         // before any request to Google, including in airplane mode.
         let saved = try await Task.detached { try DriveCredential.read() }.value
-        guard let saved, saved.clientID == client.id,
+        guard let saved, saved.clientID == client.id, saved.account.permissionID != nil, !saved.refresh.isEmpty,
               saved.id.uuidString == defaults.string(forKey: Self.sessionKey) else {
             throw AccessError.reconnect
         }
@@ -96,7 +78,6 @@ final class GoogleAuth {
         let owner = Account(id: "drive:" + identity.permissionID, email: identity.email)
         let saved = DriveCredential(id: UUID(), account: owner, clientID: client.id, refresh: refresh)
         // Only replace the old account once Google has confirmed Drive access.
-        if useLegacy && GIDSignIn.sharedInstance.hasPreviousSignIn() { GIDSignIn.sharedInstance.signOut() }
         pendingRefresh?.cancel()
         pendingRefresh = nil
         credential = saved
@@ -134,15 +115,8 @@ final class GoogleAuth {
 
     private func accessToken(expectedAccountID: String) async throws -> String {
         try Task.checkCancellation()
-        guard let client, let owner = account, expectedAccountID == owner.id
+        guard let client, let saved = credential, saved.account.id == expectedAccountID
         else { throw AccessError.reconnect }
-        guard let saved = credential else {
-            guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { throw AccessError.reconnect }
-            let refreshed = try await user.refreshTokensIfNeeded()
-            try Task.checkCancellation()
-            guard account?.id == owner.id, refreshed.userID == owner.id else { throw AccessError.reconnect }
-            return refreshed.accessToken.tokenString
-        }
         if let bearer, bearer.expires.timeIntervalSinceNow > 60 { return bearer.token }
 
         // A foreground sync and a Full Text request can overlap. Share the
@@ -175,8 +149,7 @@ final class GoogleAuth {
     }
 
     func signOut() throws {
-        if !useLegacy { try DriveCredential.delete() }
-        if useLegacy { GIDSignIn.sharedInstance.signOut() }
+        try DriveCredential.delete()
         pendingRefresh?.cancel()
         pendingRefresh = nil
         credential = nil
@@ -185,15 +158,6 @@ final class GoogleAuth {
         imported = nil
         defaults.removeObject(forKey: Self.overrideKey)
         defaults.set("disconnected", forKey: Self.sessionKey)
-    }
-
-    // Existing SDK users can continue using their saved grant. New sessions
-    // receive their callback exclusively through ASWebAuthenticationSession.
-    private func legacyAccount(_ user: GIDGoogleUser) throws -> Account {
-        guard let id = user.userID, !id.isEmpty,
-              user.grantedScopes?.contains("https://www.googleapis.com/auth/drive.metadata.readonly") == true
-        else { throw AccessError.reconnect }
-        return Account(id: id, email: user.profile?.email)
     }
 }
 

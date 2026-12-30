@@ -1,4 +1,3 @@
-import Darwin
 import EventKit
 import Foundation
 

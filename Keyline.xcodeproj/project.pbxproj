@@ -291,17 +291,6 @@
 		022FC1795BE88C0DBBCB6D5A /* PrivacyInfo.xcprivacy in build */ = {
 			isa = PBXBuildFile; fileRef = B23759535B745361DE9C54E4 /* PrivacyInfo.xcprivacy */;
 		};
-		CDDA4BF93572511FDE38D74C /* GoogleSignIn in Frameworks */ = {
-			isa = PBXBuildFile; productRef = ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */;
-		};
-		ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */ = {
-			isa = XCSwiftPackageProductDependency; package = A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */; productName = GoogleSignIn;
-		};
-		A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
-			requirement = { kind = exactVersion; version = 10.1.0; };
-		};
 		8B11219311B9AE4A79753C8F /* Keyline.app */ = {
 			isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Keyline.app; sourceTree = BUILT_PRODUCTS_DIR;
 		};
@@ -404,7 +393,6 @@
 		};
 		F9DA45997977D1A523DBC9C1 /* PBXFrameworksBuildPhase */ = {
 			isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
-			    CDDA4BF93572511FDE38D74C /* GoogleSignIn in Frameworks */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
 		05A7BE811559F86FFBDFD323 /* Keyline */ = {
@@ -418,9 +406,6 @@
 			buildRules = ();
 			dependencies = ();
 			name = Keyline;
-			packageProductDependencies = (
-			    ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */,
-			);
 			productName = Keyline;
 			productReference = 8B11219311B9AE4A79753C8F /* Keyline.app */;
 			productType = "com.apple.product-type.application";
@@ -438,9 +423,6 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base);
 			mainGroup = 4F28EB15EC036DDEF7F85D7D /* Main Group */;
-			packageReferences = (
-			    A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */,
-			);
 			productRefGroup = 47B331779BE968B4A381EB77 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";

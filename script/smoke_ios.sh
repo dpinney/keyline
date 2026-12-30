@@ -17,7 +17,7 @@ run_tests() {
     local log="$work/$phase.log" result="$work/$phase.xcresult"
     local screens="$output/$profile/$phase"
     local tests=(testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testAccountSetupAndRelaunch)
-    local options=(-onlyUsePackageVersionsFromResolvedFile)
+    local options=()
     if [[ "$phase" == Planning ]]; then
         action=test-without-building
         tests=(testPlanningFromContactAndMail)
