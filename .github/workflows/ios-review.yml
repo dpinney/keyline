@@ -11,6 +11,10 @@ on:
         description: "Fill missing en-US metadata for the unreleased iOS 1.0 version"
         type: boolean
         default: false
+      review_fields:
+        description: "Prepare approved iOS 1.0 declarations and reviewer instructions"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
@@ -43,9 +47,23 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_preflight.py --inspect
       - name: Fill only missing metadata on the verified draft
-        if: inputs.metadata || (github.event_name == 'push' && github.event.before == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015')
+        if: inputs.metadata
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_draft.py
+      - name: Record the content declaration and age ratings
+        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'a61cc327f45f48b8116d394da4381237bed4744d') }}
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_review.py declarations
+      - name: Provide reviewer instructions for the unlisted app
+        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'a61cc327f45f48b8116d394da4381237bed4744d') }}
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_review.py notes

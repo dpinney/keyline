@@ -28,6 +28,8 @@ def api(path, *, query=None, method="GET", record=None, optional=False):
     if not re.fullmatch(r"/v[12]/[A-Za-z0-9._~/-]+", path):
         raise SystemExit("Invalid path")
     if method != "GET" and (method, path.split("/")[2]) not in {
+            ("PATCH", "apps"), ("PATCH", "ageRatingDeclarations"),
+            ("POST", "appStoreReviewDetails"), ("PATCH", "appStoreReviewDetails"),
             ("PATCH", "appStoreVersions"), ("PATCH", "appStoreVersionLocalizations"),
             ("PATCH", "appInfos"), ("PATCH", "appInfoLocalizations"),
             ("POST", "appAssetLibraryImages"), ("PATCH", "appAssetLibraryImages"),
