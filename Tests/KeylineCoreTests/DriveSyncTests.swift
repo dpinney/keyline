@@ -270,6 +270,27 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertTrue(browser.children(of: "drive:acct-b:private-folder").isEmpty)
     }
 
+    func testDriveResourceKeyDoesNotReencodeTheOriginalQuery() throws {
+        let payload = """
+        {"accountID":"acct","updatedAt":0,"coverageIsPartial":false,"lastFullIndex":0,"cursor":"start","files":{
+            "plain":{"id":"plain","name":"Plain","mimeType":"application/pdf",
+                     "webViewLink":"https://docs.google.com/open?x=a%2Bb&x=c%2Fd#page=2"},
+            "key":{"id":"key","name":"Key","mimeType":"application/pdf","resourceKey":"key+part&more",
+                   "webViewLink":"https://docs.google.com/open?x=a%2Bb&x=c%2Fd#page=2"},
+            "unsafe":{"id":"unsafe","name":"Unsafe","mimeType":"application/pdf",
+                      "webViewLink":"https://example@drive.google.com/bad"},
+            "other":{"id":"other","name":"Other","mimeType":"application/pdf","resourceKey":"doc-key",
+                     "webViewLink":"https://example.org/view?x=a%2Bb"}
+        }}
+        """
+        let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(payload.utf8))
+        let urls = Dictionary(uniqueKeysWithValues: snapshot.items.map { ($0.title, $0.url?.absoluteString ?? "") })
+        XCTAssertEqual(urls["Plain"], "https://docs.google.com/open?x=a%2Bb&x=c%2Fd#page=2")
+        XCTAssertEqual(urls["Key"], "https://docs.google.com/open?x=a%2Bb&x=c%2Fd&resourcekey=key%2Bpart%26more#page=2")
+        XCTAssertEqual(urls["Unsafe"], "https://drive.google.com/open?id=unsafe")
+        XCTAssertEqual(urls["Other"], "https://example.org/view?x=a%2Bb")
+    }
+
     func testDriveLinksKeepResourceKeysWithTheCorrectTarget() throws {
         let json = """
         {"accountID":"acct","updatedAt":0,"coverageIsPartial":false,"lastFullIndex":0,"cursor":"start","files":{
