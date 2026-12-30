@@ -22,7 +22,12 @@ def token(scope):
     now = int(time.time())
     header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
     claims = {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 120,
-              "aud": "appstoreconnect-v1", "scope": [scope]}
+              "aud": "appstoreconnect-v1"}
+    # App Store Connect supports scope only for GET. Keep write tokens short-lived.
+    if scope.startswith("GET "):
+        claims["scope"] = [scope]
+    else:
+        claims["exp"] = now + 45
     data = b".".join(b64(json.dumps(item).encode()) for item in (header, claims))
     sig = utils.decode_dss_signature(key.sign(data, ec.ECDSA(hashes.SHA256())))
     return (data + b"." + b64(b"".join(n.to_bytes(32, "big") for n in sig))).decode()
@@ -83,6 +88,9 @@ def lock_release(draft):
         response = connection.getresponse()
         body = response.read()
         if response.status != 200 or not manual(json.loads(body)["data"]):
+            errors = json.loads(body).get("errors", []) if body.startswith(b"{") else []
+            for error in errors:
+                print("Apple error:", safe(error.get("code")))
             raise SystemExit("Could not set Manual Release (HTTP %s)" % response.status)
     finally:
         connection.close()
