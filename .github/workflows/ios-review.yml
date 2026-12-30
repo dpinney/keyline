@@ -7,6 +7,10 @@ on:
         description: "Require manual release for the first iOS 1.0 draft"
         type: boolean
         default: false
+      metadata:
+        description: "Fill missing en-US metadata for the unreleased iOS 1.0 version"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
@@ -15,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: keyline-ios-review
+  group: keyline-ios-preflight
   cancel-in-progress: false
 
 jobs:
@@ -33,8 +37,15 @@ jobs:
         run: /usr/bin/python3 -B script/store_preflight.py --test
       - name: Check the iOS draft and verify the manual release setting
         env:
-          LOCK_IOS_DRAFT: ${{ inputs.manual_release || (github.event_name == 'push' && github.event.before == '481f90d38c23cd2f3bd9679ffc567beb55caa5db') }}
+          LOCK_IOS_DRAFT: ${{ inputs.manual_release }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_preflight.py --inspect
+      - name: Fill only missing metadata on the verified draft
+        if: inputs.metadata || (github.event_name == 'push' && github.event.before == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015')
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_draft.py
