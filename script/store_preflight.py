@@ -67,6 +67,31 @@ def manual(draft):
     return a.get("releaseType") == "MANUAL" and not a.get("earliestReleaseDate")
 
 
+def lock_release(draft):
+    """Only allow moving the initial 1.0 draft away from automatic release."""
+    attrs = draft["attributes"]
+    if (attrs["versionString"] != "1.0" or attrs.get("releaseType") != "AFTER_APPROVAL"
+            or attrs.get("earliestReleaseDate") or not re.fullmatch(r"[a-zA-Z0-9-]+", draft["id"])):
+        raise SystemExit("Unexpected version or release setting. No change made.")
+    path = "/v1/appStoreVersions/" + draft["id"]
+    payload = {"data": {"type": "appStoreVersions", "id": draft["id"],
+                        "attributes": {"releaseType": "MANUAL"}}}
+    connection = http.client.HTTPSConnection("api.appstoreconnect.apple.com", timeout=35)
+    try:
+        connection.request("PATCH", path, json.dumps(payload), {
+            "Content-Type": "application/json", "Authorization": "Bearer " + token("PATCH " + path)})
+        response = connection.getresponse()
+        body = response.read()
+        if response.status != 200 or not manual(json.loads(body)["data"]):
+            raise SystemExit("Could not set Manual Release (HTTP %s)" % response.status)
+    finally:
+        connection.close()
+    updated = request(path, "verify manual release")["data"]
+    if updated["id"] != draft["id"] or not manual(updated):
+        raise SystemExit("Manual Release was not confirmed.")
+    return updated
+
+
 def inspect():
     app = request(APP, "app")["data"]
     versions = request(APP + "/appStoreVersions", "versions")
@@ -76,6 +101,8 @@ def inspect():
             "platform", "versionString", "appStoreState", "appVersionState", "releaseType")),
               "scheduled" if a.get("earliestReleaseDate") else "no scheduled date")
     draft = first_draft(app, versions)
+    if not manual(draft) and os.environ.get("LOCK_IOS_DRAFT") == "true":
+        draft = lock_release(draft)
     version = "/v1/appStoreVersions/" + draft["id"]
     print("Manual release verified:", manual(draft))
     print("Copyright set:", bool(draft["attributes"].get("copyright")))
