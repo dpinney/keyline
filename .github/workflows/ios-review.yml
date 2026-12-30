@@ -27,6 +27,14 @@ on:
         description: "Verify and attach the only store-eligible iOS 1.0 build"
         type: boolean
         default: false
+      screenshots:
+        description: "Place the iOS 1.0 candidate screenshots on the held draft"
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: ["Keyline iOS review candidate"]
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
@@ -96,9 +104,31 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_country.py
       - name: Verify and attach the single eligible iOS 1.0 build
-        if: ${{ !cancelled() && steps.hold.outcome == 'success' && (inputs.attach_build || (github.event_name == 'push' && github.event.before == '88dd924516a20477b526e796ad23d7b63c2e9c0e')) }}
+        if: inputs.attach_build
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_review.py attach
+      - name: Get only the simulator images from the verified candidate
+        if: ${{ inputs.screenshots || (github.event.workflow_run.id == 52688920623 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52688920623
+          name: Keyline-Store-Screenshots
+          path: store-images
+          digest-mismatch: error
+      - name: Upload screenshots to the iOS draft
+        if: ${{ inputs.screenshots || (github.event.workflow_run.id == 52688920623 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015') }}
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_media.py
+      - name: Check the draft without submitting or releasing
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_verify.py

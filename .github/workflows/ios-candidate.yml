@@ -7,9 +7,6 @@ on:
         description: "Upload iOS 1.0 to App Store Connect without submitting or releasing"
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths: ['.github/workflows/ios-candidate.yml', 'script/store_screenshots.py']
 
 permissions:
   contents: read
@@ -78,7 +75,7 @@ jobs:
           python3 -B script/testflight.py "$archive"
           bash script/configure_google.sh --verify "$archive/Products/Applications/Keyline.app/Info.plist"
       - name: Sign and upload to App Store Connect without submitting
-        if: inputs.upload || (github.event_name == 'push' && github.event.before == 'e0e5757902a71016149b3a0f1a978b07a8b5ccf0')
+        if: inputs.upload
         env:
           VERIFIED_MANUAL_RELEASE: ${{ needs.manual.result == 'success' }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
