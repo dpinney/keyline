@@ -40,6 +40,7 @@ jobs:
       - name: Check the release guard with fixtures
         run: /usr/bin/python3 -B script/store_preflight.py --test
       - name: Check the iOS draft and verify the manual release setting
+        id: hold
         env:
           LOCK_IOS_DRAFT: ${{ inputs.manual_release }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
@@ -54,14 +55,14 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_draft.py
       - name: Record the content declaration and age ratings
-        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'a61cc327f45f48b8116d394da4381237bed4744d') }}
+        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'df5c220af8abce85841e91310c83e32b3cac4669') }}
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_review.py declarations
       - name: Provide reviewer instructions for the unlisted app
-        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'a61cc327f45f48b8116d394da4381237bed4744d') }}
+        if: ${{ !cancelled() && steps.hold.outcome == 'success' && (inputs.review_fields || (github.event_name == 'push' && github.event.before == 'df5c220af8abce85841e91310c83e32b3cac4669')) }}
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}

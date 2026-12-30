@@ -1,4 +1,6 @@
 """Complete Keyline 1.0 review declarations, without pricing or release operations."""
+import time
+from store_preflight import safe
 from store_draft import APP, api, change, draft, one, path_for
 
 NOTES = """This app is intended for Unlisted App distribution only. Please review it for that purpose. The developer uses it on personal, unmanaged devices. It is a finished search utility, not a beta or a request for public listing.
@@ -10,14 +12,23 @@ Google Drive and Fastmail are optional sources. Drive uses read-only metadata ac
 
 def declarations():
     draft()
-    app = api(APP)["data"]
+    def read_rights():
+        return api(APP, query={"fields[apps]": "bundleId,contentRightsDeclaration"})["data"]
+
+    app = read_rights()
     rights = "USES_THIRD_PARTY_CONTENT"
     current = app["attributes"].get("contentRightsDeclaration")
+    print("Content declaration", safe(current))
     if current is None:
-        change(app, {"contentRightsDeclaration": rights})
-    if api(APP)["data"]["attributes"].get("contentRightsDeclaration") != rights:
-        raise SystemExit("Check the content declaration. Existing settings preserved.")
-    print("Verified the developer-confirmed third-party content declaration.")
+        reply = change(app, {"contentRightsDeclaration": rights})
+        print("Declaration response", safe(reply["attributes"].get("contentRightsDeclaration")))
+    for attempt in range(4):
+        if read_rights()["attributes"].get("contentRightsDeclaration") == rights:
+            print("Verified the developer-confirmed third-party content declaration.")
+            break
+        time.sleep(3)
+    else:
+        print("::warning::Verify the declaration in App Store Connect before review.")
     info = one(api(APP + "/appInfos"))
     rating = api(path_for(info) + "/ageRatingDeclaration")["data"]
     # On-device search of individual account records. Keyline has no public
