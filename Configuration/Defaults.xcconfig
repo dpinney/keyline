@@ -2,9 +2,7 @@ PRODUCT_BUNDLE_IDENTIFIER = org.pinney.keyline
 // Public OAuth client for org.pinney.keyline. Never put credentials here.
 KEYLINE_GOOGLE_CLIENT_ID = 930311712068-srj13uk7ng8kd6lbr5qb6pffl9vljml4.apps.googleusercontent.com
 KEYLINE_GOOGLE_URL_SCHEME = com.googleusercontent.apps.930311712068-srj13uk7ng8kd6lbr5qb6pffl9vljml4
-KEYLINE_ICLOUD_LEARNING_ENABLED = NO
 KEYLINE_IOS_ENTITLEMENTS = Configuration/Keyline.iOS.entitlements
-OTHER_LDFLAGS[sdk=macosx*] = $(inherited) -lsqlite3
 // Local Mac builds use sandbox entitlements that do not require a provisioning profile.
 KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS-Local.entitlements
 #include? "Local.xcconfig"

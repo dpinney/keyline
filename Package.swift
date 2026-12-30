@@ -5,37 +5,17 @@ let package = Package(
     name: "KeylineCore",
     platforms: [.macOS(.v14), .iOS(.v17)],
     targets: [
-        .systemLibrary(name: "CSQLite", path: "System/CSQLite", pkgConfig: "sqlite3",
-                       providers: [.apt(["libsqlite3-dev"])]),
         .target(
             name: "KeylineCore",
-            dependencies: [
-                .target(name: "CSQLite", condition: .when(platforms: [.linux])),
-            ],
             path: "Sources",
             exclude: [
-                "PlanEditor.swift",
-                "SharedSourceSettings.swift", "GoogleDriveSettings.swift", "FolderObservation.swift", "MacSourceSettings.swift",
-                "FastmailModel.swift", "FastmailSettings.swift", "DeviceSyncSettings.swift",
-                "PinnedFiles.swift", "SimulatorSmoke.swift", "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift", "KeylineApp.swift", "LauncherModel.swift",
-                "LauncherSearchField.swift", "LauncherSettings.swift", "LauncherView.swift", "MacHotKey.swift",
-                "PlatformHandoff.swift", "MailSource.swift", "LocalTextSearch.swift",
-            ],
-            sources: [
-                "SettingsCatalog.swift", "DeviceHandoff.swift",
-                "Destinations.swift",
-                "DestinationHistory.swift",
-                "MacUpdateSchedule.swift",
-                "FolderCatalog.swift", "LauncherFiles.swift", "GoogleClient.swift", "GoogleOAuth.swift", "CoreModels.swift", "SearchIndex.swift", "DriveSync.swift", "ApplicationSource.swift", "ShortcutCatalog.swift",
-                "FastmailSource.swift", "RecordHandoff.swift", "SyncFolder.swift", "DeviceExchange.swift",
-                "IMAPProtocol.swift", "AppleMailSource.swift", "AppleMailMessage.swift",
-                "SafariPage.swift", "SafariBookmarkSource.swift", "SafariBookmarkPlist.swift",
-                "SafariHistorySource.swift", "SafariLiveHistorySource.swift", "SpotlightFileSearch.swift",
+                "AppleSources.swift", "ContactSource.swift", "ReminderSource.swift", "GoogleAuth.swift",
+                "SharedSourceSettings.swift", "GoogleDriveSettings.swift", "FastmailSettings.swift",
+                "FastmailModel.swift", "KeylineApp.swift", "LauncherModel.swift", "LauncherView.swift",
+                "LauncherSearchField.swift", "LauncherSettings.swift", "MacHotKey.swift",
+                "PlanEditor.swift", "PlatformHandoff.swift", "SimulatorSmoke.swift",
             ]
         ),
-        .testTarget(name: "KeylineCoreTests", dependencies: [
-            "KeylineCore",
-            .target(name: "CSQLite", condition: .when(platforms: [.linux])),
-        ]),
+        .testTarget(name: "KeylineCoreTests", dependencies: ["KeylineCore"]),
     ]
 )

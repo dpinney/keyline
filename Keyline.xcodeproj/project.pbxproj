@@ -4,74 +4,6 @@
 	classes = {};
 	objectVersion = 60;
 	objects = {
-		4F2BA3E31B17D4EA10000001 = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Share/ShareViewController.swift; sourceTree = "<group>";
-		};
-		4F2BA3E31B17D4EA10000002 = {
-			isa = PBXBuildFile; fileRef = 4F2BA3E31B17D4EA10000001;
-		};
-		4F2BA3E31B17D4EA10000003 = {
-			isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeylineShare.appex; sourceTree = BUILT_PRODUCTS_DIR;
-		};
-		4F2BA3E31B17D4EA10000004 = {
-			isa = PBXBuildFile; fileRef = 4F2BA3E31B17D4EA10000003; platformFilter = ios; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); };
-		};
-		4F2BA3E31B17D4EA10000005 = {
-			isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (4F2BA3E31B17D4EA10000004,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;
-		};
-		4F2BA3E31B17D4EA10000006 = {
-			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (4F2BA3E31B17D4EA10000002,); runOnlyForDeploymentPostprocessing = 0;
-		};
-		4F2BA3E31B17D4EA10000007 = {
-			isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				INFOPLIST_FILE = Share/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		4F2BA3E31B17D4EA10000008 = {
-			isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_STYLE = Automatic;
-				INFOPLIST_FILE = Share/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		4F2BA3E31B17D4EA10000009 = {
-			isa = XCConfigurationList; buildConfigurations = (4F2BA3E31B17D4EA10000007, 4F2BA3E31B17D4EA10000008,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
-		};
-		4F2BA3E31B17D4EA10000010 = {
-			isa = PBXNativeTarget; buildConfigurationList = 4F2BA3E31B17D4EA10000009;
-			buildPhases = (4F2BA3E31B17D4EA10000006,);
-			buildRules = (); dependencies = ();
-			name = KeylineShare; productName = KeylineShare; productReference = 4F2BA3E31B17D4EA10000003;
-			productType = "com.apple.product-type.app-extension";
-		};
-		4F2BA3E31B17D4EA10000011 = {
-			isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB; proxyType = 1; remoteGlobalIDString = 4F2BA3E31B17D4EA10000010; remoteInfo = KeylineShare;
-		};
-		4F2BA3E31B17D4EA10000012 = {
-			isa = PBXTargetDependency; platformFilter = ios; target = 4F2BA3E31B17D4EA10000010; targetProxy = 4F2BA3E31B17D4EA10000011;
-		};
 		AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
 			path = UITests/KeylineUITests.swift; sourceTree = "<group>";
@@ -161,42 +93,11 @@
 			productReference = AFE00BC0E694F4BCF5040303;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		A569A21D29F7F24E4415EA4F /* ZIPFoundation in Frameworks */ = {
-			isa = PBXBuildFile; productRef = A56C3E6870F83D380D5AE240 /* ZIPFoundation */;
-		};
-		A56C3E6870F83D380D5AE240 /* ZIPFoundation */ = {
-			isa = XCSwiftPackageProductDependency; package = 08E80C7CEC01E77C5F721D81 /* ZIPFoundation package */; productName = ZIPFoundation;
-		};
-		08E80C7CEC01E77C5F721D81 /* ZIPFoundation package */ = {
-			isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/weichsel/ZIPFoundation.git";
-			requirement = { kind = exactVersion; version = 0.9.20; };
-		};
-		300EB892EB9CFBD724EDC641 /* IMAPProtocol.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IMAPProtocol.swift; sourceTree = "<group>";
-		};
-		503A22F1D16F245F3E2FE897 /* IMAPProtocol.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 300EB892EB9CFBD724EDC641 /* IMAPProtocol.swift */;
-		};
-		DE9AADE845266AD65744CE4C /* MailSource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailSource.swift; sourceTree = "<group>";
-		};
-		C0EA4D8A59387D768B8BC1C9 /* MailSource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = DE9AADE845266AD65744CE4C /* MailSource.swift */;
-		};
-		6F975F8386805128CC8EE781 /* SafariHistorySource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariHistorySource.swift; sourceTree = "<group>";
-		};
 		9B5F320E57884BF68D818CF0 /* FastmailSource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailSource.swift; sourceTree = "<group>";
 		};
 		A4508F3C36F04249BF84722A /* RecordHandoff.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordHandoff.swift; sourceTree = "<group>";
-		};
-		BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncFolder.swift; sourceTree = "<group>";
-		};
-		E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceExchange.swift; sourceTree = "<group>";
 		};
 		520F2E7AD9034285A85E4954 /* FastmailModel.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailModel.swift; sourceTree = "<group>";
@@ -204,80 +105,17 @@
 		463ACDD9FBE54294B440E556 /* FastmailSettings.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FastmailSettings.swift; sourceTree = "<group>";
 		};
-		8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSyncSettings.swift; sourceTree = "<group>";
-		};
-		9ED99723CC7043B59370F061 /* SafariPage.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariPage.swift; sourceTree = "<group>";
-		};
-		1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariBookmarkSource.swift; sourceTree = "<group>";
-		};
-		BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariBookmarkPlist.swift; sourceTree = "<group>";
-		};
-		DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 6F975F8386805128CC8EE781 /* SafariHistorySource.swift */;
-		};
 		A091FFA787BC4BA4AAFAF19C /* FastmailSource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 9B5F320E57884BF68D818CF0 /* FastmailSource.swift */;
 		};
 		CB7A8F7183884382B9E1D279 /* RecordHandoff.swift in build */ = {
 			isa = PBXBuildFile; fileRef = A4508F3C36F04249BF84722A /* RecordHandoff.swift */;
 		};
-		A1B9236C760B420EB850B545 /* SyncFolder.swift in build */ = {
-			isa = PBXBuildFile; fileRef = BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */;
-		};
-		49CD08FCBE7D4F0B9D8624CE /* DeviceExchange.swift in build */ = {
-			isa = PBXBuildFile; fileRef = E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */;
-		};
 		2A7969B530CC43CC8B18A63D /* FastmailModel.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 520F2E7AD9034285A85E4954 /* FastmailModel.swift */;
 		};
 		973BA0CEDAC848F1A397683B /* FastmailSettings.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 463ACDD9FBE54294B440E556 /* FastmailSettings.swift */;
-		};
-		6BCAAC0F97DF4C1BBF102F21 /* DeviceSyncSettings.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */;
-		};
-		BECC8CAA5719453591568A10 /* SafariPage.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 9ED99723CC7043B59370F061 /* SafariPage.swift */;
-		};
-		FC626068CE024F9084A51B21 /* SafariBookmarkSource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */;
-		};
-		18EF3FCC3E6247CFB631C7B2 /* SafariBookmarkPlist.swift in build */ = {
-			isa = PBXBuildFile; fileRef = BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */;
-		};
-		C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariLiveHistorySource.swift; sourceTree = "<group>";
-		};
-		AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMailMessage.swift; sourceTree = "<group>";
-		};
-		893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMailSource.swift; sourceTree = "<group>";
-		};
-		94F2F2B501BF4AE3A6B0E444 /* SafariLiveHistorySource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */;
-		};
-		9929C88890B8C7626CEA11BB /* AppleMailMessage.swift in build */ = {
-			isa = PBXBuildFile; fileRef = AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */;
-		};
-		0C1BF84E62BE26A55408D720 /* AppleMailSource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */;
-		};
-		BF0375F6B0BE46E5839EA401 /* LocalTextSearch.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTextSearch.swift; sourceTree = "<group>";
-		};
-		D6E9EEC5055247DCB5DF41D3 /* LocalTextSearch.swift in build */ = {
-			isa = PBXBuildFile; fileRef = BF0375F6B0BE46E5839EA401 /* LocalTextSearch.swift */;
-		};
-		F2B64E38C1ED42A0BA738456 /* SpotlightFileSearch.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightFileSearch.swift; sourceTree = "<group>";
-		};
-		C98ACDBAB09D495A843BB1F4 /* SpotlightFileSearch.swift in build */ = {
-			isa = PBXBuildFile; fileRef = F2B64E38C1ED42A0BA738456 /* SpotlightFileSearch.swift */;
 		};
 		2FED35B7BAC21BD5AE88A138 /* ReminderSource.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderSource.swift; sourceTree = "<group>";
@@ -291,18 +129,6 @@
 		BE7D9E8B4477EF88F4131876 /* ContactSource.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 2388EDD32EA55FEFA4B3E148 /* ContactSource.swift */;
 		};
-		175EAFCB6623FCA3F521E299 /* ApplicationSource.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationSource.swift; sourceTree = "<group>";
-		};
-		055B943FD977D08F63DFF103 /* ApplicationSource.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 175EAFCB6623FCA3F521E299 /* ApplicationSource.swift */;
-		};
-		3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutCatalog.swift; sourceTree = "<group>";
-		};
-		7EA8F24A8BFFCFE76822C4CC /* ShortcutCatalog.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */;
-		};
 		B8B7093A7C69F3EDA54CA79F /* PlatformHandoff.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformHandoff.swift; sourceTree = "<group>";
 		};
@@ -312,23 +138,11 @@
 		49121A66A610CB093D9205B7 /* AppleSources.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSources.swift; sourceTree = "<group>";
 		};
-		2C1CF5B3AED5F74B6331D80E /* FolderCatalog.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderCatalog.swift; sourceTree = "<group>";
-		};
-		B165C30A0CFAB7F739539BE7 /* FolderCatalog.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 2C1CF5B3AED5F74B6331D80E /* FolderCatalog.swift */;
-		};
 		7EAED9ED2D532A815EAC061B /* LauncherFiles.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherFiles.swift; sourceTree = "<group>";
 		};
 		2520DE6341CDED0A680AFE02 /* LauncherFiles.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 7EAED9ED2D532A815EAC061B /* LauncherFiles.swift */;
-		};
-		496CD9F252E249472E5375F1 /* PinnedFiles.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedFiles.swift; sourceTree = "<group>";
-		};
-		14DD517905D793071D01E862 /* PinnedFiles.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 496CD9F252E249472E5375F1 /* PinnedFiles.swift */;
 		};
 		07BF03E96FA2F67DE82C3C9B /* SimulatorSmoke.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorSmoke.swift; sourceTree = "<group>";
@@ -372,9 +186,6 @@
 		E01100000000000000000D02 /* PlanEditor.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanEditor.swift; sourceTree = "<group>";
 		};
-		E01100000000000000000D03 /* DeviceHandoff.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceHandoff.swift; sourceTree = "<group>";
-		};
 		00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherModel.swift; sourceTree = "<group>";
 		};
@@ -392,12 +203,6 @@
 		};
 		F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleDriveSettings.swift; sourceTree = "<group>";
-		};
-		A901013BD6144FC0913DB8B7 /* FolderObservation.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderObservation.swift; sourceTree = "<group>";
-		};
-		31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */ = {
-			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSourceSettings.swift; sourceTree = "<group>";
 		};
 		4CC4D02798AA03AE72F49C33 /* LauncherView.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherView.swift; sourceTree = "<group>";
@@ -419,12 +224,6 @@
 		};
 		968C1FF26B6695F19258CFF2 /* Keyline.macOS.entitlements */ = {
 			isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Keyline.macOS.entitlements; sourceTree = "<group>";
-		};
-		6126BB4B0DCC4DECE072330E /* Keyline.macOS-iCloud.entitlements */ = {
-			isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Keyline.macOS-iCloud.entitlements; sourceTree = "<group>";
-		};
-		993EAE3EC7AB5CF8B794D698 /* Keyline.iOS-iCloud.entitlements */ = {
-			isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Keyline.iOS-iCloud.entitlements; sourceTree = "<group>";
 		};
 		B23759535B745361DE9C54E4 /* PrivacyInfo.xcprivacy */ = {
 			isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>";
@@ -459,9 +258,6 @@
 		A01100000000000000000D02 /* PlanEditor.swift in build */ = {
 			isa = PBXBuildFile; fileRef = E01100000000000000000D02 /* PlanEditor.swift */;
 		};
-		A01100000000000000000D03 /* DeviceHandoff.swift in build */ = {
-			isa = PBXBuildFile; fileRef = E01100000000000000000D03 /* DeviceHandoff.swift */;
-		};
 		47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */;
 		};
@@ -480,12 +276,6 @@
 		DF34D914D1F04C59930E2BF4 /* GoogleDriveSettings.swift in build */ = {
 			isa = PBXBuildFile; fileRef = F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */;
 		};
-		6143DFAF32B64C689E566B2A /* FolderObservation.swift in build */ = {
-			isa = PBXBuildFile; fileRef = A901013BD6144FC0913DB8B7 /* FolderObservation.swift */;
-		};
-		617A0F3FA5834C6AA5566DD1 /* MacSourceSettings.swift in build */ = {
-			isa = PBXBuildFile; fileRef = 31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */;
-		};
 		ACF744879C2EF4D19C1DB430 /* LauncherView.swift in build */ = {
 			isa = PBXBuildFile; fileRef = 4CC4D02798AA03AE72F49C33 /* LauncherView.swift */;
 		};
@@ -501,26 +291,13 @@
 		022FC1795BE88C0DBBCB6D5A /* PrivacyInfo.xcprivacy in build */ = {
 			isa = PBXBuildFile; fileRef = B23759535B745361DE9C54E4 /* PrivacyInfo.xcprivacy */;
 		};
-		CDDA4BF93572511FDE38D74C /* GoogleSignIn in Frameworks */ = {
-			isa = PBXBuildFile; productRef = ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */;
-		};
-		ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */ = {
-			isa = XCSwiftPackageProductDependency; package = A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */; productName = GoogleSignIn;
-		};
-		A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
-			requirement = { kind = exactVersion; version = 10.1.0; };
-		};
 		8B11219311B9AE4A79753C8F /* Keyline.app */ = {
 			isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Keyline.app; sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		7A2FBC2C936CD794338F3F7D /* Sources */ = {
 			isa = PBXGroup; children = (
 			    49121A66A610CB093D9205B7 /* AppleSources.swift */,
-			    2C1CF5B3AED5F74B6331D80E /* FolderCatalog.swift */,
 			    7EAED9ED2D532A815EAC061B /* LauncherFiles.swift */,
-			    496CD9F252E249472E5375F1 /* PinnedFiles.swift */,
 			    07BF03E96FA2F67DE82C3C9B /* SimulatorSmoke.swift */,
 			    A0332963A0B8E3C9C0EE0940 /* GoogleClient.swift */,
 			    4F16F321BB043311020A67A8 /* GoogleOAuth.swift */,
@@ -532,40 +309,21 @@
 			    E01100000000000000000D08 /* DestinationHistory.swift */,
 			    E01100000000000000000D09 /* MacUpdateSchedule.swift */,
 			    E01100000000000000000D02 /* PlanEditor.swift */,
-			    E01100000000000000000D03 /* DeviceHandoff.swift */,
 			    00EA6B9DFAD0C3EC40ABFD55 /* LauncherModel.swift */,
 			    71CD5BD279112AA61EB53A4F /* LauncherSearchField.swift */,
 			    A9E2890EAE810BBE8839C5CA /* LauncherSettings.swift */,
 			    FFE188C78BEB4F618E4CC226 /* SettingsCatalog.swift */,
 			    C484485324384EFA907E4465 /* SharedSourceSettings.swift */,
 			    F2323FA5B4834B02A55157C8 /* GoogleDriveSettings.swift */,
-			    A901013BD6144FC0913DB8B7 /* FolderObservation.swift */,
-			    31E16A3C4CAD482CA5DB296D /* MacSourceSettings.swift */,
 			    4CC4D02798AA03AE72F49C33 /* LauncherView.swift */,
 			    25815A834BFADC60F7E7CDA0 /* MacHotKey.swift */,
 			    B8B7093A7C69F3EDA54CA79F /* PlatformHandoff.swift */,
 			    2FED35B7BAC21BD5AE88A138 /* ReminderSource.swift */,
-			    300EB892EB9CFBD724EDC641 /* IMAPProtocol.swift */,
-			    DE9AADE845266AD65744CE4C /* MailSource.swift */,
-			    6F975F8386805128CC8EE781 /* SafariHistorySource.swift */,
 			    9B5F320E57884BF68D818CF0 /* FastmailSource.swift */,
 			    A4508F3C36F04249BF84722A /* RecordHandoff.swift */,
-			    BDD0EBC1CEBA41D1B42E06EF /* SyncFolder.swift */,
-			    E17C0F2E0DC744C2BA50BC29 /* DeviceExchange.swift */,
 			    520F2E7AD9034285A85E4954 /* FastmailModel.swift */,
 			    463ACDD9FBE54294B440E556 /* FastmailSettings.swift */,
-			    8A1F41FCE7BE409CB1B4616B /* DeviceSyncSettings.swift */,
-			    9ED99723CC7043B59370F061 /* SafariPage.swift */,
-			    1F9DA9ED2B814D118CFC2C43 /* SafariBookmarkSource.swift */,
-			    BD67F092F1394630BF426C9A /* SafariBookmarkPlist.swift */,
-			    C2D9F7EE1105474DAE2AD397 /* SafariLiveHistorySource.swift */,
-			    AE44256CDC5DE9004DAA31F1 /* AppleMailMessage.swift */,
-			    893C3EDDD773B36F19C45A77 /* AppleMailSource.swift */,
-			    BF0375F6B0BE46E5839EA401 /* LocalTextSearch.swift */,
-			    F2B64E38C1ED42A0BA738456 /* SpotlightFileSearch.swift */,
 			    2388EDD32EA55FEFA4B3E148 /* ContactSource.swift */,
-			    175EAFCB6623FCA3F521E299 /* ApplicationSource.swift */,
-			    3DF34C7C63F56145AF09A291 /* ShortcutCatalog.swift */,
 			    61A23174AA9CC189ADC77C60 /* SearchIndex.swift */,
 			); path = Sources; sourceTree = "<group>";
 		};
@@ -575,8 +333,6 @@
 			    642F7B28D92F7EAA9F4C4070 /* Info.plist */,
 			    05C45C56DCB05EA11522CD51 /* Keyline.macOS-Local.entitlements */,
 			    968C1FF26B6695F19258CFF2 /* Keyline.macOS.entitlements */,
-			    6126BB4B0DCC4DECE072330E /* Keyline.macOS-iCloud.entitlements */,
-			    993EAE3EC7AB5CF8B794D698 /* Keyline.iOS-iCloud.entitlements */,
 			    B23759535B745361DE9C54E4 /* PrivacyInfo.xcprivacy */,
 			    6EF6AD89CF54F68A465A6502 /* Assets.xcassets */,
 			); path = Configuration; sourceTree = "<group>";
@@ -584,14 +340,12 @@
 		47B331779BE968B4A381EB77 /* Products */ = {
 			isa = PBXGroup; children = (
 			    8B11219311B9AE4A79753C8F /* Keyline.app */,
-			    4F2BA3E31B17D4EA10000003,
 			    AFE00BC0E694F4BCF5040303 /* KeylineUITests.xctest */,
 			); name = Products; sourceTree = "<group>";
 		};
 		4F28EB15EC036DDEF7F85D7D /* Main Group */ = {
 			isa = PBXGroup; children = (
 			    7A2FBC2C936CD794338F3F7D /* Sources */,
-			    4F2BA3E31B17D4EA10000001,
 			    AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */,
 			    AFE00BC0E694F4BCF5040321 /* SearchReliability.swift */,
 			    112EEFA065273C133590EA39 /* Configuration */,
@@ -601,9 +355,7 @@
 		34BE96574FA9A86AED8120FE /* PBXSourcesBuildPhase */ = {
 			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 			    3FCC83049A17F69EA7209ABB /* AppleSources.swift in build */,
-			    B165C30A0CFAB7F739539BE7 /* FolderCatalog.swift in build */,
 			    2520DE6341CDED0A680AFE02 /* LauncherFiles.swift in build */,
-			    14DD517905D793071D01E862 /* PinnedFiles.swift in build */,
 			    C667C37B30D9F4FE06B39BC0 /* SimulatorSmoke.swift in build */,
 			    936CCF095F41D09970C94AB1 /* GoogleClient.swift in build */,
 			    C8076C4A7ACB06A2C403DD13 /* GoogleOAuth.swift in build */,
@@ -615,40 +367,21 @@
 			    A01100000000000000000D08 /* DestinationHistory.swift in build */,
 			    A01100000000000000000D09 /* MacUpdateSchedule.swift in build */,
 			    A01100000000000000000D02 /* PlanEditor.swift in build */,
-			    A01100000000000000000D03 /* DeviceHandoff.swift in build */,
 			    47E3BFF0A8C0784ED7EF9AC2 /* LauncherModel.swift in build */,
 			    7CBD8B254F40B74CCE4D31E4 /* LauncherSearchField.swift in build */,
 			    5E38483B2F5EE94385ADCF89 /* LauncherSettings.swift in build */,
 			    885672D882D946DAB52E0FCE /* SettingsCatalog.swift in build */,
 			    4F0CC3E4045243F89C824F05 /* SharedSourceSettings.swift in build */,
 			    DF34D914D1F04C59930E2BF4 /* GoogleDriveSettings.swift in build */,
-			    6143DFAF32B64C689E566B2A /* FolderObservation.swift in build */,
-			    617A0F3FA5834C6AA5566DD1 /* MacSourceSettings.swift in build */,
 			    ACF744879C2EF4D19C1DB430 /* LauncherView.swift in build */,
 			    8B098DF7F7063B01B3E3EF96 /* MacHotKey.swift in build */,
 			    E1ADC85C951AB05885E5A1A2 /* PlatformHandoff.swift in build */,
 			    BF14D475397B6B9704758729 /* ReminderSource.swift in build */,
-			    503A22F1D16F245F3E2FE897 /* IMAPProtocol.swift in build */,
-			    C0EA4D8A59387D768B8BC1C9 /* MailSource.swift in build */,
-			    DB1B921330F47FB244B33B47 /* SafariHistorySource.swift in build */,
 			    A091FFA787BC4BA4AAFAF19C /* FastmailSource.swift in build */,
 			    CB7A8F7183884382B9E1D279 /* RecordHandoff.swift in build */,
-			    A1B9236C760B420EB850B545 /* SyncFolder.swift in build */,
-			    49CD08FCBE7D4F0B9D8624CE /* DeviceExchange.swift in build */,
 			    2A7969B530CC43CC8B18A63D /* FastmailModel.swift in build */,
 			    973BA0CEDAC848F1A397683B /* FastmailSettings.swift in build */,
-			    6BCAAC0F97DF4C1BBF102F21 /* DeviceSyncSettings.swift in build */,
-			    BECC8CAA5719453591568A10 /* SafariPage.swift in build */,
-			    FC626068CE024F9084A51B21 /* SafariBookmarkSource.swift in build */,
-			    18EF3FCC3E6247CFB631C7B2 /* SafariBookmarkPlist.swift in build */,
-			    94F2F2B501BF4AE3A6B0E444 /* SafariLiveHistorySource.swift in build */,
-			    9929C88890B8C7626CEA11BB /* AppleMailMessage.swift in build */,
-			    0C1BF84E62BE26A55408D720 /* AppleMailSource.swift in build */,
-			    D6E9EEC5055247DCB5DF41D3 /* LocalTextSearch.swift in build */,
-			    C98ACDBAB09D495A843BB1F4 /* SpotlightFileSearch.swift in build */,
 			    BE7D9E8B4477EF88F4131876 /* ContactSource.swift in build */,
-			    055B943FD977D08F63DFF103 /* ApplicationSource.swift in build */,
-			    7EA8F24A8BFFCFE76822C4CC /* ShortcutCatalog.swift in build */,
 			    EB0C5F74302B4E9F659F98D9 /* SearchIndex.swift in build */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -660,8 +393,6 @@
 		};
 		F9DA45997977D1A523DBC9C1 /* PBXFrameworksBuildPhase */ = {
 			isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
-			    CDDA4BF93572511FDE38D74C /* GoogleSignIn in Frameworks */,
-			    A569A21D29F7F24E4415EA4F /* ZIPFoundation in Frameworks */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
 		05A7BE811559F86FFBDFD323 /* Keyline */ = {
@@ -671,15 +402,10 @@
 			    34BE96574FA9A86AED8120FE /* PBXSourcesBuildPhase */,
 			    F9DA45997977D1A523DBC9C1 /* PBXFrameworksBuildPhase */,
 			    939A4ABB3870083A75FCBB4A /* PBXResourcesBuildPhase */,
-			    4F2BA3E31B17D4EA10000005,
 			);
 			buildRules = ();
-			dependencies = (4F2BA3E31B17D4EA10000012,);
+			dependencies = ();
 			name = Keyline;
-			packageProductDependencies = (
-			    ADC0AA49F0A2CE70B8FD8F6C /* GoogleSignIn */,
-			    A56C3E6870F83D380D5AE240 /* ZIPFoundation */,
-			);
 			productName = Keyline;
 			productReference = 8B11219311B9AE4A79753C8F /* Keyline.app */;
 			productType = "com.apple.product-type.application";
@@ -697,15 +423,10 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (en, Base);
 			mainGroup = 4F28EB15EC036DDEF7F85D7D /* Main Group */;
-			packageReferences = (
-			    A6700AF61FC726B9CCE55910 /* GoogleSignIn-iOS */,
-			    08E80C7CEC01E77C5F721D81 /* ZIPFoundation package */,
-			);
 			productRefGroup = 47B331779BE968B4A381EB77 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-			    4F2BA3E31B17D4EA10000010,
 			    05A7BE811559F86FFBDFD323 /* Keyline */,
 			    AFE00BC0E694F4BCF5040311 /* KeylineUITests */,
 			);
@@ -748,19 +469,17 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "32";
+			    "CURRENT_PROJECT_VERSION" = "33";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
 			    "INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=iphone*]" = "Keyline searches the files you choose and opens selected documents in Quick Look or another app.";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari bookmarks, browsing history and the local Mail index when you enable their search on this Mac.";
 			    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = "YES";
 			    "INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = "YES";
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.12.0";
+			    "MARKETING_VERSION" = "0.13.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -778,19 +497,17 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "32";
+			    "CURRENT_PROJECT_VERSION" = "33";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
 			    "INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=iphone*]" = "Keyline searches the files you choose and opens selected documents in Quick Look or another app.";
-			    "INFOPLIST_KEY_NSAppDataUsageDescription[sdk=macosx*]" = "Keyline reads Safari bookmarks, browsing history and the local Mail index when you enable their search on this Mac.";
 			    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]" = "YES";
 			    "INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = "YES";
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.12.0";
+			    "MARKETING_VERSION" = "0.13.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

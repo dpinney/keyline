@@ -14,7 +14,7 @@ final class LauncherSpeedTests: XCTestCase {
                      "My Report Backup", "MicroGridNotes", "Café Étude", "東京 電力",
                      "FY2026 Q1", "📌", "REopt Plan", "1 Test", "99 Bottles", "A-R-B-C"]
         var rows = (0..<1_100).map { n in
-            row("drive:\(n)", "\(names[n % names.count]) \(n).pdf", n.isMultiple(of: 5) ? .files : .drive)
+            row("drive:\(n)", "\(names[n % names.count]) \(n).pdf", n.isMultiple(of: 5) ? .calendar : .drive)
         }
         let renamed = row("drive:saved", "Totally renamed")
         rows.append(renamed)
@@ -27,7 +27,7 @@ final class LauncherSpeedTests: XCTestCase {
         ranking.usage.setPreferred(rows[87], for: "mr", source: .drive)
         for query in ["", "a", "a r", "ar", "ann", "ann rep", "ann r 1", "arbc", "aa", "mr", "m r", "1t",
                       "ms", "ps", "mrp", "99", "fy2", "mg", "é", "cafe", "東電", "📌", "rp", "zz", "p", "pr"] {
-            for source in [nil, SearchSource.drive, .files] {
+            for source in [nil, SearchSource.drive, .calendar] {
                 // A full folder-sized request skips both prefix buckets and the top-K shortcut.
                 let all = ranking.index.search(query, usage: ranking.usage, source: source, limit: 2_000)
                 XCTAssertEqual(ranking.search(query, source: source), Array(all.prefix(32)), query)
@@ -42,12 +42,12 @@ final class LauncherSpeedTests: XCTestCase {
         var ranking = LauncherRanking()
         ranking.index = SearchIndex(items: rows)
         let remote = row("drive:remote", "Remote")
-        let extra = row("spotlight:new", "Quartz.pdf", .files)
+        let extra = row("calendar:new", "Quartz.pdf", .calendar)
         let body = [rows[741], remote, rows[740], remote]
         let titles = [rows[739], rows[740], extra, rows[739]]
         ranking.usage.setPreferred(remote, for: "opaque", fullText: true)
         for query in ["quartz", "record", "opaque", "q", "📌"] {
-            for source in [nil, SearchSource.drive, .files] {
+            for source in [nil, SearchSource.drive, .calendar] {
                 for text in [false, true] {
                     let initial = ranking.search(query, source: source, fullText: text)
                     for (contents, indexed) in [(body, [SearchItem]()), ([SearchItem](), titles), (body, titles)] {
@@ -67,7 +67,7 @@ final class LauncherSpeedTests: XCTestCase {
     func testSparseAndDenseLearningMatchFullSortIncludingNewProviderRows() {
         let rows = (0..<1_100).map { row("drive:\($0)", "Project \($0)") }
         let index = SearchIndex(items: rows)
-        let remote = row("spotlight:new", "Project Zebra", .files)
+        let remote = row("calendar:new", "Project Zebra", .calendar)
         var usage = SearchUsage()
         usage.setFavorite(true, for: rows[987])
         usage.recordOpen(rows[812], query: "foo")

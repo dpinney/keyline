@@ -7,7 +7,7 @@ archive="$out/Keyline-Mac.xcarchive"
 app="$archive/Products/Applications/Keyline.app"
 xcodebuild -version
 xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
-    -destination 'generic/platform=macOS' -onlyUsePackageVersionsFromResolvedFile \
+    -destination 'generic/platform=macOS' \
     -derivedDataPath "$out/Keyline" -archivePath "$archive" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
     ENABLE_HARDENED_RUNTIME=YES DEBUG_INFORMATION_FORMAT=dwarf-with-dsym archive

@@ -25,7 +25,7 @@ REQUIRED = {
 
 MAC_REQUIRED = {
     "macos": {"Test search and source parsers", "Archive native Mac app for both channels",
-              "Exercise local Drive and Spotlight in the packaged Mac app",
+              "Launch the cloud-only Mac app and verify its sandbox",
               "Retain the Mac Xcode archive with symbols"},
     "Test local signing and automatic restart": {"Rehearse signed Mac update"},
 }

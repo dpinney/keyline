@@ -151,12 +151,12 @@ struct PlanEditor: View {
                 errorMessage = "Allow access to \(isEvent ? "Calendar" : "Reminders") in Settings to create this item."
                 return
             }
-            destinations = store.calendars(for: kind).filter(\.allowsContentModifications)
+            destinations = store.calendars(for: kind).filter { AccountStore.includes($0) && $0.allowsContentModifications }
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             let preferred = isEvent ? store.defaultCalendarForNewEvents : store.defaultCalendarForNewReminders()
             selection = destinations.first { $0.calendarIdentifier == preferred?.calendarIdentifier }?.calendarIdentifier
                 ?? destinations.first?.calendarIdentifier ?? ""
-            if selection.isEmpty { errorMessage = isEvent ? "No writable calendar." : "No writable reminder list." }
+            if selection.isEmpty { errorMessage = isEvent ? "No writable account calendar." : "No writable account list." }
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -165,7 +165,7 @@ struct PlanEditor: View {
         guard !saving, !selection.isEmpty, filter.isEmpty else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, EKEventStore.authorizationStatus(for: kind) == .fullAccess,
-              let calendar = store.calendar(withIdentifier: selection), calendar.allowsContentModifications else {
+              let calendar = store.calendar(withIdentifier: selection), AccountStore.includes(calendar), calendar.allowsContentModifications else {
             errorMessage = "This destination is no longer available."
             return
         }

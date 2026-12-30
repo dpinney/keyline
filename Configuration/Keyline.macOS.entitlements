@@ -4,22 +4,9 @@
 <dict>
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
-	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
-	<array>
-		<string>/Library/Mail/</string>
-		<string>/Library/Safari/Bookmarks.plist</string>
-		<string>/Library/Safari/History.db</string>
-		<string>/Library/Safari/History.db-shm</string>
-		<string>/Library/Safari/History.db-wal</string>
-		<string>/Library/Containers/com.apple.Safari/Data/Library/Safari/Profiles/</string>
-	</array>
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<key>com.apple.security.personal-information.calendars</key>
-	<true/>
-	<key>com.apple.security.files.user-selected.read-write</key>
-	<true/>
-	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
 	<key>keychain-access-groups</key>
 	<array>

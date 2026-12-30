@@ -141,7 +141,7 @@ final class FastmailSourceTests: XCTestCase {
                                                    learnedID: nil, allowInAll: true)?.text, "report")
         XCTAssertNil(FastmailSource.searchRequest(query: "r", source: nil, fullText: false,
                                                  learnedID: nil, allowInAll: true))
-        XCTAssertNil(FastmailSource.searchRequest(query: "report", source: .files, fullText: false,
+        XCTAssertNil(FastmailSource.searchRequest(query: "report", source: .contacts, fullText: false,
                                                  learnedID: nil, allowInAll: true))
     }
 

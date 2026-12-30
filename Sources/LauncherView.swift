@@ -1,23 +1,12 @@
 import SwiftUI
-import EventKit
-import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 import QuickLookUI
 #else
 import QuickLook
-import Security
 #endif
 
 private let launcherTeal = Color(red: 0.09, green: 0.39, blue: 0.38)
-
-private extension View {
-    // Filled buttons use white text even in dark mode. Keep the lighter
-    // foreground accent for links and icons on a dark background.
-    func launcherPrimaryButton() -> some View {
-        buttonStyle(.borderedProminent).tint(launcherTeal)
-    }
-}
 
 struct LauncherView: View {
     @ObservedObject var model: LauncherModel
@@ -32,18 +21,13 @@ struct LauncherView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var sharedText: String?
     @State private var recordCard: RecordCard?
     #endif
     @State private var settingsRequest: SettingsRequest?
     @State private var previewURL: URL?
-    @State private var scopedRoot: URL?
     @State private var temporaryPreviewFolder: URL?
     @State private var previewMessageID: String?
     @State private var activeOperation: UUID?
-    private enum FileChoice { case folder, copyFolder, documents }
-    @State private var fileChoice: FileChoice = .folder
-    @State private var pickingFiles = false
     @State private var preparing: (task: Task<Void, Never>, context: SearchContext)?
     @State private var pendingAction: PendingAction?
     @State private var abbreviationItem: SearchItem?
@@ -93,16 +77,6 @@ struct LauncherView: View {
         #endif
     }
 
-    private var showFileSetup: Bool {
-        guard !model.hasFileGrants, !model.initialLoad, model.results.isEmpty else { return false }
-        if model.browseAtRoot && !model.hasQuery && model.sendTitle == nil { return true }
-        guard model.isGlobalSearch, model.source == .files else { return false }
-        #if os(macOS)
-        if model.platformExtras && model.spotlightScope != .off { return false }
-        #endif
-        return model.account == nil
-    }
-
     private var spacing: CGFloat {
         #if os(iOS)
         compact ? 3 : 8
@@ -121,48 +95,6 @@ struct LauncherView: View {
         colorScheme == .dark ? Color(red: 0.52, green: 0.85, blue: 0.80) : launcherTeal
     }
 
-    @ViewBuilder
-    private var selectionBar: some View {
-        if !model.markedFiles.isEmpty && model.sendTitle == nil {
-            HStack {
-                Button("Clear") { model.clearMarks() }
-                Spacer()
-                Menu("\(model.markedFiles.count) selected") {
-                    ForEach(model.markedFiles) { file in
-                        Button("Remove \(file.title)") { model.markFile(file) }
-                    }
-                }
-                Spacer()
-                Button("Actions", systemImage: "arrow.turn.up.right") {
-                    _ = model.beginSend(model.markedFiles.first, batch: model.markedFiles)
-                }
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .disabled(model.navigationLoading)
-            }
-            .font(.callout)
-            .frame(minHeight: 44)
-        }
-    }
-
-    @ViewBuilder
-    private var shareBanner: some View {
-        #if os(iOS)
-        if let sharedText, model.isGlobalSearch, !model.preparingDestinations {
-            HStack {
-                Button {
-                    if model.sendText(sharedText) { self.sharedText = nil }
-                } label: {
-                    Label(sharedText, systemImage: "arrow.turn.up.right").lineLimit(1)
-                }
-                Spacer()
-                Button("Dismiss", systemImage: "xmark") { self.sharedText = nil }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
-            }
-            .font(.callout)
-        }
-        #endif
-    }
-
     private var launcher: some View {
         VStack(alignment: .leading, spacing: spacing) {
             if model.sendTitle != nil || model.preparingDestinations { navigationBar }
@@ -170,7 +102,6 @@ struct LauncherView: View {
             // Mount the native field first. Menus and scrolling results
             // can be laid out when source restoration starts on the next pass.
             if model.ready {
-                shareBanner
                 if model.isGlobalSearch && !model.preparingDestinations {
                     if !compact { searchTools }
                 } else if model.sendTitle == nil && !model.preparingDestinations {
@@ -180,7 +111,6 @@ struct LauncherView: View {
                     ProgressView("Finding destinations…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { resultList }
-                selectionBar
                 controls
             } else {
                 Spacer(minLength: 0)
@@ -199,23 +129,17 @@ struct LauncherView: View {
                 cancelPending()
             }
         }
-        .onChange(of: model.navigationLoading || pickingFiles) { _, busy in
+        .onChange(of: model.navigationLoading) { _, busy in
             if busy { cancelPending() }
         }
-        #if os(iOS)
-        .task(id: scenePhase == .active && model.ready) {
-            guard scenePhase == .active, model.ready else { return }
-            if let pending = await Self.takeSharedText() { sharedText = pending }
-        }
-        #endif
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { cancelPending(); return }
             #if os(iOS)
             // An app handoff or an interactive keyboard dismissal can leave
             // the existing field on screen without a first responder.
             guard settingsRequest == nil, previewURL == nil, recordCard == nil,
-                  abbreviationItem == nil, !pickingFiles, model.planDraft == nil,
-                  model.moveRequest == nil, model.actionError == nil else { return }
+                  abbreviationItem == nil, model.planDraft == nil,
+                  model.actionError == nil else { return }
             model.refocus()
             #endif
         }
@@ -232,8 +156,7 @@ struct LauncherView: View {
 
     var body: some View {
         #if os(iOS)
-        // Keep the text field mounted while installing the document picker,
-        // Quick Look and sheets after the initial settings read.
+        // Keep the search field mounted as Quick Look and sheets become ready.
         launcher.background {
             if model.ready { presentations(Color.clear) }
         }
@@ -244,9 +167,6 @@ struct LauncherView: View {
 
     private func presentations<Content: View>(_ content: Content) -> some View {
         content
-        .fileImporter(isPresented: $pickingFiles,
-                      allowedContentTypes: fileChoice == .documents ? [.data, .package] : [.folder],
-                      allowsMultipleSelection: fileChoice == .documents, onCompletion: handleSelection)
         .onChange(of: model.fastmail.namespace) { _, _ in
             if previewMessageID != nil { previewURL = nil }
         }
@@ -299,14 +219,6 @@ struct LauncherView: View {
             if url == nil { finishPreview() }
         }
         #endif
-        .alert("Move original file?", isPresented: Binding(
-            get: { model.moveRequest != nil }, set: { if !$0 { model.moveRequest = nil } }
-        ), presenting: model.moveRequest) { request in
-            Button("Move", role: .destructive) { model.confirmMove(request) }
-            Button("Cancel", role: .cancel) {}
-        } message: { request in
-            Text("Move “\(request.item.title)” to “\(request.folder.title)”? The file will leave its current folder.")
-        }
         .alert("Assign abbreviation", isPresented: Binding(
             get: { abbreviationItem != nil },
             set: { if !$0 { abbreviationItem = nil } }
@@ -319,7 +231,7 @@ struct LauncherView: View {
             Button("Assign") { model.prefer(item, abbreviation: abbreviationInput) }
             Button("Cancel", role: .cancel) { model.refocus() }
         } message: { item in
-            Text("Choose a shortcut for “\(item.title)” in \(model.source?.title ?? "All"). This replaces any existing assignment there.")
+            Text("Choose an abbreviation for “\(item.title)” in \(model.source?.title ?? "All"). This replaces any existing assignment there.")
         }
         .alert("Keyline", isPresented: Binding(
             get: { model.actionError != nil },
@@ -334,64 +246,6 @@ struct LauncherView: View {
     private func settings(_ source: SearchSource? = nil) {
         cancelPending()
         settingsRequest = SettingsRequest(section: source ?? model.source)
-    }
-
-    private func connectDrive() {
-        cancelPending()
-        if model.googleConfigured {
-            Task { await model.connectDrive() }
-        } else {
-            settings(.drive)
-        }
-    }
-
-    #if os(iOS)
-    // Read and consume just the Share extension's pending item. No polling,
-    // clipboard inspection, URL callbacks or shared access to app secrets.
-    nonisolated static func takeSharedText() async -> String? {
-        let key: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                  kSecAttrService as String: "Keyline.Incoming",
-                                  kSecAttrAccount as String: "next"]
-        var query = key
-        query[kSecReturnData as String] = true
-        query[kSecReturnAttributes as String] = true
-        var raw: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &raw) == errSecSuccess,
-              let values = raw as? [String: Any],
-              let data = values[kSecValueData as String] as? Data else { return nil }
-        guard SecItemDelete(key as CFDictionary) == errSecSuccess,
-              let date = values[kSecAttrModificationDate as String] as? Date,
-              date.timeIntervalSinceNow > -86400, data.count <= 3500 else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-    #endif
-
-    @ViewBuilder
-    private var sourceActions: some View {
-        Button("Actions for Clipboard", systemImage: "doc.on.clipboard") {
-            #if os(macOS)
-            let value = NSPasteboard.general.string(forType: .string)
-            #else
-            let value = UIPasteboard.general.string
-            #endif
-            if !model.sendText(value ?? "") { model.actionError = "Copy some text or a web link first (up to 8 KB)." }
-        }
-        .keyboardShortcut("v", modifiers: [.command, .shift])
-        Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
-        Button("Pin Files", systemImage: "pin") { pick(.documents) }
-        Button("Add a writable folder", systemImage: "folder.badge.gearshape") { pick(.copyFolder) }
-        if model.account == nil {
-            Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive",
-                   systemImage: "person.crop.circle", action: connectDrive)
-                .disabled(model.driveBusy)
-        }
-        if model.hasFileGrants || model.account != nil {
-            let title = model.account == nil ? "Refresh Files" : model.hasFileGrants ? "Refresh Files and Drive" : "Refresh Drive"
-            Button(title, systemImage: "arrow.clockwise") {
-                Task { await model.refreshFileSources() }
-            }
-            .disabled(model.driveBusy || model.refreshingFiles)
-        }
     }
 
     private var searchTools: some View {
@@ -440,39 +294,43 @@ struct LauncherView: View {
     @ViewBuilder
     private var launcherActions: some View {
         if model.sendTitle == nil {
-            Button(model.browsing ? "Back to search" : "Browse folders",
-                   systemImage: model.browsing ? "magnifyingglass" : "folder") {
-                cancelPending()
-                model.toggleBrowse()
+            if model.browsing || model.canBrowseDrive {
+                Button(model.browsing ? "Back to search" : "Browse Google Drive",
+                       systemImage: model.browsing ? "magnifyingglass" : "folder") {
+                    cancelPending()
+                    model.toggleBrowse()
+                }
+                #if os(iOS)
+                .keyboardShortcut("b", modifiers: .command)
+                #endif
             }
-            #if os(iOS)
-            .keyboardShortcut("b", modifiers: .command)
-            #endif
-            Divider()
-            sourceActions
         }
     }
 
     @ViewBuilder
     private var headerControls: some View {
-        if model.navigationLoading || model.driveBusy || model.refreshingFiles || activeOperation != nil {
+        if model.navigationLoading || model.driveBusy || activeOperation != nil {
             ProgressView()
                 .controlSize(.small)
-                .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : model.folderBusy ? "Refreshing Files" : "Loading selection")
+                .accessibilityLabel(model.driveBusy ? "Updating Google Drive" : "Loading selection")
         }
-        Menu {
-            launcherActions
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle())
+        if model.canBrowseDrive && !model.browsing && (model.source == nil || model.source == .drive) {
+            Button {
+                cancelPending()
+                model.toggleBrowse()
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 17))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Browse Google Drive")
+            .help("Browse Google Drive")
+            #if os(iOS)
+            .keyboardShortcut("b", modifiers: .command)
+            #endif
         }
-        .menuIndicator(.hidden)
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        #endif
-        .fixedSize()
-        .accessibilityLabel("Launcher actions")
-        .help("Browse, add or refresh sources")
         Button {
             settings()
         } label: {
@@ -561,9 +419,9 @@ struct LauncherView: View {
                 .accessibilityLabel("Full Text")
                 .accessibilityInputLabels([Text("Full Text"), Text("Titles")])
                 .accessibilityValue(model.searchesFullText ? "On" : "Off")
-                .accessibilityHint(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts")
+                .accessibilityHint(model.searchesFullText ? "Switch to titles only" : "Include contents and record details in connected sources")
                 #if os(macOS)
-                .help(model.searchesFullText ? "Switch to titles only" : "Include contents of added files and connected accounts. Spotlight always matches names only.")
+                .help(model.searchesFullText ? "Switch to titles only" : "Search file contents, messages and record details in connected sources.")
                 #endif
             }
             if compact && model.ready {
@@ -586,73 +444,6 @@ struct LauncherView: View {
         .padding(.vertical, compact ? 1 : 5)
         .background(surface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.45)))
-    }
-
-    private var fileOnboarding: some View {
-        setupCard("Search Files", icon: "folder") {
-            #if os(macOS)
-            Text("Index a folder’s filenames for search, browsing and Quick Look.")
-                .foregroundStyle(.secondary)
-            #else
-            Text("Choose a folder or pin documents from Files.")
-                .foregroundStyle(.secondary)
-            #endif
-            let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
-                    .launcherPrimaryButton()
-                Button("Pin Files", systemImage: "pin") { pick(.documents) }
-                    .buttonStyle(.bordered)
-            }
-        }
-    }
-
-    private func setupCard<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            content()
-                .font(.footnote)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.06)))
-    }
-
-    private func pick(_ choice: FileChoice) {
-        cancelPending()
-        #if os(macOS)
-        if choice != .documents {
-            MacFolderPicker.choose(writable: choice == .copyFolder) { url in
-                model.refocus()
-                Task { await model.addFolder(url, writable: choice == .copyFolder) }
-            }
-            return
-        }
-        #endif
-        fileChoice = choice
-        pickingFiles = true
-    }
-
-    private func handleSelection(_ result: Result<[URL], Error>) {
-        model.refocus()
-        do {
-            let urls = try result.get()
-            guard let first = urls.first else { return }
-            let choice = fileChoice
-            Task {
-                if choice == .documents { await model.addFiles(urls) }
-                else { await model.addFolder(first, writable: choice == .copyFolder) }
-            }
-        } catch CocoaError.userCancelled {
-            return
-        } catch {
-            model.actionError = error.localizedDescription
-        }
     }
 
     @ViewBuilder
@@ -781,20 +572,8 @@ struct LauncherView: View {
     @ViewBuilder
     private var filterChoices: some View {
         Button("All") { selectSource(nil) }
-        Section(SettingsGroup.cloud.title) {
-            ForEach(SettingsGroup.cloud.filters, id: \.self) { source in
-                Button(source.title) { selectSource(source) }
-            }
-        }
-        if !model.liveFilters.isEmpty {
-            Section(SettingsGroup.local.title) {
-                ForEach(model.liveFilters, id: \.self) { source in
-                    Button(source.title) { selectSource(source) }
-                }
-            }
-        }
-        if model.showExamples {
-            Button(SearchSource.sample.title) { selectSource(.sample) }
+        ForEach(SearchSource.allCases, id: \.self) { source in
+            Button(source.title, systemImage: source.icon) { selectSource(source) }
         }
     }
 
@@ -808,13 +587,7 @@ struct LauncherView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    if let incoming = model.incomingItem, model.isGlobalSearch, model.source == nil, !model.hasQuery {
-                        handoffRow(incoming).id("handoff")
-                    }
-                    if showFileSetup {
-                        fileOnboarding.padding(.bottom, 8).id("source-setup")
-                    }
-                    if model.results.isEmpty && !showFileSetup { emptyResults }
+                    if model.results.isEmpty { emptyResults }
                     ForEach(model.results) { item in
                         resultRow(item)
                             .id(item.id)
@@ -829,68 +602,32 @@ struct LauncherView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            #if os(macOS) || targetEnvironment(simulator)
+            #if DEBUG && (os(macOS) || targetEnvironment(simulator))
             .onChange(of: model.query) { _, text in
                 DispatchQueue.main.async { model.listUpdated(for: text) }
             }
             #endif
             #if os(iOS)
-            .refreshable { await model.refreshFileSources() }
+            .refreshable { await model.refreshSources() }
             #endif
-            .onChange(of: model.incomingItem?.id) { _, id in
-                if id != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
-                    model.selectedID == model.results.first?.id {
-                    scroll.scrollTo("handoff", anchor: .top)
-                }
-            }
             // A fresh query can keep the same winner, even if the user
             // has scrolled it offscreen. Keep Return's destination visible.
             .onChange(of: scrollTarget) { old, new in
                 let first = model.results.first?.id
-                if model.incomingItem != nil && model.isGlobalSearch && !model.hasQuery && model.source == nil &&
-                    (new.id == nil || new.id == first) {
-                    scroll.scrollTo("handoff", anchor: .top)
-                } else if showFileSetup && (new.id == nil || (new.id == first && !model.hasQuery)) {
-                    scroll.scrollTo("source-setup", anchor: .top)
-                } else if let id = new.id ?? first {
+                if let id = new.id ?? first {
                     scroll.scrollTo(id, anchor: old.context != new.context && id == first ? .top : nil)
                 }
             }
         }
     }
 
-    private func handoffRow(_ item: SearchItem) -> some View {
-        HStack(spacing: 8) {
-            Button(action: model.revealHandoff) {
-                HStack(spacing: 11) {
-                    Image(systemName: "arrow.right.square")
-                        .foregroundStyle(accent)
-                        .frame(width: 35, height: 35)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("From \(model.peerLabel)").font(.caption.weight(.semibold)).foregroundStyle(accent)
-                        Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }
-            .accessibilityLabel("Show \(item.title) from \(model.peerLabel)")
-            Button(action: model.dismissHandoff) {
-                Image(systemName: "xmark").foregroundStyle(.secondary).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Dismiss handoff")
-        }
-        .padding(8)
-        .buttonStyle(.plain)
-        .background(surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.3)).allowsHitTesting(false))
-    }
-
     private func resultTint(_ source: SearchSource) -> Color {
         switch source {
-        case .drive, .bookmark, .safari: .blue
-        case .mail, .contacts, .shortcuts: .indigo
-        case .calendar, .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
-        default: accent
+        case .drive: .blue
+        case .mail: .indigo
+        case .contacts: accent
+        case .calendar: .red
+        case .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
         }
     }
 
@@ -922,7 +659,7 @@ struct LauncherView: View {
                         Text(item.title)
                             .font(.body.weight(selected ? .semibold : .medium))
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
-                            .truncationMode((item.source == .files || item.source == .drive) && !item.isFolder ? .middle : .tail)
+                            .truncationMode(item.source == .drive && !item.isFolder ? .middle : .tail)
                         Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -962,8 +699,8 @@ struct LauncherView: View {
                                 + (learned || saved ? ", learned abbreviation" : ""))
             #if os(iOS)
             // A missing abbreviation deliberately leaves its replacement
-            // unselected. The one remaining file can still be inspected.
-            if (selected || model.results.count == 1) && model.sendTitle == nil && !item.isFolder && item.source != .apps {
+            // unselected. The one remaining result can still be inspected.
+            if (selected || model.results.count == 1) && model.sendTitle == nil && canSend {
                 Button { _ = preview(item) } label: {
                     Image(systemName: "eye").font(.system(size: 16))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -998,41 +735,12 @@ struct LauncherView: View {
         }
         .contextMenu {
             if model.sendTitle == nil {
-                if item.source == .files && !item.isFolder {
-                    let marked = model.markedFiles.contains { $0.id == item.id }
-                    Button(marked ? "Deselect file" : "Select for sharing", systemImage: marked ? "minus.circle" : "checkmark.circle") {
-                        model.markFile(item)
-                    }
-                }
-                Button("Quick Look", systemImage: "eye") { _ = preview(item) }
-                if item.id.hasPrefix("fastmail:"), let url = item.mailMessageURL, MailMessageLink.isValid(url) {
-                    Link("Open in Apple Mail", destination: url)
-                }
-                if let name = item.shortcutName, let editor = ShortcutCatalog.editorURL(for: name) {
-                    Link("Show in Shortcuts", destination: editor)
-                    if name.lowercased() == "1tht" {
-                        Toggle("Use 1THT for links", isOn: Binding(
-                            get: { model.shortcutInput(for: name) == .text },
-                            set: { model.setShortcutInput($0 ? .text : .off, for: name) }
-                        ))
-                    } else {
-                        Menu("Input from Tab", systemImage: "arrow.right.to.line") {
-                            ForEach(ShortcutInput.allCases, id: \.rawValue) { policy in
-                                Button {
-                                    model.setShortcutInput(policy, for: name)
-                                } label: {
-                                    if model.shortcutInput(for: name) == policy {
-                                        Label(policy.label, systemImage: "checkmark")
-                                    } else {
-                                        Text(policy.label)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if canSend {
+                    Button("Open", systemImage: "arrow.up.right.square") { open(item) }
+                    Button("Quick Look", systemImage: "eye") { _ = preview(item) }
                 }
                 if canEnter {
-                    Button("Open in Default App", systemImage: "arrow.up.right.square") { open(item) }
+                    Button("Browse folder", systemImage: "folder") { _ = model.enterFolder(item) }
                 }
             }
             if model.isGlobalSearch {
@@ -1069,7 +777,15 @@ struct LauncherView: View {
     @ViewBuilder
     private var onlineSearchOptions: some View {
         let manual = model.manualOnlineSources
-        if !manual.isEmpty {
+        if model.results.isEmpty {
+            ForEach(SearchSource.allCases.filter { manual.contains($0) }, id: \.self) { source in
+                Button("Search \(source.title) online", systemImage: source.icon) { selectSource(source) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 12)
+            }
+        } else if !manual.isEmpty {
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout(spacing: 16))
             layout {
@@ -1079,8 +795,8 @@ struct LauncherView: View {
                         .accessibilityLabel("Search Google Drive online")
                 }
                 if manual.contains(.mail) {
-                    Button("Mail") { selectSource(.mail) }
-                        .accessibilityLabel("Search mail online")
+                    Button("Fastmail") { selectSource(.mail) }
+                        .accessibilityLabel("Search Fastmail online")
                 }
             }
             .font(.callout)
@@ -1091,38 +807,21 @@ struct LauncherView: View {
     }
 
     private var includesDrive: Bool {
-        model.isGlobalSearch && (model.source == nil || model.source == .drive || model.source == .files)
+        model.isGlobalSearch && (model.source == nil || model.source == .drive)
     }
 
     private var searchProgress: String? {
-        if model.lookupInProgress || model.fastmail.searching {
+        if model.lookupInProgress {
             if model.searchesFullText { return "Searching contents…" }
             if model.source == .drive { return "Checking Drive online…" }
-            if model.source == .mail { return "Checking mail subjects…" }
+            if model.source == .mail { return "Checking Fastmail…" }
             return "Searching online…"
         }
-        if searchingFileIndex { return "Searching Spotlight…" }
         if model.initialLoad { return "Loading saved items…" }
         if includesDrive && model.driveBusy && model.driveCount == 0 { return "Building your Drive index…" }
-        if searchingMail { return "Reading Mail…" }
-        if model.refreshingFiles && (model.source == nil || model.source == .files) {
-            return "Refreshing Files…"
-        }
+        if model.fastmail.busy && (model.source == .mail || model.source == nil) { return "Checking Fastmail…" }
+        if model.calendarBusy && model.source == .calendar { return "Loading events…" }
         return nil
-    }
-
-    @ViewBuilder
-    private var emptyHome: some View {
-        if model.incomingItem == nil && !model.initialLoad {
-            if model.needsSourceSetup {
-                Button("Set up sources", systemImage: "plus.circle") { settings() }
-                    .buttonStyle(.borderless)
-                    .frame(minHeight: 44)
-                Text("Search files, mail, contacts and more.").foregroundStyle(.secondary)
-            } else {
-                Text("Favorites and recent items appear here.").foregroundStyle(.secondary)
-            }
-        }
     }
 
     private var retryDrive: some View {
@@ -1139,149 +838,108 @@ struct LauncherView: View {
         .foregroundStyle(accent)
     }
 
-    @ViewBuilder
-    private var emptySearch: some View {
-        if let progress = searchProgress {
-            ProgressView(progress).controlSize(.small)
-        } else if includesDrive && model.driveOffline {
-            retryDrive
-            Text(model.driveCount > 0 ? "Only saved Drive titles are available." : "No Drive titles are saved yet.")
-                .foregroundStyle(.secondary)
-            if let issue = model.lookupStatus ?? fileIndexStatus {
-                Text(issue).foregroundStyle(.secondary)
-            }
-        } else if let issue = model.lookupStatus ?? fileIndexStatus {
-            Text(issue).foregroundStyle(.secondary)
-        } else if includesDrive && model.driveBusy {
-            ProgressView("Updating Drive titles…").controlSize(.small)
-        } else if includesDrive && model.driveMessage != nil && model.manualOnlineSources.contains(.drive) {
-            Text("The Drive index is incomplete.").foregroundStyle(.secondary)
-        } else if includesDrive && model.account != nil && model.driveMessage != nil && !model.hasQuery {
-            Text("Type a filename to check Drive online.").foregroundStyle(.secondary)
-            Button("Check Drive index") { settings(.drive) }
-        } else if includesDrive && model.driveCoveragePartial {
-            Text("Some shared drives couldn’t be searched.").foregroundStyle(.secondary)
-        } else if (model.source == .files || model.source == nil), let warning = model.folderWarning {
-            Text(warning).foregroundStyle(.secondary)
-            Button("Check folder access") { settings(.files) }
-        } else if model.hasQuery {
-            Text(model.manualOnlineSources.isEmpty ? "No matching items" : "No matches on this device")
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Where should Keyline search?")
                 .font(.headline)
+                .padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(SearchSource.allCases, id: \.self) { source in
+                setupButton(source)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+    }
+
+    private func setupButton(_ source: SearchSource) -> some View {
+        Button { settings(source) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: source.icon)
+                    .frame(width: 24)
+                    .foregroundStyle(resultTint(source))
+                Text(source.title).font(.body.weight(.medium))
+                Spacer(minLength: 6)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text(model.summary(for: source))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(surface, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("setup-\(source.rawValue)")
+    }
+
+    @ViewBuilder
+    private var emptyResults: some View {
+        if model.sendTitle != nil {
+            emptyNote("No matching actions", detail: "Try an action, a name or a time like tomorrow at 9.")
+        } else if model.browsing {
+            emptyNote(model.hasQuery ? "No matches in this folder" : "This folder is empty")
+        } else if let source = model.source, searchProgress == nil,
+                  !model.connected(source) || model.missingAccount(source) {
+            setupButton(source)
+        } else if model.needsSourceSetup {
+            welcome
+        } else if let progress = searchProgress {
+            ProgressView(progress).controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 84)
+        } else if includesDrive && model.driveOffline {
+            emptyNote("Google Drive is offline", detail: model.driveCount == 0 ? nil : "You can still search saved titles.")
+            retryDrive
+        } else if let issue = model.lookupStatus ?? mailIssue {
+            emptyNote(issue)
+        } else if model.manualOnlineSources.contains(.drive), model.driveCount == 0,
+                  model.driveMessage != nil, !model.canReconnectDrive {
+            emptyNote("Drive titles aren’t ready yet")
+        } else if includesDrive, let notice = model.driveMessage {
+            emptyNote(notice)
+            Button("Check Google Drive") { settings(.drive) }
+        } else if model.showingHome {
+            emptyNote("Search by title or initials", detail: "Favorites and recent results will appear here.")
+        } else if !model.manualOnlineSources.isEmpty {
+            emptyNote("No saved matches")
+        } else if model.hasQuery {
+            emptyNote("No matches", detail: model.searchesFullText ? nil : "Try a shorter name or turn on Full Text.")
+        } else if let source = model.source {
+            emptyNote("No results in \(source.title)", detail: "Check your account or access in Settings.")
+            Button("Check \(source.title)") { settings(source) }
         } else {
-            Text("No indexed items").font(.headline)
+            emptyNote("Search connected sources", detail: "Full Text checks contents online in Google Drive and Fastmail.")
         }
     }
 
-    private var emptyResults: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if model.sendTitle != nil {
-                Text(model.navigationLoading ? "Loading actions…" : "No matching actions")
-                    .font(.headline)
-            } else if model.browsing {
-                Text(model.hasQuery ? "No matching items" : model.browseAtRoot ? "Add a folder to get started" : "This folder is empty")
-                    .font(.headline)
-            } else if model.showingHome {
-                emptyHome
-            } else if model.source == .files && !model.hasQuery && model.account == nil {
-                #if os(macOS)
-                Text("Search Files").font(.headline)
-                Text(model.platformExtras && model.spotlightScope != .off
-                     ? "Search by name or initials. Add a folder to include files Spotlight misses."
-                     : "Choose the same iCloud Drive folder on both devices to search its files.")
-                    .foregroundStyle(.secondary)
-                #else
-                if model.folderBusy {
-                    ProgressView("Reading filenames…")
-                } else if model.hasFileGrants {
-                    Text(model.folderWarning ?? "These folders are empty.").foregroundStyle(.secondary)
-                }
-                #endif
-            } else if model.source == .mail && needsMailSetup {
-                mailSetup
-            } else if model.source == .bookmark || model.source == .safari {
-                #if os(macOS)
-                if model.bookmarkBusy || model.safariBusy {
-                    ProgressView("Reading Safari…")
-                } else {
-                    Text((model.source == .bookmark ? model.bookmarkIssue?.localizedDescription : model.safariLiveMessage)
-                         ?? "No matching pages in Safari.")
-                    Button("Mac-Only Sources") { settings(model.source) }
-                }
-                #endif
-            } else if model.source == .calendar {
-                if model.calendarAccess != .fullAccess {
-                    Text("Search Calendar").font(.headline)
-                    Text("Allow access to search events. New events are saved only when you choose Create.")
-                        .foregroundStyle(.secondary)
-                    CalendarControls(model: model).launcherPrimaryButton()
-                } else if model.calendarBusy {
-                    ProgressView("Reading calendar events…")
-                } else {
-                    Text(model.calendarCount == 0 ? "No events in this date range" : "No matching events")
-                        .font(.headline)
-                    Text("Keyline searches the past 90 days and the next year in Apple Calendar.")
-                        .foregroundStyle(.secondary)
-                    CalendarControls(model: model)
-                }
-            } else if model.source == .contacts && !model.contactsAllowed {
-                Text("Enable Contacts search").font(.headline)
-                Button("Allow Contacts access") { Task { await model.enableContacts() } }
-                    .launcherPrimaryButton()
-            } else if model.source == .reminders && !model.remindersAllowed {
-                Text("Enable Reminders search").font(.headline)
-                Button("Allow Reminders access") { Task { await model.enableReminders() } }
-                    .launcherPrimaryButton()
-            } else if model.source == .shortcuts || model.source == .apps {
-                #if os(macOS)
-                if model.source == .shortcuts && model.shortcutBusy {
-                    ProgressView("Reading Shortcuts…")
-                } else {
-                    Text(model.source == .shortcuts ? model.shortcutMessage ?? "No matching Shortcuts." : "No matching installed apps.")
-                    Button("Mac-Only Sources") { settings(model.source) }
-                }
-                #endif
-            } else if model.source == .drive && model.account == nil {
-                if model.driveBusy {
-                    ProgressView("Connecting Google Drive…")
-                } else {
-                    #if os(macOS)
-                    if !model.platformExtras {
-                        Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
-                            .foregroundStyle(.secondary)
-                    } else if model.folderBusy && model.hasFileGrants {
-                        ProgressView("Reading local Drive titles…").controlSize(.small)
-                    } else {
-                        Text(model.hasQuery ? "No matching local Drive titles" : "Search Google Drive for desktop")
-                            .font(.headline)
-                        Text("Add My Drive in Finder to search local titles, or connect Google to include cloud-only files.")
-                            .foregroundStyle(.secondary)
-                        Button("Add Folder", systemImage: "folder.badge.plus") { pick(.folder) }
-                    }
-                    #else
-                    Text(model.driveMessage ?? "Search Drive files and folders by title, even when offline.")
-                        .foregroundStyle(.secondary)
-                    #endif
-                    Button(model.googleConfigured ? "Connect Google Drive" : "Set up Google Drive", action: connectDrive)
-                        .launcherPrimaryButton()
-                }
-            } else {
-                emptySearch
-            }
+    private func emptyNote(_ title: String, detail: String? = nil) -> some View {
+        VStack(spacing: 6) {
+            Text(title).font(.headline)
+            if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 18)
+    }
+
+    private var mailIssue: String? {
+        guard model.isGlobalSearch, model.source == nil || model.source == .mail else { return nil }
+        return model.fastmail.searchMessage ?? model.fastmail.message
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
             if preparing != nil {
-                Text("Preparing document…").foregroundStyle(.secondary)
+                Text("Preparing preview…").foregroundStyle(.secondary)
                 Button("Cancel") { cancelPending() }
             } else if pendingAction != nil {
                 Text("Finding your saved match…").foregroundStyle(.secondary)
                 Button("Cancel") { cancelPending() }
             } else if model.missingSelection {
-                if model.lookupInProgress || searchingMail || searchingFileIndex {
+                if model.lookupInProgress {
                     ProgressView("Finding selection…").controlSize(.small)
                 } else {
                     Text(model.results.isEmpty ? "Selection unavailable" : "Selection unavailable. Choose another result.")
@@ -1299,8 +957,6 @@ struct LauncherView: View {
                 }
             } else if let status = model.actionStatus {
                 Text(status).foregroundStyle(accent).lineLimit(1)
-            } else if model.isChoosingCopyFolder {
-                Text("Choose Copy here to confirm").foregroundStyle(.secondary)
             } else if model.sendTitle != nil {
                 #if os(iOS)
                 Text(model.destinationHint).foregroundStyle(.secondary)
@@ -1316,15 +972,10 @@ struct LauncherView: View {
                 retryDrive
             } else if let message = model.lookupStatus {
                 Text(message).foregroundStyle(.secondary)
-            } else if let message = fileIndexStatus {
-                Text(message).foregroundStyle(.secondary)
-            } else if model.folderWarning != nil && (model.source == nil || model.source == .files) {
-                Button(model.showingCachedFiles ? "Using cached titles · Check Files" : "Check folder access") {
-                    settings(.files)
-                }
-                .buttonStyle(.plain).foregroundStyle(accent)
-            } else if model.folderBusy && model.hasFileGrants {
-                Text(model.showingCachedFiles ? "Searching saved titles · Refreshing…" : "Refreshing Files…")
+            } else if let message = mailIssue {
+                Button("Check Fastmail") { settings(.mail) }
+                    .buttonStyle(.plain)
+                    .help(message)
                     .foregroundStyle(.secondary)
             } else if model.showingOnlineDriveResults {
                 if let message = model.driveMessage {
@@ -1356,7 +1007,7 @@ struct LauncherView: View {
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil, let selected = model.selected {
-                let action = selected.shortcutName == nil ? "↵ open" : "↵ run shortcut"
+                let action = "↵ open"
                 let send = model.canSend(selected) ? "  ·  ⇥ actions" : ""
                 Text("⇧↵ Quick Look  ·  \(action)\(send)").foregroundStyle(.secondary)
             }
@@ -1365,69 +1016,7 @@ struct LauncherView: View {
         .font(.caption)
     }
 
-    @ViewBuilder
-    private var mailSetup: some View {
-        if searchingMail {
-            ProgressView("Reading Mail…").controlSize(.small)
-        } else {
-            Text("Search Mail").font(.headline)
-            #if os(macOS)
-            Text(!model.platformExtras ? "Connect Fastmail or iCloud Mail to search your messages." : model.appleMailIssue?.localizedDescription ?? (model.useAppleMail
-                 ? "Let Mail finish syncing, then refresh Apple Mail in Mac-Only Sources."
-                 : "Connect Fastmail or iCloud Mail. For local Apple Mail, choose Mac-Only Sources in settings."))
-                .foregroundStyle(.secondary)
-            #else
-            Text("Connect Fastmail or iCloud Mail to search your messages.").foregroundStyle(.secondary)
-            #endif
-            Button("Mail settings") { settings(.mail) }.launcherPrimaryButton()
-        }
-    }
-
-    private var needsMailSetup: Bool {
-        guard model.fastmail.username == nil, model.mailUsername == nil, !model.lookupInProgress else { return false }
-        #if os(macOS)
-        return model.appleMailCount == 0 && !model.appleMailSearching
-        #else
-        return true
-        #endif
-    }
-
-    private var searchingMail: Bool {
-        if model.fastmail.searching { return true }
-        guard model.source == .mail || model.source == nil && model.hasQuery else { return false }
-        #if os(macOS)
-        if model.appleMailSearching || model.appleMailBusy { return true }
-        #endif
-        return model.mailBusy || model.fastmail.busy
-    }
-
-    private var searchingFileIndex: Bool {
-        #if os(macOS)
-        model.spotlightScope != .off && model.spotlightSearching
-        #else
-        false
-        #endif
-    }
-
-    private var fileIndexStatus: String? {
-        if let message = model.fastmail.searchMessage { return message }
-        if model.source == .mail || (model.source == nil && model.hasQuery) {
-            if let message = model.fastmail.message { return message }
-            if model.mailCount == 0, let message = model.mailMessage { return message }
-        }
-        #if os(macOS)
-        if model.source == .mail {
-            return model.appleMailSearchMessage ?? model.appleMailIssue?.localizedDescription
-        }
-        return model.spotlightStatus
-        #else
-        return nil
-        #endif
-    }
-
     private func finishPreview() {
-        scopedRoot?.stopAccessingSecurityScopedResource()
-        scopedRoot = nil
         if let temporaryPreviewFolder { try? FileManager.default.removeItem(at: temporaryPreviewFolder) }
         temporaryPreviewFolder = nil
         previewMessageID = nil
@@ -1464,7 +1053,7 @@ struct LauncherView: View {
 
     private func request(_ action: SelectionAction) -> Bool {
         guard previewURL == nil, abbreviationItem == nil, model.planDraft == nil else { return false }
-        // Ignore repeated shortcuts while a document is being prepared.
+        // Ignore repeated shortcuts while a result is being prepared.
         if activeOperation != nil { return action == .preview || action == .send }
         // Keyboard actions must never fall through to a temporary first row
         // while a provider is still resolving the learned result.
@@ -1482,7 +1071,7 @@ struct LauncherView: View {
         pendingAction = nil
         guard item.id == pending.target, model.learnedTarget == pending.target,
               searchContext == pending.context, model.isGlobalSearch, !model.navigationLoading,
-              scenePhase == .active, settingsRequest == nil, abbreviationItem == nil, !pickingFiles else { return }
+              scenePhase == .active, settingsRequest == nil, abbreviationItem == nil else { return }
         _ = perform(pending.action, on: item)
     }
 
@@ -1510,13 +1099,14 @@ struct LauncherView: View {
         guard activeOperation == nil, !model.navigationLoading, previewURL == nil else { return }
         cancelPending()
         if model.activateNavigationItem(item, onSubject: performSubjectAction) { return }
+        if !model.canSend(item) && model.enterFolder(item) { return }
         openResult(item)
     }
 
     private func performSubjectAction(_ action: SendChoice.SubjectAction, item: SearchItem) {
         switch action {
         case .open:
-            if item.source != .files || !model.enterFolder(item) { openResult(item) }
+            openResult(item)
         case .quickLook:
             _ = preview(item)
         }
@@ -1549,33 +1139,13 @@ struct LauncherView: View {
                 model.actionError = error.localizedDescription
             }
         }
-        if item.source == .files || item.mailRowID != nil || [.contacts, .calendar, .reminders].contains(item.source) {
+        if [.contacts, .calendar, .reminders].contains(item.source) {
             preparing = (task, context)
         }
     }
 
     private func openInDefaultApp(_ item: SearchItem, context: SearchContext) async throws {
         switch item.source {
-        case .files:
-            let file = try await model.file(item)
-            try Task.checkCancellation()
-            guard searchContext == context else { throw CancellationError() }
-            #if os(macOS)
-            if item.id.hasPrefix("spotlight:") {
-                preparing = nil
-                try await PlatformHandoff.openSpotlightFile(HandoffPayload(url: file.fileURL, rootURL: file.rootURL))
-                return
-            }
-            #endif
-            let document = try await file.preparedForAccess()
-            try Task.checkCancellation()
-            guard searchContext == context else { throw CancellationError() }
-            preparing = nil
-            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: document.fileURL, rootURL: document.rootURL))
-        case .apps, .shortcuts:
-            guard await ApplicationSource.open(item) else {
-                throw OpenResultError.applicationUnavailable(item.title)
-            }
         case .calendar, .contacts, .reminders:
             let record = try await RecordHandoff.resolve(item, model: model)
             try Task.checkCancellation()
@@ -1589,44 +1159,18 @@ struct LauncherView: View {
                 recordCard = card
             #endif
             }
-        case .mail:
-            guard model.canOpenMail(item) else { throw OpenResultError.noTarget(item.title) }
-            if item.id.hasPrefix("fastmail:") {
-                guard let url = item.url else { throw OpenResultError.noTarget(item.title) }
-                try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
-                return
+        case .drive, .mail:
+            guard model.canUse(item), let url = ActionInput(item).link else {
+                throw RecordHandoff.Failure.unavailable
             }
-            #if os(macOS)
-            if item.mailRowID != nil {
-                let url = try await model.appleMailURL(for: item)
-                guard searchContext == context else { throw CancellationError() }
-                preparing = nil
-                try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
-                return
-            }
-            #endif
-            if let url = item.url {
-                do {
-                    try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
-                    return
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    try await PlatformHandoff.openAppleApp(.mail)
-                }
-            } else {
-                try await PlatformHandoff.openAppleApp(.mail)
-            }
-        default:
-            guard let url = item.url else { throw OpenResultError.noTarget(item.title) }
-            try await PlatformHandoff.openInDefaultApp(HandoffPayload(url: url, rootURL: nil))
+            try await PlatformHandoff.open(url)
         }
     }
 
     @discardableResult
     private func preview(_ item: SearchItem) -> Bool {
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
-        guard item.source != .mail || model.canOpenMail(item) else { return false }
+        guard model.canUse(item) else { return false }
         cancelPending()
         let context = searchContext
         let operation = UUID()
@@ -1636,28 +1180,12 @@ struct LauncherView: View {
             do {
                 try Task.checkCancellation()
                 guard searchContext == context else { return }
-                if item.source == .files {
-                    let file = try await model.file(item).preparedForAccess()
-                    try Task.checkCancellation()
-                    guard searchContext == context else { return }
-                    let access = file.rootURL.startAccessingSecurityScopedResource()
-                    guard FileManager.default.isReadableFile(atPath: file.fileURL.path) else {
-                        if access { file.rootURL.stopAccessingSecurityScopedResource() }
-                        #if os(macOS)
-                        if item.id.hasPrefix("spotlight:") { throw OpenResultError.spotlightPermission }
-                        #endif
-                        throw CocoaError(.fileReadNoPermission)
-                    }
-                    if access { scopedRoot = file.rootURL }
-                    previewURL = file.fileURL
-                } else if item.source == .mail, item.id.hasPrefix("fastmail:") {
+                if item.source == .mail {
                     let text = try await model.fastmailPreview(item)
                     try Task.checkCancellation()
                     guard activeOperation == operation, searchContext == context, model.canResolveFastmail(item.id) else { return }
                     previewURL = try makeMetadataPreview(item, body: text)
                     previewMessageID = item.id
-                } else if item.source != .reminders, let url = item.url, url.isFileURL {
-                    previewURL = url
                 } else {
                     previewURL = try makeMetadataPreview(item)
                 }
@@ -1665,12 +1193,6 @@ struct LauncherView: View {
                 return
             } catch {
                 guard !Task.isCancelled, activeOperation == operation else { return }
-                #if os(macOS)
-                if item.id.hasPrefix("spotlight:"), (error as NSError).code == NSFileReadNoPermissionError {
-                    model.actionError = OpenResultError.spotlightPermission.localizedDescription
-                    return
-                }
-                #endif
                 model.actionError = error.localizedDescription
             }
         }
@@ -1705,6 +1227,7 @@ struct LauncherView: View {
         if item.source == .calendar, let event = model.event(item) {
             lines.append(event.start.formatted(date: .abbreviated, time: event.isAllDay ? .omitted : .shortened))
             if let location = event.location { lines.append(location) }
+            if let notes = event.notes { lines.append(notes) }
         }
 
         do {
@@ -1720,24 +1243,6 @@ struct LauncherView: View {
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
-        }
-    }
-
-    private enum OpenResultError: LocalizedError {
-        case noTarget(String)
-        case applicationUnavailable(String)
-        #if os(macOS)
-        case spotlightPermission
-        #endif
-
-        var errorDescription: String? {
-            switch self {
-            case .noTarget(let title): "No app destination is available for \(title)."
-            case .applicationUnavailable(let title): "Couldn’t launch \(title). Check that the app or shortcut is installed."
-            #if os(macOS)
-            case .spotlightPermission: "Add this item’s folder in Keyline Settings to allow Quick Look."
-            #endif
-            }
         }
     }
 

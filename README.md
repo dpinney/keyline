@@ -1,10 +1,57 @@
 # Keyline
 
-Keyline is a keyboard-first launcher for iPhone and Mac. Type a title or initials, then press **Return** to open the result or **Tab** to choose what to do with it. On iPhone, tap the result or use the arrow above the keyboard.
+Search Google Drive, Fastmail, Calendar, Contacts and Reminders from one field on Mac and iPhone. Start with the name, subject or initials. **Return** opens the selection, **Shift+Return** shows Quick Look and **Tab** lets you choose an action or a person. On iPhone, type as soon as Keyline opens, then tap a result, its eye or its action arrow.
 
-Try a contact → **New event**, a message → **New reminder**, or a document → a recipient. The original item stays visible while you search for a destination. [See how Tab works](#browse-and-use-actions).
+## Connect an account
 
-Start with **Settings → Google Drive**, **Mail Accounts**, **Files & Folders** or **Apple Sources**. Connect the same accounts on each device. Choose **Mail** to search beyond recent messages or **Google Drive** to search before a folder finishes indexing.
+Open Settings on each device. Connect only what you use.
+
+| Source | Setup | What you can find |
+| --- | --- | --- |
+| Google Drive | **Sign in with Google** and grant read-only metadata access. | File and folder names in My Drive and shared drives. Browse folders or open the original in Drive. |
+| Fastmail | Paste a read-only JMAP token from [Fastmail’s API token settings](https://app.fastmail.com/settings/security/tokens). | Recent subjects and older mail across folders. Quick Look fetches plain text without marking a message read. |
+| Calendar | Allow Calendar access. | Events from the past 90 days through the next year. |
+| Contacts | Allow Contacts access. | People and their email addresses for drafts. |
+| Reminders | Allow Reminders access. | Unfinished tasks in account lists. |
+
+Apple’s services provide the accounts you’ve already added in system settings. Use the same accounts on both devices. Keyline includes CalDAV, iCloud and Exchange calendars and reminder lists, plus CardDAV and Exchange contacts. Device-only stores, subscribed calendars and birthday calendars are excluded. Availability depends on what each device has synced and which records you’ve allowed it to share.
+
+Sign-ins made with Keyline 0.6.1 or newer use the system browser and Keychain. If you last signed in with an older version, sign in once more. Keyline checks the Drive owner before reusing an index.
+
+### Find something right away
+
+- **All** starts with the titles already available on the device. Select **Google Drive** or **Fastmail** to check online from two characters, even if the first refresh hasn’t finished or you already have a result. If there are no saved matches, use the online search button below the search field. **More from Fastmail** fetches another page of older matches.
+- To automate those checks, switch on **Search online from All** for each account you choose. This sends title queries to that service after a short pause. Opening a search link keeps the incoming query on the device.
+- Switch **Titles** to **Full Text** for text indexed by Google or Fastmail and additional record details. In All, this explicitly searches connected services. Use **⇧⌘F** on Mac to switch back.
+- Keyline saves a title index for Drive and encrypts up to 1,000 recent Fastmail headers. Credentials stay in Keychain. Disconnecting removes that service’s saved index from Keyline on this device. Your account and its contents stay intact.
+
+### Use a result
+
+Select a Drive document, press **Tab** and type a person’s name to start an email with its link. Try **New reminder** on a message or **New event** on a contact. Keyline shows compatible actions and lets you review a draft before saving. Events and reminders require a writable account calendar or list. Use **Back** to go up one step or **Escape** to return to your search. On iPhone, tap the action arrow and use **Cancel**.
+
+**Quick Look** shows file information for Drive. Use **Open** to read the actual file. Fastmail previews contain plain text and attachment names, with a shorter preview for long or HTML-only messages. Keyline doesn’t download attachments. It removes the temporary preview when you close it and checks for interrupted previews at launch.
+
+Return or a tap looks up the selected record again using its local identifier. For recurring events, Keyline checks the occurrence and start time. On iPhone, Apple’s contact and event cards open inside Keyline. On Mac, Keyline targets the specific item in Contacts or Calendar. Both platforms try to open the individual reminder in Reminders. Some Apple app links depend on the OS version. If the OS declines a link, Keyline uses Quick Look. If the OS accepts a link but opens a different view, use **Shift+Enter** or the eye to check the exact item. Keyline leaves existing records unchanged.
+
+On Mac, press Control–Space to show and hide Keyline. If macOS reserves that combination, Keyline tries Option–Space. Change the shortcut in **Settings → General**. On iPhone you can launch **Open Keyline Search** from the Action button or use `keyline://search`. These open Keyline’s search field.
+
+## Assign an abbreviation
+
+Right-click a result on Mac or touch and hold it on iPhone. Choose **Add to Favorites** to keep it near the top of an empty search. An empty **All** search shows available favorites first, then recent opens, then other matches learned from title searches in All. The recent list keeps up to 32 distinct items opened in title search. Type to search everything or choose a filter to browse its index.
+
+Choose **Assign abbreviation…** in title search and enter a shortcut such as `qp`. The letters can be unrelated to the title. Use **All** for a shortcut across sources, or assign one in a specific filter to override it there. **Use for this abbreviation** assigns the current query.
+
+For automatic matches, opening a different result three consecutive times with the same title query retrains the abbreviation during that session. Explicit assignments stay in place. Four-letter words also tolerate one adjacent swap.
+
+If a saved result or a file you selected with the arrow keys disappears during a refresh, Keyline leaves the selection empty. If it comes back, Keyline selects it again. Tap another result or select it with an arrow key. Choose **Forget abbreviation** to clear the assignment and keep the item’s open count. You can also forget an available match from its context menu.
+
+**Settings → General → Clear search history** resets favorites, recents, abbreviations and action suggestions on this device.
+
+## Upgrading an existing installation
+
+There are five sources on both platforms. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. Folder grants, manual imports, Device Sync and the incoming share extension are retired. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
+
+The Mac updaters in 0.11 and 0.12 sign the first automatic upgrade with the previous sandbox permissions. The new app has no readers for those retired sources. To apply the smaller permission set right away, use the new direct installer over your existing direct installation. TestFlight uses its own signed permissions.
 
 ## Downloads
 
@@ -19,13 +66,13 @@ Both ZIPs run on Apple silicon Macs with macOS 14 or later. Each [release](https
 
 1. Download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip), unzip it, open **Install Keyline** and choose **Install and Open**. This also upgrades earlier ad hoc installations. You need write access to Applications. Keep the app at `/Applications/Keyline.app`.
 2. Allow Keychain access if prompted. The installer creates a dedicated, non-exportable **Keyline Local Signing** key in your login Keychain. This is a local signature. Apple has not notarized the download. macOS may require approval in **System Settings → Privacy & Security** or ask for permissions again after the first change of signer.
-3. Keyline 0.10.0 and later check public releases without GitHub credentials. Earlier versions still need their original login for the upgrade. If that fails, run the Mac installer above. **Settings → Updates → Remove old update token** removes the saved token from this Mac. Revoke an obsolete token separately on GitHub.
+3. Keyline 0.10.0 and later check public releases without GitHub credentials. Earlier versions still need their original login for the upgrade. If that fails, run the Mac installer above. Revoke any obsolete update token on GitHub.
 
 ### Automatic Mac updates
 
-**If an update fails**, open **Settings → Updates** to check the status. Use **Check for Updates…** for details. For a manual upgrade, quit Keyline, download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip) and run **Install Keyline** over your existing copy. Leave the app, the Keychain signing key and the Updates folder in place. If the original key is missing, restore it before trying again.
+**If an update fails**, open **Settings → General → Updates** to check the status. Use **Check for Updates…** for details. For a manual upgrade, quit Keyline, download [Keyline-Mac-Installer.zip](https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip) and run **Install Keyline** over your existing copy. Leave the app, the Keychain signing key and the Updates folder in place. If the original key is missing, restore it before trying again.
 
-After installation, Keyline checks daily while running. It waits for the launcher to be hidden with no open sheet. It retries interrupted downloads up to twice, rechecking the entire ZIP. If GitHub is still publishing the release, it checks again after five minutes. An interrupted download or a temporarily unavailable login Keychain gets another check after 15 minutes. Updates shows the earliest time for the next automatic check. An update is prepared in the background. If you return to Keyline before it can quit, the restart is deferred. **Keyline → Check for Updates…** checks immediately and asks before restarting. **Settings → Updates** shows status and lets you disable automatic installation.
+After installation, Keyline checks daily while running. It waits for the launcher to be hidden with no open sheet. It retries interrupted downloads up to twice, rechecking the entire ZIP. If GitHub is still publishing the release, it checks again after five minutes. An interrupted download or a temporarily unavailable login Keychain gets another check after 15 minutes. Updates shows the earliest time for the next automatic check. An update is prepared in the background. If you return to Keyline before it can quit, the restart is deferred. **Keyline → Check for Updates…** checks immediately and asks before restarting. **Settings → General → Updates** shows status and lets you disable automatic installation.
 
 The launcher stays sandboxed. Its separate update helper verifies the public GitHub release, commit, successful main-branch build, archive length and SHA-256 against the build record. This trusts GitHub and the maintainers of dpinney/keyline. Your signing key stays on the Mac. The helper signs the new copy with the original certificate, verifies both signing requirements and the app sandbox, then swaps the bundles atomically. If the original key is missing it stops. There is no login item or persistent background service.
 
@@ -39,11 +86,11 @@ Unzip the iPhone installer on your Mac and open **Keyline iPhone Installer**. Th
 2. **Click Install on iPhone.** Choose a phone or team if prompted. If a team is missing, click **Open Xcode Project**, select the Keyline target and choose your team under **Signing & Capabilities**. Save, return to the installer and click **Try Again**. If your team cannot register the default bundle ID, choose an available one that also matches your Google OAuth client.
 3. **Refresh.** Reopen the same installer and click **Install on iPhone** again. For a new version, download the new installer. Keep the same team and bundle ID to update the existing app. The installer remembers these identifiers locally when it can read the profile. Xcode handles credentials. The installer shows the profile’s actual expiry when available. Apple’s [free Personal Team profiles](https://developer.apple.com/help/account/basics/about-your-developer-account/) expire after seven days. There is no background service.
 
-The installer includes the project and its dependency lockfile. Xcode downloads the pinned packages on the first build. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned app in CI needs Apple signing before it can run on a phone.
+The installer includes the complete project. Both apps use only Apple frameworks and the Swift standard library. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned app in CI needs Apple signing before it can run on a phone.
 
 ## TestFlight on Mac and iPhone
 
-Internal testers can use the native Mac and iPhone builds in Apple’s TestFlight app. On Mac, choose one installation at a time. The TestFlight app keeps the hotkey and Finder integration and updates through TestFlight. The [direct Mac installer](#install-on-mac) updates from GitHub. Switching signatures may require signing in again and granting access to folders and Apple data again.
+Internal testers can use the native Mac and iPhone builds in Apple’s TestFlight app. On Mac, choose one installation at a time. The TestFlight app keeps the hotkey and updates through TestFlight. The [direct Mac installer](#install-on-mac) updates from GitHub. Switching signatures may require signing in again and granting access to Apple data again.
 
 ### Set up internal testing
 
@@ -53,7 +100,7 @@ TestFlight needs an active [Apple Developer Program membership](https://develope
 
 **Install and update.** In [App Store Connect](https://appstoreconnect.apple.com/apps), select Keyline → TestFlight. Under [Internal Testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/), create a group, enable automatic distribution if desired and add yourself. Add the processed build if needed. On each device, install TestFlight, accept the invitation and turn on Automatic Updates for Keyline. Each build expires after 90 days.
 
-**Export compliance.** Keyline uses Apple CryptoKit to encrypt device sync data and recent Fastmail headers. The developer confirmed the exemption for the current use of Apple’s system encryption. The archive check verifies that `ITSAppUsesNonExemptEncryption` is set to `false`. Revisit this declaration if Keyline or a dependency changes how it encrypts data, and complete any further questions from Apple.
+**Export compliance.** Keyline uses Apple CryptoKit to encrypt recent Fastmail headers. The developer confirmed the exemption for the current use of Apple’s system encryption. The archive check verifies that `ITSAppUsesNonExemptEncryption` is set to `false`. Revisit this declaration if Keyline or a dependency changes how it encrypts data, and complete any further questions from Apple.
 
 #### Optional uploads from GitHub-hosted Macs
 
@@ -66,226 +113,26 @@ Use this route to sign and upload without Xcode on your Mac. The app record must
 
 Each upload checks the original workflow, successful platform tests, commit, Google configuration and SHA-256 of the archive. Both archives include symbols and expire after seven days. The Mac upload requires the tested Mac archive and successful update rehearsal. The iPhone workflow can build and retest if an eligible archive is unavailable. An unfinished or failed main build blocks upload.
 
-Only the protected signing step receives Apple credentials. Xcode manages the build number and limits distribution to internal testers. The Mac archive has the app sandbox and omits the GitHub updater. The iPhone archive uses separate Keychain groups for the app and Share extension.
+Only the protected signing step receives Apple credentials. Xcode manages the build number and limits distribution to internal testers. The Mac archive has the app sandbox and omits the GitHub updater. The iPhone archive uses only the app’s Keychain group.
 
 **Check distribution.** A successful upload can still be waiting for Apple processing or export compliance. On `main`, select only **Only check Keyline’s internal TestFlight status** in the Build workflow. The read-only job lists the platform, recent Keyline versions, build numbers, processing and internal testing states. It cannot assign testers, declare compliance or upload an app. A non-main run of this option tests the reader with fixtures and skips Apple access.
 
 For an existing [Xcode Cloud](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow) setup, Apple also supports a [TestFlight post-action](https://developer.apple.com/documentation/xcode/distributing-your-xcode-cloud-builds-through-testflight). Check which builds are assigned to your group in App Store Connect.
 
-## Pair your Mac and iPhone
+## Development
 
-**Device Sync** works with the standard builds. Pair one Mac and one iPhone using a private folder both devices can read and write. You can use iCloud Drive without giving Keyline an iCloud container. The iPhone installation and signing requirements above still apply.
-
-1. Open **Settings → Device Sync** on the Mac. Leave **Sync favorites, recents and abbreviations** on to share your search preferences.
-2. Click **Choose sync folder…**. Select a private folder in iCloud Drive. Keyline creates a **Keyline Sync** subfolder. Click **Copy pairing code**. This code is the encryption key. Keep it private and separate from the folder.
-3. On iPhone, open **Device Sync**, paste the code and choose the **same parent folder** as on the Mac. If you used iCloud Drive → Documents on Mac, choose Documents on iPhone. Allow time for Files to download the pairing file. Tap **Sync now** to check the connection.
-4. Find a shared Drive file on each device. Add it to Favorites and assign an abbreviation on one device, then try the abbreviation on the other after the next sync.
-
-With learning sync enabled, both devices compare enabled sources, exchange favorites, recent opens, title abbreviations and open counts for matching records. Supported records include Google Drive files, Fastmail, iCloud Inbox messages and reminders with server IDs. Explicit assignments take precedence over automatically learned ones. Credentials, permissions, paths, message text, Safari data, installed apps, Shortcuts and Full Text queries stay on the originating device.
-
-Keyline checks for changes at launch and while active. Allow time for iCloud Drive to deliver updates. **Sync now** checks the folder again. Device Sync can show which sources to set up on the other device. It cannot verify that two accounts or folders are identical.
-
-Use **Tab → Continue on iPhone** or **Continue on Mac** for a shared file, Google Drive item, supported message or reminder. In an empty **All** search, the other device offers to reveal the matching local result. You decide whether to open it. Each direction keeps one offer for 24 hours.
-
-For a local file, choose the same folder on both devices. Keyline compares a fingerprint of the folder name, relative subfolders and filename. The recipient needs exactly one matching file. Confirm that it is the one you want. File contents and grants are never transferred. Look in **Device Sync** if a match is still waiting on access or an index refresh.
-
-The pairing code and folder authorization live in Keychain. Shared files use AES-256-GCM. **Disconnect this device** removes the pairing and local sync data. It retains your existing learning and the encrypted files in the shared folder. To reconnect, copy the code from the other paired device. If both copies are lost, pair again in a new folder. Disconnect both devices before removing the old shared folder.
-
-## Try Keyline on iPhone
-
-1. Tap **Add Folder**. Pick a folder in iCloud Drive or On My iPhone. If a provider only offers individual documents, use **Pin Files**. Both choices keep the originals in place. No Google configuration is needed for Files.
-2. Start typing when the app opens or returns to the foreground. Use the arrows above the keyboard to select a result, the eye to preview it, or the arrow on a result to choose an action. Tap a file to bring up iOS Open In or tap a folder to browse. Pull down to refresh. Touch and hold a result to add it to Favorites or assign an abbreviation.
-3. Assign **Open Keyline Search** to the Action button in Shortcuts. It returns to an empty title search from any folder. A shortcut can also open `keyline://search?q=annual%20plan` to prefill the query without launching an item or starting a remote content search.
-4. Relaunch to check that pinned titles and previously scanned folders are still searchable. Keyline rechecks access before opening a document. Only selected items are accessible. A stale or revoked grant may require reselecting the item. Forget an individual grant in Settings to remove it from Keyline.
-5. For account-wide Google Drive search, open **Settings → Google Drive** and [connect Google Drive](#connect-google-drive). You can do this after installation. The first page of recent titles becomes searchable during the initial sync. Only a completed index replaces the saved Drive cache.
-
-## Run
-
-1. Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
-2. For sample results, enable **Show example files** in Settings, type `mr` and use ↑ or ↓ to select a result. Space types a space. Press **Shift+Enter** (⇧Return) for Quick Look on Mac or an iPhone hardware keyboard. Return hands the selected item to its app, and → enters a folder. On touch screens, tap the eye next to the selected result or touch and hold any result for Quick Look.
-3. On Mac, use Control–Space to show and hide Keyline. If macOS reserves the chord, Keyline tries Option–Space. You can select Command–Space in Keyline settings after freeing it in Spotlight or your other launcher. On iPhone, open **Open Keyline Search** in Shortcuts and assign it to the Action button or launch it from a Home Screen shortcut. The optional deep link is `keyline://search`. A hardware keyboard uses ↑, ↓, and Return inside the app.
-
-## Search before indexing finishes
-
-**All** checks titles and subjects on this device first. To look up a missing item once, choose **Drive** or **Mail** under **Search online**. **Files** also offers a Drive lookup. When you select an account filter, the same query stays in the search field.
-
-To have **All** check automatically, turn on **Search online from All** for each account in **Settings → Google Drive** or **Settings → Mail Accounts**. Each switch starts off and applies to that account on this device. The switches stay out of learning exports and Device Sync. Disconnecting the account removes its permission.
-
-- After at least two characters and half a second without typing, **All** asks each enabled account, even when a saved title matches. In 0.12.0 this covers more queries than before. If you previously allowed lookups only for missing items, enable the switch again to use the broader behavior.
-- Searches started by links or a handoff stay local until you select a provider or turn on **Full Text**. Clear the field to start a new search.
-- **Google Drive** checks online even if the local index already has a matching file. Keyline filters the response by filename in Titles mode. If the first results are crowded with document text, it requests filenames separately. When Google flags an incomplete listing, Keyline also checks the user’s files and known shared drives. Narrow the query if the search still reports partial results.
-- **Mail** checks older subjects across connected iCloud Mail and Fastmail accounts. **Full Text** explicitly includes content from supported sources in the active filter.
-- Changing the search cancels pending requests. Each result appears once when its saved and online identifiers agree. The last saved Drive index remains searchable offline.
-
-## Search settings
-
-Open the gear or press **⌘,** on Mac. From a source filter, the gear opens its settings directly.
-
-| Section | What belongs here |
-| --- | --- |
-| **Cloud** | **Files & Folders** for selected folders and pins, **Google Drive**, **Mail Accounts** for Fastmail and iCloud Mail and **Apple Sources** for Calendar, Contacts and Reminders. |
-| **Local** (Mac only) | **Mac-Only Sources** controls Spotlight, installed apps, Open With, local Drive discovery, Apple Mail, Safari and Shortcuts. |
-| **Keyline** | **Device Sync**, **General** and, on Mac, **Updates**. |
-
-For the same results on Mac and iPhone, sign in to the same accounts and choose the same cloud folders on each device. Grant access separately on each one. Local files and on-device calendars, lists and contacts are available only where they live. [Device Sync](#pair-your-mac-and-iphone) shares search preferences for matching items.
-
-Choose **All** below the search field to filter by source. The current filter replaces **All**. Use the × beside it to search all sources again. Open **…** to browse folders, add files, refresh sources or work with the clipboard. In iPhone landscape, the filter and gear are also in **…**.
-
-- **Files & Folders** searches filenames, including files you pin. A matching name without its extension ranks above partial titles. Keyline shows the same file once across pins, folders and Spotlight. Files with the same name in different folders stay separate. Keyline watches authorized folders while the app is active. It groups changes into a single refresh. File providers can delay notifications. Use the refresh command if a change has yet to arrive.
-- **Mac-Only Sources** starts off. After enabling it, choose which local libraries Keyline may read. The launcher checks the Mac directly. Older imports, pasted lists, paired copies and hand-entered launch links stay out of search and Tab. The iPhone has no Local section.
-- **General** controls Tab suggestions, example files, learning transfers and the Mac keyboard shortcut. **Updates** shows the Mac version and update status.
-
-To diagnose a missing filename on Mac, open **Settings → Mac-Only Sources**, enable **Include Mac-only sources** and expand **Test a filename**. Enter part of its name and click **Check**. Spotlight starts at **Home Folder**. Choose **This Mac** for a wider search or **Off** to disable Spotlight. You can add a synced folder or Finder alias separately. Keyline saves access to the selected original and skips aliases and symbolic links within a scan.
-
-## Find installed apps and Shortcuts on Mac
-
-Turn on **Include Mac-only sources** to find installed apps by name or initials. Keyline checks local application folders and running apps. Select **Search my Shortcuts library** to include shortcuts reported by macOS. Keyline checks the library when you open the launcher and after you pause typing. It clears the displayed library if the read fails.
-
-In **Apple Shortcuts**, press **Return** to run the selected shortcut or **Shift+Return** to preview its details. Right-click a result for **Show in Shortcuts** and **Input from Tab**. The iPhone still supports launching Keyline through the **Open Keyline Search** action.
-
-## Assign an abbreviation
-
-Right-click a result on Mac or touch and hold it on iPhone. Choose **Add to Favorites** to keep it near the top of an empty search. An empty **All** search shows available favorites first, then recent opens, then other matches learned from title searches in All. The recent list keeps up to 32 distinct items opened in title search. Type to search everything or choose a filter to browse its index.
-
-Choose **Assign abbreviation…** in title search and enter a shortcut such as `qp`. The letters can be unrelated to the title. Use **All** for a shortcut across sources, or assign one in a specific filter to override it there. **Use for this abbreviation** assigns the current query.
-
-For automatic matches, opening a different result three consecutive times with the same title query retrains the abbreviation during that session. Explicit assignments stay in place. Four-letter words also tolerate one adjacent swap.
-
-If a saved result or a file you selected with the arrow keys disappears during a refresh, Keyline leaves the selection empty. If it comes back, Keyline selects it again. Tap another result or select it with an arrow key. Choose **Forget abbreviation** to clear the assignment and keep the item’s open count. You can also forget an available match from its context menu.
-
-After renaming a pinned file, pull down to refresh or choose **Refresh Files** in Settings. If the provider can’t follow the move, pick the file again. Keyline reuses the pin when the provider supplies a matching document identifier.
-
-## Browse and use actions
-
-- **Browse** with the folder button or ⌘B on Mac. Choose a root, then use → to enter a folder and ← to retrace your steps. Return opens a selected folder in its default app. Type to filter the current folder. On iPhone, tap a folder and use the Back button. On either platform you can start by searching for a folder and entering it.
-- **Add Folder** gives Keyline access to a folder and its descendants. Choose the same folder on both devices for comparable results. Google Drive browsing uses the same local metadata index as search.
-
-- **Plan by time.** Try a contact → Tab → `Friday at noon` or a message → Tab → `tomorrow at 9`. Choose New event or New reminder, review and create. The parser accepts English weekdays, today or tomorrow with a local time. Bare hours use the 24-hour clock. Creating an event never sends an invitation.
-- **Share text.** Choose **+ → Actions for Clipboard** (⇧⌘V) to start from copied text or a web link. On iPhone, choose Keyline in the share sheet for text or a web link, tap **Use in Keyline**, then open Keyline and tap the pending item. A single share up to 3.5 KB is stored locally in the extension’s device-only Keychain. Keyline consumes it on activation and discards entries over 24 hours old. File attachments use Keyline’s own file search.
-- **Share several files.** Right-click or hold a file and choose **Select for sharing**. Select up to 12 files across searches. Review the count menu and choose **Actions** for sharing or an editable email to a recipient. Email attachments in a group are limited to 20 MiB combined.
-- **Move a file.** Grant both folders write access using **Add a writable folder**. Choose a file → Tab → destination folder → **Move here**. Confirm the move. Keyline rejects an existing name and limits moves to regular files on the same volume.
-
-Select a result, press **Tab** or tap its arrow. Type an action or destination, or enter a group and search again. Try `meeting` for an event, `task` for a reminder or a recipient’s email address. A second **Tab** or **→** at the end of the field drills into a group, folder, address list, input choice or new draft. **Return** or a tap chooses a row. Use **Back** or **←** at the start of the field for one step. **Shift+Tab**, **Escape** or **Cancel** returns to your original query and selection.
-
-| Action or destination | What happens |
-| --- | --- |
-| Open | Open a document in the default app on Mac, choose an app on iPhone, browse a folder, or open the selected link or record. An Apple shortcut is labeled **Run Shortcut**. |
-| Quick Look | Preview a file or Fastmail message in Apple’s native Quick Look viewer. Type `ql` or `preview` after Tab. An online Drive link needs **Open**. To preview the document, choose a copy in an accessible folder. |
-| Clipboard or Share | Copy a title, link or local path, or open the system share sheet. On a linked event or reminder, choose **Copy original link** to retrieve its web or email link. Keyline leaves that link out of other actions. |
-| Draft email or a contact | Open an editable message. Search for a person directly or choose **Contacts** and filter by name. Choose an address if there are several. Local documents require a compatible attachment composer. iPhone uses Mail and limits attachments to 20 MiB. Web results provide links. You send the draft yourself. |
-| New reminder or New event | Review the title, notes, date, duration or due date and destination list or calendar. Choose **Create** to save. Choose whether to keep a link to the original email or web page. Local file paths stay out of the record. A meeting with a contact adds an event to your calendar without sending an invitation. |
-| Continue on the other device | Offer a matching local result via [Device Sync](#pair-your-mac-and-iphone). |
-| Shortcut (Mac) | Choose the title, the link or both for a text shortcut. A web-only or file-only shortcut receives just the corresponding URL as text. |
-
-After you use a destination twice, Tab can show it first with a clock. Keyline suggests up to three compatible choices from the last 12 actions for that kind of item. Typing still searches all available destinations. A person with several addresses still asks you to pick one, and a text Shortcut can still ask which format to use. **Settings → General → Send To** lets you pause suggestions or clear the history. Only destination fingerprints and item categories are kept on this device. This history stays out of Device Sync and learning exports.
-
-Keyline shows destinations according to the item, the device’s capabilities and your permissions. It can ask for Calendar or Reminders access when you first choose a draft. It hides creation actions when the corresponding calendars or lists are all read-only. For Shortcuts detected on Mac, Apple does not advertise accepted input types. Use **Input from Tab** to declare **Text**, **Web link only** or **File URL only**. **Launch only** removes it from Tab and preserves normal launching. Leave input disabled for shortcuts that cannot accept text.
-
-- **1THT** is a built-in two-line format. It appears when Keyline detects that shortcut on your Mac. Press Tab on a source result, type `1tht` in the destination field and press Return to supply the title and link on separate lines. A file URL only works when the shortcut can access that path.
-- **Copy into a folder** by choosing **+ → Add a writable folder** or using **Files & Folders** in Settings. From **Actions**, choose the folder, browse deeper if needed, then choose **Copy here**. This copies local and Files-provider items, leaves originals in place, and rejects an existing item with the same name. For a Drive result, Send To shares or copies its link.
-- **Open With** on Mac shows compatible apps when **Include Mac-only sources** is on.
-
-## Search titles or contents
-
-Keyline starts in title-only mode. Search filenames, email subjects, contact names, event titles and, on Mac, Safari page titles. Try initials, ordered word prefixes or a few letters in sequence. Learned matches come first. A mistyped letter or adjacent swap in one longer word can still find the intended result, even in a phrase such as `proejct sche`. Exact titles and ordinary title matches rank above corrections. The same title and web destination appear once in All.
-
-Select **Titles** beside the search field to switch to **Full Text**, or press **⇧⌘F** on Mac. Select **Full Text** to return to titles. Opening a result from search or starting a new search through a launch link switches back to titles. Full Text adds matches from indexed fields and searches the following contents after you type at least two characters.
-
-- **Google Drive** searches text Google has indexed in your connected Drive.
-- **Files** includes names from granted folders, pins and any connected Google Drive catalog. On both devices Full Text reads available local text, CSV, code, Word (.docx) and PDFs with a text layer. Large files and cloud placeholders may be skipped. Use **Drive** or **All** to query Google’s text index. **Spotlight always searches file and folder names only**, including when Full Text is on. An explicit abbreviation can still point to a file with an unrelated name.
-- **iCloud Mail** searches headers and message bodies in Inbox, Sent and Archive.
-- **Fastmail** searches subjects across folders in Mail and also searches message content with Full Text enabled.
-- **Local Apple Mail** on Mac can add senders and available message preview snippets when explicitly enabled.
-- **Calendar and Reminders** include notes and other indexed fields. **Contacts** includes searchable contact fields. On Mac, **Safari History** includes URLs. **Bookmarks** includes URLs and folder names.
-
-Title matches still rank ahead of content matches, and learned shortcuts for Full Text stay on the device. Keyline sends content queries to Google Drive, Fastmail or iCloud Mail when the selected filter includes those sources. Local file contents stay on-device.
-
-## Open a contact, event or reminder
-
-Return or a tap looks up the selected record again using its local identifier. For recurring events, Keyline checks the occurrence and start time. On iPhone, Apple’s contact and event cards open inside Keyline. On Mac, Keyline targets the specific item in Contacts or Calendar. Both platforms try to open the individual reminder in Reminders. Some Apple app links depend on the OS version. If the OS declines a link, Keyline uses Quick Look. If the OS accepts a link but opens a different view, use **Shift+Enter** or the eye to check the exact item. Keyline leaves existing records unchanged.
-
-## Contacts and Reminders
-
-- **Contacts** searches names by default. Full Text adds organizations, emails, and phone numbers you permit Keyline to read. Shift+Enter previews the contact’s details using Quick Look. Contacts details stay in memory, and contact abbreviations stay out of automatic iCloud learning sync.
-- **Reminders** searches incomplete reminders across your lists. Full Text includes notes, list names and formatted due dates. Shift+Enter previews metadata. Search does not change an existing event or reminder. Tab can create a new one after you review it.
-
-Use the Contacts and Reminders filters or **Settings → Apple Sources** to grant access. iOS supports limited Contacts access when the system offers it.
-
-## Connect Fastmail on Mac or iPhone
-
-1. In [Fastmail’s API token settings](https://app.fastmail.com/settings/security/tokens), create a **JMAP** token with **Read-only access**. Leave the write and submission scopes off. [Fastmail’s token guide](https://www.fastmail.help/hc/en-us/articles/5254602856719-API-tokens) describes eligible plans.
-2. In Keyline open **Settings → Mail Accounts → Connect Fastmail…** and paste the token. Keyline checks the session and mail access before saving it in this device’s Keychain. Connect each device separately. Use a different token per device if you want to revoke access independently.
-3. **All** searches up to 1,000 recent headers across folders on this device. Choose **Mail** to search the account for older subjects. **More from Fastmail** reveals further matches without replacing your selection. **Full Text** explicitly searches message contents.
-4. **Open** follows the Fastmail message link. **Quick Look** requests the selected message’s plain text and attachment names. Long messages are shortened, HTML-only mail uses the server preview, and offline previews can show the header. Previewing never marks mail as read or downloads attachments. Keyline removes its temporary preview when you close it and checks for interrupted previews at launch.
-
-The API token stays in Keychain. Keyline encrypts the recent headers on this device using Apple CryptoKit. Launch restores them while the app checks for new mail. Keyline refreshes about every five minutes while active or when you choose **Refresh Fastmail**. **Disconnect Fastmail** clears the stored token and header cache. Revoke the token in Fastmail if needed.
-
-## Search Apple Mail on Mac
-
-1. Open **Settings → Mac-Only Sources** and turn on **Include Mac-only sources** and **Search local Apple Mail**. This works with accounts already synced in Mail, including Fastmail, without another sign-in. Spotlight’s file search is independent.
-2. If access is blocked, open **System Settings → Privacy & Security → Full Disk Access** and add Keyline.app. If macOS offers **Choose Folder**, choose only `~/Library/Mail`. Full Disk Access is broader. See [Apple’s permission guide](https://support.apple.com/en-us/149699). Quit and reopen Keyline after granting access. Recheck access if you replace the locally signed app.
-3. Select **Mail** or **All**. Keyline holds up to 25,000 recent message subjects in memory for immediate matching by title or initials. Starting with two characters, it also checks older subjects for a literal phrase in the background. A background query returns up to 96 matches. **Full Text** adds names, sender addresses and Mail’s available preview snippets. Complete local bodies and attachments are outside this search.
-4. **Shift+Enter** previews the subject, sender and date. **Enter** asks Mail to open the exact message using its Message-ID. When the index lacks that ID, Keyline checks the selected message’s downloaded header. If there is no usable ID, Keyline reports that it cannot open that message.
-
-Keyline opens Apple Mail’s local Envelope Index read-only. It checks for changes on launch, when you return and every minute while active. Use **Refresh Apple Mail** for an immediate check. Turning off the source clears its in-memory results. Learned abbreviations, opaque IDs and usage counts stay local. Apple can change the database format, so support can vary by macOS version.
-
-## Search Safari on Mac
-
-Enable **Settings → Mac-Only Sources → Include Mac-only sources**, then choose live bookmarks, history or both. Keyline reads Safari’s bookmarks and recent history on the Mac. When you open Keyline or pause typing it checks for changes, with additional checks every 15 seconds while active. If macOS denies access, the affected results disappear. Prefer access to just Safari’s folders when available. Full Disk Access gives an app much broader permission.
-
-Search page titles in **All**, **Safari Bookmarks** or **Safari History**. Full Text also checks URLs and bookmark folders. **Quick Look** shows a page’s details. **Open** follows the link. Keyline does not require an export.
-
-## Search iCloud Mail
-
-**iCloud Mail** is an optional separate connection. It reads up to 1,000 recent headers from each of Inbox, Sent and Archive over IMAP. Sent results show the recipient. Copies with the same Message-ID appear once. If a folder is unavailable, Keyline identifies the gap and keeps results from the folders it could read. The Mail filter searches subjects online. Full Text also searches message content. Each lookup returns up to 60 messages across the three folders. Open **Settings → Mail Accounts → Connect iCloud Mail…** on either device. Use your primary iCloud Mail username or address and an [app-specific password](https://support.apple.com/en-us/102654) from [Apple Account](https://account.apple.com/) → Sign-In and Security → App-Specific Passwords. Paste all four groups at once. The password field supports AutoFill. Keyline checks your login before replacing any existing account and saves a successful login in Keychain. If storage fails, unlock the device and tap **Refresh iCloud Mail** to retry. Choose **Update sign-in** to replace a revoked password. Header previews use a local temporary file. Return asks Apple Mail to open the email by Message-ID where supported. The message must be available in Mail.
-
-## Search Google Drive for desktop on Mac
-
-Enable **Settings → Mac-Only Sources → Include Mac-only sources** for Google Drive for desktop discovery. With this setting off, add specific folders under **Files & Folders** or connect the Drive account on each device.
-
-If Finder shows your files, open **Settings → Files & Folders → Add Folder** and choose **My Drive** or a shared drive. Keyline can index the filenames and folders that Google Drive for desktop exposes without a separate Google login. The **Drive** and **Files** filters both include those titles. **Refresh Files** rescans and shows a local Drive title count. Scanning reads metadata. The provider may fetch directory listings, and opening a file can require downloading it.
-
-With a home folder or startup disk grant, Keyline looks directly for Google Drive accounts under the current user's Library/CloudStorage folder. It skips unrelated trees. If macOS restricts the provider, select the specific folder in Finder. For a mirrored or custom Drive location, add that folder directly. Granting access to the entire disk is unnecessary.
-
-The scanner visits up to 100,000 entries per recognized Drive account or selected Drive folder and 25,000 per other selected folder. It skips hidden entries, symbolic links and package contents. If a scan hits a limit, add a narrower folder or connect Google Drive for server-side coverage. Title snapshots stay in the app’s local cache. Removing a folder removes its grant, leaving original files untouched. A Drive API link and a Finder item may both appear. Keyline preserves files that share a name.
-
-## Connect Google Drive
-
-Choose **Settings → Google Drive → Sign in with Google** on each device. Keyline includes its public client ID. Sign in to the same account on both devices and allow read-only access to file information. The first page of titles appears while the rest of the index builds.
-
-If you previously configured a client, your saved ID takes precedence. To switch, disconnect Drive, expand **Advanced**, then choose **Remove saved client ID** or **Change client ID**. You can paste the public ID or import an iOS configuration plist.
-
-### Optional setup for a custom Google client
-
-1. [Enable the Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) in a Google Cloud project. Configure Google Auth Platform for that project. If the audience is External and the app is in Testing, add your Google account as a test user.
-2. In Data Access, add `https://www.googleapis.com/auth/drive.metadata.readonly`. [Create an OAuth client](https://console.cloud.google.com/auth/clients) of type **iOS** using the bundle ID shown in Keyline. The default is `org.pinney.keyline`. The same ID works for both platforms when their bundle IDs match.
-3. Open **Settings → Google Drive** and follow the steps above. If sign-in expires, use **Reconnect Google Drive**. Google can expire refresh tokens after seven days for external projects in testing.
-
-The app checks the browser callback and exchanges the code using PKCE. It gets your account identity from Drive, stores the refresh token in Keychain, and keeps the access token in memory. Only the public client ID is imported from a configuration file. Keep passwords, client secrets, refresh tokens and service account files out of Settings and GitHub. A pasted ID does not include its registered client type. Google verifies that registration during sign-in.
+Open `Keyline.xcodeproj` in Xcode 16 or newer. Choose **My Mac** or an iPhone simulator and Run. Keyline supports macOS 14 and iOS 17 or later. A local Mac build runs with **Sign to Run Locally**. A physical iPhone needs your Apple signing team.
 
 ### Developer configuration
 
 Developers can override the default public iOS client ID with the `KEYLINE_GOOGLE_CLIENT_ID` repository variable or use `Configuration/Local.xcconfig` for a local build. GitHub Actions generates the callback scheme and verifies both values in built apps. Keep credentials out of both settings.
 
-A completed index is cached by account. Keyline checks for changes on foregrounding and rechecks shared drives periodically. If the connection drops, you can still search saved titles. Tap **Drive offline · Retry** to check for changes when the connection returns. **Rebuild Drive index** in Google Drive settings starts a full scan.
-
 [Google Sign-In setup](https://developers.google.com/identity/sign-in/ios/start-integrating) · [Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Google token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
-
-## Other sources and learning
-
-- **Calendar** stays available even before granting access or when no events match. Choose **All → Calendar**, then **Allow Calendar access**. Keyline indexes the past 90 days and the next year from accounts already in Apple Calendar. Shift+Enter previews the event’s metadata.
-- **Files** indexes up to 25,000 entries per chosen folder in shared search. It skips hidden files and requests metadata only. A cached title can remain searchable if a provider is temporarily offline. Open, Quick Look and sharing may require downloading the selected document. Browsing reads each folder directly. Individual pins work on both platforms. Folder and pin grants and their learned queries stay local.
-- **Learning** is local until you [pair your devices](#pair-your-mac-and-iphone) or enable sync. For a manual transfer, export it on one device and import it on the other. The import merges counts and assignments and can safely be repeated. For the separate, optional Apple key-value sync backend in a custom build, enable **iCloud Key-value storage** for your App ID with Apple, choose the iCloud entitlement files in `Local.xcconfig`, and enable **Sync learning with iCloud** on both signed builds. Both devices need the same Apple account and bundle ID. iCloud synchronizes asynchronously. It carries usage counts and abbreviations. Each device builds its own file index.
-- **iPhone invocation** uses Shortcuts or the app icon. macOS has system-wide hotkeys.
-
-Drive search covers metadata. Google opens the file through its system URL, using the browser or Google app the system selects. The local index contains file names and links, and search learns from opens made in Keyline. It stays usable while offline after a successful index, though opening Drive content can require network access.
-
-## Development
 
 ### Keep Mac and iPhone builds fast and inexpensive
 
 1. **Start on Linux.** Pull requests and pushes to `main` with a version already tagged on another commit run the release-script tests, portable Swift tests and Apple source syntax checks. A green Linux check does not verify Apple frameworks or UI. Feature branch pushes without an open PR use no runners.
-2. **Check the app only when needed.** Run [Quick Mac and iPhone check](.github/workflows/quick-apple.yml) on the feature branch. One GitHub-hosted Mac builds Debug, runs the Mac launcher with Drive and Spotlight, and tests launch, typing and search links on one iPhone simulator. Screenshots and the Mac icon are retained for two days. The job stops after 30 minutes and never publishes. Add `-f installers=true` only for installer or icon work.
+2. **Check the app only when needed.** Run [Quick Mac and iPhone check](.github/workflows/quick-apple.yml) on the feature branch. One GitHub-hosted Mac builds Debug, runs the Mac launcher with simulated Drive and Fastmail accounts, and exercises the iPhone UI on one disposable simulator. Screenshots and the Mac icon are retained for two days. The job stops after 48 minutes and never publishes. Add `-f installers=true` only for installer or icon work.
 
    ```sh
    gh workflow run quick-apple.yml --ref "$(git branch --show-current)"
@@ -298,13 +145,11 @@ Check the failed job and logs before retrying. Avoid rerunning a passing suite. 
 
 ### Search and release checks
 
-The Mac launch check and iPhone simulator file fixture time seven edits from the input binding through the SwiftUI result list update. This excludes keyboard hardware and physical display latency. The benchmark in [script/benchmark_search.swift](script/benchmark_search.swift) measures refreshes from seven prepared indexes and times uncached ranking for initials, longer queries and typos on 50,000 titles. It also measures repeated lookups, merging 64 late results and cycling through more queries than the cache can hold. It excludes rendering, disk I/O, network access and the Spotlight query itself. The test suite compares the optimized results with exhaustive ranking, including learned targets, changes in scope, full text, renames and source removal. The packaged Mac app also checks shared document search, nested Tab destinations and cancellation, changes Spotlight scopes mid-query, checks the filename probe and runs live Spotlight queries before release.
+Run `swift test` for the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The Mac tests also check Fastmail, Google authorization and Apple store eligibility. Run `python3 -m unittest discover -s script/tests` for release tooling. Keep personal records and service credentials out of fixtures and CI logs.
 
-The same [reliability suite](UITests/SearchReliability.swift) runs against 100,000 synthetic titles in the optimized Mac benchmark and the iPhone Release test runner. It checks exact sets of results, late online titles, repeated subjects, renames, stale matches and isolation of Full Text. Timings cover local ranking. Never send personal records or service credentials to CI.
+[The benchmark](script/benchmark_search.swift) checks ranking on 50,000 titles, repeated lookups and late results. The Debug launcher measures seven edits from the input binding through SwiftUI’s list update. The [reliability suite](UITests/SearchReliability.swift) runs against 100,000 synthetic titles in the optimized Mac benchmark and the iPhone Release test runner. It checks results, late online titles, repeated subjects, renames, stale matches and isolation of Full Text. These timings exclude remote requests and physical keyboard and display latency.
 
-To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both app configurations in `Keyline.xcodeproj/project.pbxproj` and match both values in `Share/Info.plist`. Put optional release notes in `release-notes/X.Y.Z.md`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate downloads, explicitly run the full workflow on a feature branch and use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
-
-`swift test` exercises the portable search engine and mocked Drive integration. On a Mac, `./script/build_and_run.sh` builds and opens the app. The Mac tests cover local Mail with synthetic SQLite databases, Fastmail with mocked JMAP sessions and encrypted folder exchange between isolated peers.
+To ship a new release, increment `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in both app configurations in `Keyline.xcodeproj/project.pbxproj`. Put optional release notes in `release-notes/X.Y.Z.md`. Push to `main`. After the Mac, installer and iPhone jobs pass, GitHub Actions creates a `vX.Y.Z` tag on the tested commit and publishes the downloads. Subsequent pushes at the same version leave the release intact. For intermediate downloads, explicitly run the full workflow on a feature branch and use the [Actions artifacts](https://github.com/dpinney/keyline/actions/workflows/build.yml). Keep the generated Verified build link in the release notes. The updater accepts releases created by the successful push workflow on main. Manually tagged or uploaded builds remain manual downloads.
 
 ### Test iPhone changes on GitHub
 
@@ -318,10 +163,6 @@ gh workflow run build.yml --ref "$(git branch --show-current)" -f iphone_only=tr
 
 GitHub-hosted Macs build the installer, archive the Release app and compile the UI test runner for iPhoneOS without signing. They check the search shortcut, URL scheme and privacy manifest in the packaged app. Each simulator starts clean. The logs list the exact model and iOS version. Download the three **Keyline-iPhone-Simulator** artifacts to review screenshots.
 
-- Both a Pro Max and a smaller iPhone run the Debug UI suite. The smaller phone uses dark mode and larger text. Xcode selects an SE or mini when available, with a standard iPhone as fallback.
-- Tests exercise account setup, Calendar before permission, the search intent, live file changes, Fastmail archive paging and message previews, paired data exchange, learned abbreviations, file bookmarks after relaunch, folder navigation, nested copies, Actions, Quick Look and search links. Simulated Google responses cover title and content search, offline recovery, incremental changes, copying the correct link and separation between accounts.
-- The Pro Max then runs a separate Debug pass. The script grants Contacts, Calendar and Reminders access only to its disposable simulator. It checks a canceled draft, creates an event from a test contact and a reminder from a synthetic email, then relaunches to find both records, copy the saved message link and search for the link in Full Text. The simulator is deleted when the job ends.
-- The simulator logs report time from SwiftUI app initialization to the first search-field focus. Debug also measures warm **Open Keyline Search** invocation. These measurements exclude the hardware button, system process startup and keyboard animation. Both configurations test typing immediately after launch without tapping the field. After the Release tests, seven standalone launches measure fresh processes on the same simulator without the UI test runner.
-- A fresh compact simulator runs the Release build without test fixtures. It checks Calendar before permission, search links and rotation, then exports a document to On My iPhone, pins it through the system Files picker and searches its contents after relaunch.
+Debug tests exercise setup, immediate typing, permission handling, the search intent, Drive changes and online queries, Fastmail archive paging and previews, compatible actions and search links. A second pass on a disposable simulator grants Contacts, Calendar and Reminders access, creates test records, then relaunches to check them. Only the Debug test fixture can use the simulator’s device-only stores. A compact simulator runs the unmodified Release app. Each simulator is deleted after the job.
 
-A signed device is still needed to verify the physical Action button, live Google and mail accounts, iCloud Drive propagation and downloads, personal records and third-party Open In destinations.
+Use a signed device to check physical shortcuts, service sign-in, synchronization of real accounts, system permissions and handoff to other apps.

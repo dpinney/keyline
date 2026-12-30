@@ -1,6 +1,5 @@
 import AuthenticationServices
 import Foundation
-@preconcurrency import GoogleSignIn
 import Security
 
 #if os(macOS)
@@ -15,9 +14,9 @@ final class GoogleAuth {
         let id: String
         let email: String?
 
-        // Older Google Sign-In sessions used a different Google user ID.
         var permissionID: String? {
-            id.hasPrefix("drive:") ? String(id.dropFirst("drive:".count)) : nil
+            guard id.hasPrefix("drive:"), id != "drive:" else { return nil }
+            return String(id.dropFirst("drive:".count))
         }
     }
 
@@ -26,64 +25,39 @@ final class GoogleAuth {
     private let builtIn: GoogleClient?
     private let defaults: UserDefaults
     private let makeOAuth: (GoogleClient) -> GoogleOAuth
-    private(set) var imported: GoogleClient?
+    private var imported: GoogleClient?
     var client: GoogleClient? { imported ?? builtIn }
     private var credential: DriveCredential?
     private var bearer: (token: String, expires: Date)?
     private var pendingRefresh: Task<String, Error>?
     private(set) var warning: String?
-    private var useLegacy: Bool {
-        client != nil && client == builtIn && defaults.string(forKey: Self.sessionKey) == nil
-    }
 
     init(bundle: Bundle = .main, defaults: UserDefaults = .standard,
          makeOAuth: @escaping (GoogleClient) -> GoogleOAuth = { GoogleOAuth(client: $0) }) {
         self.defaults = defaults
         self.makeOAuth = makeOAuth
-        let bundleID = bundle.bundleIdentifier ?? ""
         let configured = bundle.object(forInfoDictionaryKey: "GIDClientID") as? String ?? ""
-        builtIn = try? GoogleClient.parse(Data(configured.utf8), bundleID: bundleID)
-        if let value = defaults.string(forKey: Self.overrideKey) {
-            imported = try? GoogleClient.parse(Data(value.utf8), bundleID: bundleID)
+        builtIn = try? GoogleClient.parse(Data(configured.utf8))
+        if defaults.string(forKey: Self.sessionKey).flatMap(UUID.init(uuidString:)) != nil,
+           let value = defaults.string(forKey: Self.overrideKey) {
+            imported = try? GoogleClient.parse(Data(value.utf8))
         }
-    }
-
-    func configure(_ value: GoogleClient?) throws {
-        guard value != imported else { return }
-        // Never pair a new client with a previous client's refresh token.
-        if defaults.string(forKey: Self.sessionKey) != nil { try signOut() }
-        imported = value
-        defaults.set(value?.id, forKey: Self.overrideKey)
     }
 
     var hasSavedSignIn: Bool {
         guard client != nil else { return false }
-        if useLegacy { return GIDSignIn.sharedInstance.hasPreviousSignIn() }
         return defaults.string(forKey: Self.sessionKey).flatMap(UUID.init(uuidString:)) != nil
     }
 
-    var account: Account? {
-        if let credential { return credential.account }
-        guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { return nil }
-        return try? legacyAccount(user)
-    }
+    var account: Account? { credential?.account }
 
     func restore() async throws -> Account? {
         if let account { return account }
         guard let client, hasSavedSignIn else { return nil }
-        if useLegacy {
-            do {
-                let user = try await GIDSignIn.sharedInstance.restorePreviousSignIn()
-                try Task.checkCancellation()
-                return try legacyAccount(user)
-            } catch let error as GIDSignInError where error.code == .hasNoAuthInKeychain {
-                return nil
-            }
-        }
         // Read the owner locally. A cold start can use the matching index
         // before any request to Google, including in airplane mode.
         let saved = try await Task.detached { try DriveCredential.read() }.value
-        guard let saved, saved.clientID == client.id,
+        guard let saved, saved.clientID == client.id, saved.account.permissionID != nil, !saved.refresh.isEmpty,
               saved.id.uuidString == defaults.string(forKey: Self.sessionKey) else {
             throw AccessError.reconnect
         }
@@ -104,7 +78,6 @@ final class GoogleAuth {
         let owner = Account(id: "drive:" + identity.permissionID, email: identity.email)
         let saved = DriveCredential(id: UUID(), account: owner, clientID: client.id, refresh: refresh)
         // Only replace the old account once Google has confirmed Drive access.
-        if useLegacy && GIDSignIn.sharedInstance.hasPreviousSignIn() { GIDSignIn.sharedInstance.signOut() }
         pendingRefresh?.cancel()
         pendingRefresh = nil
         credential = saved
@@ -142,15 +115,8 @@ final class GoogleAuth {
 
     private func accessToken(expectedAccountID: String) async throws -> String {
         try Task.checkCancellation()
-        guard let client, let owner = account, expectedAccountID == owner.id
+        guard let client, let saved = credential, saved.account.id == expectedAccountID
         else { throw AccessError.reconnect }
-        guard let saved = credential else {
-            guard useLegacy, let user = GIDSignIn.sharedInstance.currentUser else { throw AccessError.reconnect }
-            let refreshed = try await user.refreshTokensIfNeeded()
-            try Task.checkCancellation()
-            guard account?.id == owner.id, refreshed.userID == owner.id else { throw AccessError.reconnect }
-            return refreshed.accessToken.tokenString
-        }
         if let bearer, bearer.expires.timeIntervalSinceNow > 60 { return bearer.token }
 
         // A foreground sync and a Full Text request can overlap. Share the
@@ -183,23 +149,15 @@ final class GoogleAuth {
     }
 
     func signOut() throws {
-        if !useLegacy { try DriveCredential.delete() }
-        if useLegacy { GIDSignIn.sharedInstance.signOut() }
+        try DriveCredential.delete()
         pendingRefresh?.cancel()
         pendingRefresh = nil
         credential = nil
         bearer = nil
         warning = nil
+        imported = nil
+        defaults.removeObject(forKey: Self.overrideKey)
         defaults.set("disconnected", forKey: Self.sessionKey)
-    }
-
-    // Existing SDK users can continue using their saved grant. New sessions
-    // receive their callback exclusively through ASWebAuthenticationSession.
-    private func legacyAccount(_ user: GIDGoogleUser) throws -> Account {
-        guard let id = user.userID, !id.isEmpty,
-              user.grantedScopes?.contains("https://www.googleapis.com/auth/drive.metadata.readonly") == true
-        else { throw AccessError.reconnect }
-        return Account(id: id, email: user.profile?.email)
     }
 }
 
@@ -207,7 +165,7 @@ private enum AccessError: LocalizedError {
     case configuration, browser, reconnect, keychain
     var errorDescription: String? {
         switch self {
-        case .configuration: "Open Accounts to add the Google iOS client ID."
+        case .configuration: "Google sign-in is unavailable in this build."
         case .browser: "Open Keyline in the foreground and try Google sign-in again."
         case .reconnect: "Sign in to Google again and allow access to Drive file information."
         case .keychain: "Keychain is unavailable. Unlock the device and allow Keyline access, then try again."
@@ -272,14 +230,14 @@ private final class SignInBrowser: NSObject, ASWebAuthenticationPresentationCont
     }
 }
 
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && (os(macOS) || targetEnvironment(simulator))
 extension GoogleAuth {
     // An in-memory sign-in for the disposable simulator. Do not read or
     // write a Google credential in the simulator's Keychain.
     static func simulatedDrive(permissionID: String, transport: @escaping GoogleOAuth.Transport) -> GoogleAuth {
         let defaults = UserDefaults(suiteName: "org.pinney.keyline.drive-fixture")!
         let account = Account(id: "drive:" + permissionID, email: "fixture@example.invalid")
-        let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8), bundleID: "")
+        let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8))
         let id = UUID()
         defaults.setVolatileDomain([sessionKey: id.uuidString], forName: UserDefaults.argumentDomain)
         let auth = GoogleAuth(defaults: defaults) { GoogleOAuth(client: $0, transport: transport) }

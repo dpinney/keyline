@@ -4,11 +4,3 @@
 // DEVELOPMENT_TEAM = ABCDE12345
 // KEYLINE_GOOGLE_CLIENT_ID = your-client-id.apps.googleusercontent.com
 // KEYLINE_GOOGLE_URL_SCHEME = com.googleusercontent.apps.your-client-id
-
-// Google Sign-In on Mac requires Apple Development signing and its Keychain group.
-// KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS.entitlements
-
-// Optional, after enabling iCloud Key-value storage for this app ID:
-// KEYLINE_ICLOUD_LEARNING_ENABLED = YES
-// KEYLINE_IOS_ENTITLEMENTS = Configuration/Keyline.iOS-iCloud.entitlements
-// KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS-iCloud.entitlements

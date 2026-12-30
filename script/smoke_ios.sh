@@ -16,8 +16,8 @@ run_tests() {
     local phase="${2:-$config}" action=test
     local log="$work/$phase.log" result="$work/$phase.xcresult"
     local screens="$output/$profile/$phase"
-    local tests=(testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testSystemFilesPinAfterExport)
-    local options=(-onlyUsePackageVersionsFromResolvedFile)
+    local tests=(testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testAccountSetupAndRelaunch)
+    local options=()
     if [[ "$phase" == Planning ]]; then
         action=test-without-building
         tests=(testPlanningFromContactAndMail)
@@ -28,12 +28,12 @@ run_tests() {
         done
     else
         options+=("-skip-testing:KeylineUITests/KeylineUITests/testPlanningFromContactAndMail")
-        tests+=(testAccountSetupAndRelaunch testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testFileLaunchAndColdSearchLink)
+        tests+=(testDriveTitlesSurviveOfflineLaunch testFastmailArchiveAndNativePreview testCloudLauncherAndColdSearchLink)
     fi
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
         -parallel-testing-enabled NO -resultBundlePath "$result" \
-        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES "$action" \
+        "${options[@]}" CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES "$action" \
         2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-|Keyline reliability)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"
@@ -91,14 +91,29 @@ run_phone() (
     work=$(mktemp -d "$derived/Phone-$profile.XXXXXX")
     # Keep the ID in this subshell. Bash drops function locals before the
     # EXIT trap when a nested command fails.
-    udid=$(xcrun simctl create "Keyline-$profile-$config-$$" "$model" "$runtime")
+    if [[ -n "${KEYLINE_QUICK_PHONE:-}" ]]; then
+        # Quick Apple already booted a fresh phone alongside the Mac build.
+        # Accept only that workflow's named, disposable simulator.
+        [[ "${GITHUB_ACTIONS:-}" == true && "$requested" == large && "$profile" == large && "$config" == Debug ]]
+        udid="$KEYLINE_QUICK_PHONE"
+        xcrun simctl list devices -j | python3 -c '
+import json,sys
+devices = json.load(sys.stdin)["devices"]
+if not any(d["udid"] == sys.argv[1] and d["name"] == sys.argv[2] for group in devices.values() for d in group):
+    sys.exit("Unexpected quick check simulator")
+' "$udid" "Keyline-large-Debug-$GITHUB_RUN_ID"
+    else
+        udid=$(xcrun simctl create "Keyline-$profile-$config-$$" "$model" "$runtime")
+    fi
     cleanup() {
         xcrun simctl shutdown "$udid" || true
         xcrun simctl delete "$udid" || true
     }
-    trap cleanup EXIT
-    echo "Booting $profile $model on $runtime for $config"
-    xcrun simctl boot "$udid"
+    if [[ -z "${KEYLINE_QUICK_PHONE:-}" ]]; then
+        trap cleanup EXIT
+        echo "Booting $profile $model on $runtime for $config"
+        xcrun simctl boot "$udid"
+    fi
     if [[ "$profile" == compact ]]; then
         xcrun simctl bootstatus "$udid" -b >/dev/null
         xcrun simctl ui "$udid" appearance dark
@@ -122,7 +137,7 @@ run_phone() (
             xcrun simctl privacy "$udid" grant "$service" "$bundle"
         done
         run_tests "$config" Planning
-        if [[ "$(xcrun simctl pbpaste "$udid")" != "message://%3Csolar%40example.invalid%3E" ]]; then
+        if [[ "$(xcrun simctl pbpaste "$udid")" != "https://app.fastmail.com/mail/show/proofs" ]]; then
             echo "::error::The reminder did not preserve the synthetic email link"
             exit 1
         fi
@@ -135,7 +150,7 @@ run_phone() (
         | grep 'First focus' || true
     if [[ "$config" == Release ]]; then
         # Measure fresh processes without the XCTest runner as well. Keep the
-        # installed app and its saved pin. Only count PIDs from these launches.
+        # installed app with the same settings. Only count PIDs from these launches.
         bundle=$(plutil -extract CFBundleIdentifier raw "$derived/Build/Products/Release-iphonesimulator/Keyline.app/Info.plist")
         local pass launch pid pids=""
         for pass in 1 2 3 4 5 6 7; do
@@ -155,7 +170,7 @@ while read -r profile runtime model; do
         both|"$profile"|"$profile-debug") run_phone "$profile" "$runtime" "$model" Debug </dev/null ;;
     esac
     if [[ "$profile" == compact ]]; then
-        # Release starts without Debug's saved documents or grants.
+        # Release starts without Debug's accounts or permissions.
         case "$requested" in
             both|compact|compact-release) run_phone "$profile" "$runtime" "$model" Release </dev/null ;;
         esac

@@ -9,7 +9,7 @@ final class LauncherRankingTests: XCTestCase {
 
     func testMergingPreparedSourcesMatchesFreshIndexAndPreservesFirstCopy() {
         let drive = [row("a", "Zulu"), row("b", "Shared"), row("c", "Alpha")]
-        let files = [row("b", "Conflicting title", .files), row("d", "Álpha", .files), row("e", "Moon", .files)]
+        let files = [row("b", "Conflicting title", .calendar), row("d", "Álpha", .calendar), row("e", "Moon", .calendar)]
         let local = [row("a", "Another conflict"), row("f", "Next", .mail), row("f", "Duplicate")]
         let prepared = [SearchIndex(items: drive), SearchIndex(items: []), SearchIndex(items: files)]
         let merged = SearchIndex(items: local, reusing: prepared)
@@ -17,7 +17,7 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(merged.count, 6)
         for key in ["", "alpha", "shared", "zx", "a", "moon", "next", "conflict"] {
             XCTAssertEqual(merged.search(key), fresh.search(key), key)
-            XCTAssertEqual(merged.search(key, source: .files), fresh.search(key, source: .files), key)
+            XCTAssertEqual(merged.search(key, source: .calendar), fresh.search(key, source: .calendar), key)
         }
         XCTAssertEqual(SearchIndex(items: [], reusing: [merged]).search(""), fresh.search(""))
     }
@@ -27,7 +27,7 @@ final class LauncherRankingTests: XCTestCase {
             (0..<count).map { n in
                 row(n < 12 ? "shared:\(n)" : "unique:\(source):\(n)",
                     n < 12 ? "Source \(source) Report \(n)" : "Plan \(n % 11).pdf",
-                    source.isMultiple(of: 2) ? .files : .drive)
+                    source.isMultiple(of: 2) ? .calendar : .drive)
             }
         }
         let reusable = batches.dropLast().map { SearchIndex(items: $0) }
@@ -45,7 +45,7 @@ final class LauncherRankingTests: XCTestCase {
         let reports = (0..<700).map { row("report-\($0)", "Monthly Report March \($0)") }
         let renamed = row("favorite", "Quarterly totals")
         let scoped = row("drive", "Vacation budget")
-        let indexed = row("spotlight:added", "MR", .files)
+        let indexed = row("calendar:added", "MR", .calendar)
         let body = row("mail:late", "Electricity", .mail)
         let index = SearchIndex(items: [renamed, scoped], reusing: [SearchIndex(items: reports)])
         var usage = SearchUsage()
@@ -53,7 +53,7 @@ final class LauncherRankingTests: XCTestCase {
         usage.setPreferred(scoped, for: "mr", source: .drive)
         usage.recordOpen(reports[670], query: "march")
         for query in ["m", "mr", "M R", "m2", "mz", "rr", "march", "ec"] {
-            let sources: [SearchSource?] = [nil, .drive, .files, .mail]
+            let sources: [SearchSource?] = [nil, .drive, .calendar, .mail]
             for source in sources {
                 let expected = index.search(query, usage: usage, source: source, limit: 2_000, fullText: true,
                                             contentMatches: [body], indexedTitleMatches: [indexed, indexed])
@@ -76,7 +76,7 @@ final class LauncherRankingTests: XCTestCase {
         let selected = try XCTUnwrap(ranking.search("microgrid").dropFirst().first)
         XCTAssertEqual(selected, roadmap)
 
-        let late = (0..<31).map { row("spotlight:\($0)", "Microgrid.txt", .files) }
+        let late = (0..<31).map { row("calendar:\($0)", "Microgrid.txt", .calendar) }
         let normal = ranking.search("microgrid", indexedTitleMatches: late)
         XCTAssertEqual(normal.count, 32)
         XCTAssertFalse(normal.contains(selected))
@@ -97,7 +97,7 @@ final class LauncherRankingTests: XCTestCase {
         ranking.index = SearchIndex(items: others)
         XCTAssertEqual(ranking.search("report", retaining: selected.id), ranking.search("report"))
 
-        let external = row("spotlight:chosen", "Zinc Report", .files)
+        let external = row("calendar:chosen", "Zinc Report", .calendar)
         let files = [external]
         XCTAssertEqual(ranking.search("report", indexedTitleMatches: files, retaining: external.id).last, external)
         XCTAssertEqual(ranking.search("report", retaining: external.id), ranking.search("report"))
@@ -128,7 +128,7 @@ final class LauncherRankingTests: XCTestCase {
     func testShortKeyFallsBackToFuzzyAndBodyHitsWithoutDuplicateRows() {
         let projects = (0..<600).map { row("project-\($0)", "Project \($0)") }
         let fuzzy = row("fuzzy", "Input Zone")
-        let metadata = row("metadata", "Estimate", .files)
+        let metadata = row("metadata", "Estimate", .calendar)
         let index = SearchIndex(items: projects + [fuzzy])
         XCTAssertEqual(index.search("pz", contentMatches: [metadata]), [fuzzy])
         XCTAssertEqual(index.search("pz", fullText: true, contentMatches: [metadata, fuzzy, metadata]),
@@ -161,39 +161,20 @@ final class LauncherRankingTests: XCTestCase {
     func testHiddenProvidersAndDuplicatePagesLeaveRoomForAnotherTitle() throws {
         let unavailable = (0..<16).map { row("fastmail:\($0)", "Plan", .mail) }
         let pages = (0..<20).map { index in
-            SearchItem(id: "bookmark:\(index)", title: "Plan", detail: "",
-                       url: URL(string: "https://example.org/plan"), source: .bookmark, icon: "bookmark")
+            SearchItem(id: "drive:shared:\(index)", title: "Plan", detail: "",
+                       url: URL(string: "https://example.org/plan"), source: .drive, icon: "doc")
         }
         let file = row("drive:plan", "Project Plan")
         var ranking = LauncherRanking()
         ranking.index = SearchIndex(items: unavailable + pages + [file])
         for text in ["", "plan"] {
             let visible = ranking.search(text) { rows in
-                SafariBookmarkSource.uniquePages(in: rows.filter { $0.source != .mail })
+                rows.filter { $0.source != .mail }.uniqueWebDestinations()
             }
             XCTAssertEqual(visible, [pages[0], file])
         }
         // A provider becoming available again must not need a rebuilt index.
         XCTAssertTrue(ranking.search("plan").contains(unavailable[0]))
-    }
-
-    func testFileGrantAbbreviationsAndCountsRemainLocal() throws {
-        let folderFile = row("file:grant-uuid:private.pdf", "Private", .files)
-        let pinnedFile = row("pin:pin-uuid", "Pinned", .files)
-        let shared = row("drive:stable", "Drive")
-        var usage = SearchUsage()
-        usage.recordOpen(folderFile, query: "secret")
-        usage.recordOpen(pinnedFile, query: "attachment", source: .files)
-        usage.recordOpen(shared, query: "shared")
-        let local = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
-        XCTAssertEqual(local.preferredID(for: "attachment", source: .files), pinnedFile.id)
-        let sharedUsage = local.forCloudSync()
-        XCTAssertNil(sharedUsage.preferredID(for: "attachment", source: .files))
-        XCTAssertNil(sharedUsage.preferredID(for: "secret"))
-        XCTAssertEqual(sharedUsage.openCount(for: pinnedFile), 0)
-        XCTAssertEqual(sharedUsage.openCount(for: folderFile), 0)
-        XCTAssertEqual(sharedUsage.preferredID(for: "shared"), shared.id)
-        XCTAssertEqual(sharedUsage.openCount(for: shared), 1)
     }
 
     func testSymbolOnlyQueriesDoNotReturnUnrelatedFavorites() {
@@ -211,46 +192,21 @@ final class LauncherRankingTests: XCTestCase {
 
     func testGlobalShortcutsStayOutOfUnrelatedSources() {
         let identifiers: [(SearchSource, String)] = [
-            (.drive, "drive:a:b"), (.files, "file:g:report.txt"), (.files, "pin:doc"),
-            (.files, "spotlight:report"), (.apps, "app:com.apple.maps"), (.contacts, "contact:person"),
-            (.calendar, "calendar:series"), (.reminders, "reminder:server:task"), (.mail, "mail:message"),
-            (.safari, "safari:history"), (.bookmark, "bookmark:site"), (.sample, "example:strategy")
+            (.drive, "drive:a:b"), (.contacts, "contact:person"), (.calendar, "calendar:series"),
+            (.reminders, "reminder:server:task"), (.mail, "fastmail:account:message")
         ]
         for (scope, id) in identifiers {
             var usage = SearchUsage()
             usage.setPreferred(row(id, "Quarterly Plan", scope), for: "QP")
             XCTAssertNil(usage.preferredID(for: "qp", source: scope))
             XCTAssertEqual(usage.learnedID(for: "q p", source: scope, fullText: false), id)
-            let other: SearchSource = scope == .drive ? .apps : .drive
+            let other: SearchSource = scope == .drive ? .calendar : .drive
             XCTAssertNil(usage.learnedID(for: "qp", source: other, fullText: false))
             usage.forgetPreference(for: "qp", source: other, fullText: false)
             XCTAssertEqual(usage.preferredID(for: "qp"), id)
             usage.forgetPreference(for: "qp", source: scope, fullText: false)
             XCTAssertNil(usage.preferredID(for: "qp"))
         }
-    }
-
-    func testFilesAndDriveShareTitlesButKeepLocalAndRemoteActionsSeparate() throws {
-        var local = row("file:grant:local", "Cloud Document", .files)
-        local.desktopDrive = true
-        let remote = row("drive:owner:remote", local.title)
-        let ordinary = row("file:grant:other", local.title, .files)
-        let mail = row("mail:unrelated", local.title, .mail)
-        let filler = (0..<600).map { row("app:\($0)", "Cloud Document \($0)", .apps) }
-        let catalog = SearchIndex(items: filler + [local, remote, ordinary, mail])
-        for text in ["", "cloud", "cd"] {
-            XCTAssertEqual(Set(catalog.search(text, source: .files)), [local, remote, ordinary])
-            XCTAssertEqual(Set(catalog.search(text, source: .drive)), [local, remote])
-        }
-        var usage = SearchUsage()
-        usage.recordOpen(remote, query: "link")
-        usage.recordOpen(local, query: "local")
-        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
-        XCTAssertEqual(restored.learnedID(for: "link", source: .files, fullText: false), remote.id)
-        XCTAssertEqual(restored.learnedID(for: "local", source: .drive, fullText: false), local.id)
-        XCTAssertNil(restored.forCloudSync().preferredID(for: "local"))
-        XCTAssertEqual(catalog.search("local", usage: restored, source: .drive).first, local)
-        XCTAssertEqual(catalog.search("link", usage: restored, source: .files).first, remote)
     }
 
     func testForgetRemovesOnlyTheDisplayedPreferenceIncludingFallbacks() {
@@ -265,64 +221,4 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertNil(usage.learnedID(for: "qp", source: .drive, fullText: true))
     }
 
-    func testForgottenShortcutsStayForgottenAcrossImportsAndCanBeRelearned() throws {
-        let old = row("drive:old", "Original")
-        let new = row("drive:new", "Replacement")
-        let legacy = #"{"clock":1,"deviceID":"old-device","countsByItem":{"drive:old":{"old-device":3}},"preferences":{":qp":{"itemID":"drive:old","stamp":1,"deviceID":"old-device","explicit":true}}}"#
-        var first = try JSONDecoder().decode(SearchUsage.self, from: Data(legacy.utf8))
-        var second = SearchUsage()
-        second.merge(first)
-        first.forgetPreference(for: "qp", source: nil, fullText: false)
-        let deleted = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(first.forCloudSync()))
-        first.merge(second)
-        XCTAssertNil(first.preferredID(for: "qp"))
-        XCTAssertEqual(first.openCount(for: old), 3)
-        first.recordOpen(new, query: "qp")
-        first.merge(second)
-        first.merge(deleted)
-        second.merge(first.forCloudSync())
-        second.merge(deleted)
-        XCTAssertEqual(first.preferredID(for: "qp"), new.id)
-        XCTAssertEqual(first.openCount(for: new), 1)
-        XCTAssertTrue(first.hasSameRecords(as: second))
-        second.forgetPreference(for: "qp", source: nil, fullText: false)
-        first.merge(second.forCloudSync())
-        XCTAssertNil(first.preferredID(for: "qp"))
-    }
-
-    func testPrivateAndFullTextDeletionKeysDoNotSync() throws {
-        var usage = SearchUsage()
-        let document = row("drive:doc", "Report")
-        for id in ["pin:private", "file:private", "mail:private", "contact:private", "safari:private", "spotlight:private"] {
-            let query = "private" + id
-            usage.setPreferred(row(id, "Personal"), for: query)
-            usage.forgetPreference(for: query, source: nil, fullText: false)
-        }
-        usage.setPreferred(document, for: "confidential", fullText: true)
-        usage.forgetPreference(for: "confidential", source: nil, fullText: true)
-        let cloud = String(decoding: try JSONEncoder().encode(usage.forCloudSync()), as: UTF8.self)
-        XCTAssertFalse(cloud.contains("private"))
-        XCTAssertFalse(cloud.contains("confidential"))
-    }
-
-    #if os(macOS)
-    func testSpotlightIDsPreserveLearnedShortcutsAcrossUpgrade() {
-        let url = URL(fileURLWithPath: "/Users/example/Documents/Monthly Report.pdf", isDirectory: false)
-        XCTAssertEqual(SpotlightFileSearch.id(for: url), "spotlight:b273c2b8519a383d47cbe4caf99e6d00")
-    }
-
-    func testSpotlightInitialsAreAnchoredAndUseOnlyTheFilename() async {
-        await MainActor.run {
-            let predicate = SpotlightFileSearch.filenamePredicate(["mr"])
-            for name in ["Monthly Report.pdf", "Meeting-Record", "Model_Results.xlsx", "TeamRoster"] {
-                XCTAssertTrue(predicate.evaluate(with: [NSMetadataItemFSNameKey: name]), name)
-            }
-            XCTAssertFalse(predicate.evaluate(with: [NSMetadataItemFSNameKey: "Mirror",
-                                                      "kMDItemTextContent": "Monthly report"]))
-            let multiple = SpotlightFileSearch.filenamePredicate(["report", "2025"])
-            XCTAssertTrue(multiple.evaluate(with: [NSMetadataItemFSNameKey: "2025 Annual Report.pdf"]))
-            XCTAssertFalse(multiple.evaluate(with: [NSMetadataItemFSNameKey: "Annual Report.pdf"]))
-        }
-    }
-    #endif
 }

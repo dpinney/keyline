@@ -31,22 +31,22 @@ archive="$1"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 ditto -x -k "$archive" "$root/candidate"
 next="$(version "$root/candidate/Keyline.app")"
-baseline=0.11.0
+baseline=0.12.0
 old="$baseline"
 # Until the next version is chosen, only the disposable base's version
 # fields change. Exercise the published launcher and updater either way.
-if [[ "$next" == "$baseline" ]]; then old=0.10.2; fi
+if [[ "$next" == "$baseline" ]]; then old=0.11.0; fi
 previous="$RUNNER_TEMP/Keyline-$baseline.zip"
 scripts=script/mac
 if [[ -f "$previous" ]]; then
-    [[ "$(digest "$previous")" == 9e4b409adee8c6c2704705ab80a07df23cfb39cafb839c3bae2ad88fedc498dd ]] || fail "Wrong baseline."
+    [[ "$(digest "$previous")" == db8eb40356c57ebcf9259679cf0d7ff4b03c4fccdf9700b846a342d8d635949f ]] || fail "Wrong baseline."
     ditto -x -k "$previous" "$root/base"
     verify "$root/base/Keyline.app" org.pinney.keyline Keyline
     [[ "$(version "$root/base/Keyline.app")" == "$baseline" ]]
     scripts="$root/previous-sources"
     mkdir "$scripts"
     for name in Installation.swift Updater.swift GitHubRelease.swift; do
-        git show "fffdac2de2fcdfc543807bb6fb3db89676b1e859:script/mac/$name" > "$scripts/$name"
+        git show "fde3e486078b4315b7a75820e5a271b8d33c16cc:script/mac/$name" > "$scripts/$name"
     done
     echo "Rehearsing $old → $next with published $baseline launcher and updater code."
 else
@@ -126,7 +126,24 @@ cp "$payload" "$root/manual/update.zip"
 bash "$installer/Contents/Resources/sign.sh" install "$root/manual" \
     "$(plutil -extract KeylineSHA256 raw -o - "$installer/Contents/Info.plist")" \
     "$next" "$old" "$test_keychain" "$state" "$target"
-cmp "$root/manual/entitlements.plist" "$root/stage/entitlements.plist"
+# A 0.12 updater pins its installed policy for one more upgrade. A new
+# installer and all subsequent updates must have the reduced sandbox.
+python3 - "$root/stage/entitlements.plist" "$root/manual/entitlements.plist" "$resources/Keyline.entitlements" <<'POLICY'
+import plistlib, sys
+from pathlib import Path
+old, new, pinned = [plistlib.loads(Path(arg).read_bytes()) for arg in sys.argv[1:]]
+config = plistlib.loads(Path("Configuration/Keyline.macOS-Local.entitlements").read_bytes())
+if old != pinned or new != config:
+    sys.exit("The installer did not apply its pinned sandbox.")
+if any(old.get(key) != value for key, value in new.items()):
+    sys.exit("A new permission was requested during installation.")
+removed = set(old) - set(new)
+expected = {"com.apple.security.files.bookmarks.app-scope", "com.apple.security.files.user-selected.read-write",
+            "com.apple.security.temporary-exception.files.home-relative-path.read-only"}
+if removed and removed != expected:
+    sys.exit("Unexpected sandbox change.")
+print("Verified installer removes the old file and library entitlements.")
+POLICY
 cmp "$root/manual/signature" "$root/identity"
 cmp "$state/identity" "$root/identity"
 [[ "$(version "$root/manual/new/Keyline.app")" == "$next" && "$(version "$target")" == "$old" ]]

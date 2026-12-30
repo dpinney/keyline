@@ -312,7 +312,8 @@ final class DriveReliabilityTests: XCTestCase {
         {"accountID":"owner","updatedAt":0,"lastFullIndex":0,"cursor":"saved","coverageIsPartial":false,"files":{
             "root":{"id":"root","name":"Work","mimeType":"application/vnd.google-apps.folder"},
             "p":{"id":"p","name":"Old","mimeType":"application/vnd.google-apps.folder","parents":["root"]},
-            "a":{"id":"a","name":"Plan","mimeType":"application/pdf","resourceKey":"old","parents":["p"]}
+            "a":{"id":"a","name":"Plan","mimeType":"application/pdf","resourceKey":"old","parents":["p"]},
+            "link":{"id":"link","name":"Plan shortcut","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"a"}}
         }}
         """#
         let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(cached.utf8))
@@ -325,6 +326,8 @@ final class DriveReliabilityTests: XCTestCase {
         """#
         let sync = makeSync([.init("files", page), .init("files", page)])
         defer { DriveRefreshStub.verify(token) }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: snapshot.items)
         for fullText in [false, true] {
             let matches = try await sync.search("Plan", fullText: fullText, snapshot: snapshot,
                                                 expectedPermissionID: "owner", accessToken: token)
@@ -333,6 +336,21 @@ final class DriveReliabilityTests: XCTestCase {
             XCTAssertEqual(plan.detail, "PDF / Work / Plan folder")
             XCTAssertEqual(link.url, plan.url)
             XCTAssertEqual(link.url?.absoluteString, "https://drive.google.com/open?id=a&resourcekey=current")
+
+            // Test the visible row and action target as well as the Drive response.
+            // The filename stays the same while its parent and access key change.
+            for scope in [nil, .drive] as [SearchSource?] {
+                let before = ranking.search("Plan", source: scope, fullText: fullText)
+                XCTAssertEqual(before.first { $0.id == plan.id }?.detail, "PDF / Work / Old")
+                let rows = ranking.search("Plan", source: scope, fullText: fullText,
+                                          contentMatches: fullText ? matches.items : [],
+                                          indexedTitleMatches: fullText ? [] : matches.items, retaining: link.id)
+                XCTAssertEqual(rows.filter { $0.id == plan.id }, [plan])
+                XCTAssertEqual(rows.filter { $0.id == link.id }, [link])
+                let selection = try XCTUnwrap(rows.first { $0.id == link.id })
+                XCTAssertEqual(ActionInput(selection).link, plan.url)
+                XCTAssertEqual(ranking.search("Plan", source: scope, fullText: fullText), before)
+            }
         }
         XCTAssertEqual(snapshot.items.first { $0.title == "Plan" }?.detail, "PDF / Work / Old")
     }

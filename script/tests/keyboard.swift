@@ -112,7 +112,7 @@ struct KeyboardTest {
 
         // Force the cutoff between Down and the next key, without timing a background task.
         let late = (0..<31).map {
-            SearchItem(id: "spotlight:\($0)", title: "Microgrid.txt", detail: "", url: nil, source: .files, icon: "doc")
+            SearchItem(id: "drive:late:\($0)", title: "Microgrid.txt", detail: "", url: nil, source: .drive, icon: "doc")
         }
         let baseline = ranking.search(query, indexedTitleMatches: late)
         precondition(baseline.count == 32 && !baseline.contains(roadmap), "Fixture must push the roadmap out")

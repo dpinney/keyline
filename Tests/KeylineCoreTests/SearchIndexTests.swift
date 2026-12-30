@@ -46,8 +46,8 @@ final class SearchIndexTests: XCTestCase {
 
     func testInitialsSurviveLargeSourceMergesAndMatchAnUnboundedScan() {
         let person = item("  Éva–Björk   Chen  ", source: .contacts)
-        let report = item("energyBudgetChanges.pdf", source: .files)
-        let symbols = item(" ✨ — ", source: .bookmark)
+        let report = item("energyBudgetChanges.pdf", source: .drive)
+        let symbols = item(" ✨ — ", source: .calendar)
         let provider = SearchIndex(items: [person, report, symbols])
         let other = (0..<600).map { item("Electric Bike Catalog \($0)") }
         let merged = SearchIndex(items: other, reusing: [provider])
@@ -62,20 +62,20 @@ final class SearchIndexTests: XCTestCase {
 
     func testOneLetterRanksMatchFullScanWithScopesAndLearnedChoices() {
         let exact = item("P")
-        let file = item("P.pdf", source: .files)
+        let file = item("P.pdf", source: .drive)
         let starred = item("Field Plan")
-        let preferred = item("Unrelated", source: .files)
+        let preferred = item("Unrelated", source: .calendar)
         var rows = [exact, file, starred, preferred]
         for i in 0..<900 {
             let title = i.isMultiple(of: 2) ? "Plan \(i).pdf" : "Résumé photo \(i)"
-            rows.append(item(title, source: i.isMultiple(of: 3) ? .files : .drive))
+            rows.append(item(title, source: i.isMultiple(of: 3) ? .calendar : .drive))
         }
         let index = SearchIndex(items: rows)
         var usage = SearchUsage()
         usage.setFavorite(true, for: starred)
         usage.recordOpen(rows[899], query: "ph")
-        usage.setPreferred(preferred, for: "p", source: .files)
-        for scope in [nil, .drive, .files] as [SearchSource?] {
+        usage.setPreferred(preferred, for: "p", source: .calendar)
+        for scope in [nil, .drive, .calendar] as [SearchSource?] {
             for query in ["p", "P", "é", "r", "1", "7", "m"] {
                 let all = index.search(query, usage: usage, source: scope, limit: rows.count)
                 for limit in [1, 7, 32] {
@@ -85,7 +85,7 @@ final class SearchIndexTests: XCTestCase {
             }
         }
         XCTAssertEqual(index.search("P", usage: usage, limit: 3), [exact, file, starred])
-        XCTAssertEqual(index.search("p", usage: usage, source: .files, limit: 1), [preferred])
+        XCTAssertEqual(index.search("p", usage: usage, source: .calendar, limit: 1), [preferred])
     }
 
     func testLiteralFilterPreservesUnicodeAndExternalMatches() {
@@ -100,9 +100,9 @@ final class SearchIndexTests: XCTestCase {
     }
 
     func testFileNameWithoutExtensionBeatsPopularPrefixesButRespectsExplicitLearning() {
-        let file = item("Café Plan.PDF", source: .files)
+        let file = item("Café Plan.PDF", source: .drive)
         let drive = item("CafePlan.docx")
-        let favorite = item("Cafe Plan revisions", source: .bookmark)
+        let favorite = item("Cafe Plan revisions", source: .calendar)
         let exact = item("Cafe Plan", source: .calendar)
         let rows = [favorite, file, drive, exact]
         let index = SearchIndex(items: rows)
@@ -110,7 +110,7 @@ final class SearchIndexTests: XCTestCase {
         usage.setFavorite(true, for: favorite)
         for _ in 0..<4 { usage.recordOpen(favorite, query: "revisions") }
         XCTAssertEqual(index.search("cafe plan", usage: usage), [exact, drive, file, favorite])
-        XCTAssertEqual(index.search("cafe plan", usage: usage, source: .files), [drive, file])
+        XCTAssertEqual(index.search("cafe plan", usage: usage, source: .drive), [drive, file])
         XCTAssertEqual(index.search("CafePlan.pdf", usage: usage).first, file)
         usage.setPreferred(favorite, for: "cafe plan")
         XCTAssertEqual(index.search("cafe plan", usage: usage).first, favorite)
@@ -118,9 +118,9 @@ final class SearchIndexTests: XCTestCase {
 
     func testNumericSuffixesFoldersAndNonFilesStayOrdinaryPrefixes() {
         let popular = item("Demo Notes")
-        let folder = SearchItem(id: "folder", title: "Demo.dir", detail: "", url: nil, source: .files, icon: "folder")
+        let folder = SearchItem(id: "folder", title: "Demo.dir", detail: "", url: nil, source: .drive, icon: "folder")
         let ordinary = [item("Demo.2026"), item("Demo.pdf", source: .mail), folder, item("Demo.longextension")]
-        let song = item("Demo.mp3", source: .files)
+        let song = item("Demo.mp3", source: .drive)
         var usage = SearchUsage()
         usage.setFavorite(true, for: popular)
         let index = SearchIndex(items: ordinary + [popular, song])
@@ -145,8 +145,8 @@ final class SearchIndexTests: XCTestCase {
     }
 
     func testFirstOpenStaysStableAfterRenameAndASecondaryOpen() throws {
-        let first = item("Draft Plan", id: "stable-id")
-        let second = item("Deployment Plan")
+        let first = item("Draft Plan", id: "drive:stable-id")
+        let second = item("Deployment Plan", id: "drive:other")
         var usage = SearchUsage()
         usage.recordOpen(first, query: "dp")
         usage.recordOpen(second, query: "dp")
@@ -218,27 +218,9 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(index.search("", fullText: true, contentMatches: contentMatches), [indexed, titleMatch])
     }
 
-    func testSpotlightFilenameMatchesAreAvailableInTitleModeAndLearnedPathsStayLocal() throws {
-        let url = URL(fileURLWithPath: "/Users/example/Documents/2025 Report.pdf")
-        let match = SearchItem(id: "spotlight:test", title: "2025 Report.pdf", detail: "Documents", url: url,
-                               source: .files, icon: "doc")
-        let index = SearchIndex(items: [])
-        XCTAssertEqual(index.search("report 2025", indexedTitleMatches: [match]), [match])
-        XCTAssertTrue(index.search("report 2025", source: .drive, indexedTitleMatches: [match]).isEmpty)
-        XCTAssertTrue(index.search("report 2025", contentMatches: [match]).isEmpty)
-
-        var usage = SearchUsage()
-        usage.setPreferred(match, for: "annual", source: .files)
-        let restored = try JSONDecoder().decode(SearchUsage.self, from: JSONEncoder().encode(usage))
-        XCTAssertEqual(restored.spotlightURL(for: match.id), url)
-        XCTAssertEqual(index.search("annual", usage: restored, source: .files, indexedTitleMatches: [match]), [match])
-        XCTAssertNil(restored.forCloudSync().spotlightURL(for: match.id))
-        XCTAssertNil(restored.forCloudSync().preferredID(for: "annual", source: .files))
-    }
-
     func testFullTextLearningIsSeparateAndRemainsOnDevice() throws {
-        let titleMatch = item("Draft Plan")
-        let contentMatch = item("Annual Report")
+        let titleMatch = item("Draft Plan", id: "drive:plan")
+        let contentMatch = item("Annual Report", id: "drive:report")
         let index = SearchIndex(items: [titleMatch])
         var usage = SearchUsage()
         usage.recordOpen(titleMatch, query: "dp")
@@ -253,37 +235,10 @@ final class SearchIndexTests: XCTestCase {
                        contentMatch)
         XCTAssertEqual(index.search("dp", usage: usage).first, titleMatch)
         XCTAssertTrue(index.search("inverter controls", usage: usage, contentMatches: [contentMatch]).isEmpty)
-
-        let portable = usage.forCloudSync()
-        XCTAssertEqual(portable.preferredID(for: "dp", fullText: true), titleMatch.id)
-        XCTAssertNil(portable.preferredID(for: "inverter controls", fullText: true))
-    }
-
-    func testCloudLearningKeepsPrivateSourceQueriesOnTheDevice() {
-        let person = item("Jane", id: "contact:jane", source: .contacts)
-        let message = item("Invoice", id: "mail:account:17", source: .mail)
-        let visit = item("Portal", id: "safari:private-page", source: .safari)
-        let document = item("Quarterly Plan")
-        var usage = SearchUsage()
-        usage.recordOpen(message, query: "private invoice", source: .mail)
-        usage.setPreferred(visit, for: "internal portal")
-        usage.recordOpen(person, query: "jane@example.com")
-        usage.setPreferred(person, for: "jane", source: .contacts)
-        usage.recordOpen(document, query: "qp")
-        let portable = usage.forCloudSync()
-
-        XCTAssertEqual(usage.preferredID(for: "jane@example.com"), person.id)
-        XCTAssertNil(portable.preferredID(for: "jane@example.com"))
-        XCTAssertNil(portable.preferredID(for: "jane", source: .contacts))
-        XCTAssertEqual(portable.openCount(for: person), 0)
-        XCTAssertNil(portable.preferredID(for: "private invoice", source: .mail))
-        XCTAssertNil(portable.preferredID(for: "internal portal"))
-        XCTAssertEqual(portable.openCount(for: message), 0)
-        XCTAssertEqual(portable.preferredID(for: "qp"), document.id)
     }
 
     func testLargeFolderFilterOrdersAllMatchesLikeTheBoundedSearch() {
-        let files = (0..<200).map { item("Project \($0)", source: .files) }
+        let files = (0..<200).map { item("Project \($0)", source: .drive) }
         let index = SearchIndex(items: files)
         var usage = SearchUsage()
         usage.setPreferred(files[173], for: "proj")
@@ -294,29 +249,4 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(Array(wholeFolder.prefix(32)), index.search("proj", usage: usage))
     }
 
-    func testMergedCountsAndPreferencesAreIdempotentAndConverge() throws {
-        let one = item("Project Outline")
-        let two = item("Project Operations")
-        var laptop = SearchUsage()
-        var phone = SearchUsage()
-        laptop.recordOpen(one, query: "po")
-        phone.recordOpen(one, query: "po")
-        phone.recordOpen(two, query: "po")
-        phone.setPreferred(two, for: "po")
-
-        let exported = try JSONEncoder().encode(phone)
-        let backup = try JSONDecoder().decode(SearchUsage.self, from: exported)
-        laptop.merge(backup)
-        laptop.merge(backup)
-        XCTAssertEqual(laptop.openCount(for: one), 2)
-        XCTAssertEqual(laptop.openCount(for: two), 1)
-        XCTAssertEqual(laptop.preferredID(for: "po"), two.id)
-
-        laptop.recordOpen(one, query: "project outline")
-        laptop.setPreferred(one, for: "po")
-        phone.merge(laptop)
-        XCTAssertTrue(laptop.hasSameRecords(as: phone))
-        XCTAssertEqual(phone.openCount(for: one), 3)
-        XCTAssertEqual(phone.preferredID(for: "po"), one.id)
-    }
 }
