@@ -155,7 +155,7 @@ final class LauncherModel: ObservableObject {
     }
     var showingOnlineDriveResults: Bool {
         isGlobalSearch && (source == .drive || source == nil) && !lookupMatches.isEmpty &&
-            results.contains { $0.source == .drive && ranking.index.item(withID: $0.id)?.title != $0.title }
+            results.contains { $0.source == .drive && ranking.index.item(withID: $0.id) != $0 }
     }
     var driveMessage: String? {
         switch driveNotice {

@@ -20,7 +20,7 @@ Sign-ins made with Keyline 0.6.1 or newer use the system browser and Keychain. I
 
 ### Find something right away
 
-- **All** starts with the titles already available on the device. Select **Google Drive** or **Fastmail** to check online from two characters, even if the first refresh hasn’t finished or you already have a result. **More from Fastmail** fetches another page of older matches.
+- **All** starts with the titles already available on the device. Select **Google Drive** or **Fastmail** to check online from two characters, even if the first refresh hasn’t finished or you already have a result. If there are no saved matches, use the online search button below the search field. **More from Fastmail** fetches another page of older matches.
 - To automate those checks, switch on **Search online from All** for each account you choose. This sends title queries to that service after a short pause. Opening a search link keeps the incoming query on the device.
 - Switch **Titles** to **Full Text** for text indexed by Google or Fastmail and additional record details. In All, this explicitly searches connected services. Use **⇧⌘F** on Mac to switch back.
 - Keyline saves a title index for Drive and encrypts up to 1,000 recent Fastmail headers. Credentials stay in Keychain. Disconnecting removes that service’s saved index from Keyline on this device. Your account and its contents stay intact.

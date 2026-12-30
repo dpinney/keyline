@@ -468,6 +468,7 @@ struct SearchIndex: Sendable {
         let indexedTitleIDs = Set(indexedTitleMatches.map(\.id))
         var seen = Set<String>()
         var replaced = Set<Int>()
+        var refreshed: [Int: SearchItem] = [:]
         let provided = fullText ? indexedTitleMatches + contentMatches : indexedTitleMatches
         var archiveOrder: [String: Int] = [:]
         let additional = provided.compactMap { item -> Entry? in
@@ -476,11 +477,14 @@ struct SearchIndex: Sendable {
                 archiveOrder[item.id] = provided.count - archiveOrder.count
             }
             if let offset = offsetsByID[item.id] {
-                // A cloud rename can arrive ahead of the changes feed. Score
-                // and open the current title, without mutating the saved index.
                 let cached = entries[offset].item
-                guard item.source == .drive, cached.source == .drive,
-                      item.title != cached.title else { return nil }
+                guard item.source == .drive, cached.source == .drive else { return nil }
+                // A move or access-key change can arrive ahead of the changes
+                // feed. Keep the title score but show and open the live row.
+                if item.title == cached.title {
+                    refreshed[offset] = item
+                    return nil
+                }
                 replaced.insert(offset)
             }
             return Entry(item)
@@ -630,7 +634,10 @@ struct SearchIndex: Sendable {
         for index in additional.indices { consider(additional[index], at: entries.count + index) }
         if limit > 128 { results.sort { $0.precedes($1) } }
         return results.prefix(limit).map { result in
-            result.index < entries.count ? entries[result.index].item : additional[result.index - entries.count].item
+            if result.index < entries.count {
+                return refreshed[result.index] ?? entries[result.index].item
+            }
+            return additional[result.index - entries.count].item
         }
     }
 
