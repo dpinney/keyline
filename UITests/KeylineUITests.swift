@@ -103,10 +103,10 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(token.waitForExistence(timeout: 8), app.debugDescription)
         let connect = app.buttons["Connect Fastmail"]
         XCTAssertFalse(connect.isEnabled)
+        capture("Keyline-iPhone-Fastmail-Setup")
         token.tap()
         token.typeText("placeholder")
         XCTAssertTrue(connect.isEnabled)
-        capture("Keyline-iPhone-Fastmail-Setup")
         tapButton("Done", in: app)
         XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 8))
         app.textFields.firstMatch.typeText("atlas")
@@ -179,6 +179,8 @@ final class KeylineUITests: XCTestCase {
         field.typeText("compass")
         let manual = app.buttons["Search Google Drive online"]
         XCTAssertTrue(manual.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Drive titles aren’t ready yet"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(manual.isHittable)
         XCTAssertFalse(remote.exists)
         capture("Keyline-iPhone-Drive-Manual")
         manual.tap()
@@ -449,9 +451,10 @@ final class KeylineUITests: XCTestCase {
         // Only the saved URL contains this domain. The title and notes do not.
         app.buttons["Full Text"].tap()
         app.buttons["Clear search"].tap()
-        field.typeText("example.invalid")
+        field.typeText("app.fastmail.com")
         XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Full Text"].tap()
+        XCTAssertTrue(app.buttons["Review solar proofs"].waitForNonExistence(timeout: 8), app.debugDescription)
         app.buttons["Clear search"].tap()
         field.typeText("alpine wren")
         XCTAssertTrue(meeting.waitForExistence(timeout: 15), app.debugDescription)

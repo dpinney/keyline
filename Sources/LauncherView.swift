@@ -777,7 +777,15 @@ struct LauncherView: View {
     @ViewBuilder
     private var onlineSearchOptions: some View {
         let manual = model.manualOnlineSources
-        if !manual.isEmpty {
+        if model.results.isEmpty {
+            ForEach(SearchSource.allCases.filter { manual.contains($0) }, id: \.self) { source in
+                Button("Search \(source.title) online", systemImage: source.icon) { selectSource(source) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 12)
+            }
+        } else if !manual.isEmpty {
             let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout(spacing: 16))
             layout {
@@ -886,11 +894,16 @@ struct LauncherView: View {
             retryDrive
         } else if let issue = model.lookupStatus ?? mailIssue {
             emptyNote(issue)
+        } else if model.manualOnlineSources.contains(.drive), model.driveCount == 0,
+                  model.driveMessage != nil, !model.canReconnectDrive {
+            emptyNote("Drive titles aren’t ready yet")
         } else if includesDrive, let notice = model.driveMessage {
             emptyNote(notice)
             Button("Check Google Drive") { settings(.drive) }
         } else if model.showingHome {
             emptyNote("Search by title or initials", detail: "Favorites and recent results will appear here.")
+        } else if !model.manualOnlineSources.isEmpty {
+            emptyNote("No saved matches")
         } else if model.hasQuery {
             emptyNote("No matches", detail: model.searchesFullText ? nil : "Try a shorter name or turn on Full Text.")
         } else if let source = model.source {
