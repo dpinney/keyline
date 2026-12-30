@@ -137,6 +137,24 @@ def prepare_mac_access(app, team, directory):
 
 def upload(archive, *, mac=False):
     require_dispatch(mac)
+    _export(archive, mac=mac, internal=True)
+
+
+def upload_ios_candidate(archive):
+    """An upload is not a submission. This path cannot publish an app."""
+    if (os.environ.get("GITHUB_REPOSITORY") != "dpinney/keyline"
+            or os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or os.environ.get("GITHUB_WORKFLOW") != "Keyline iOS review candidate"
+            or os.environ.get("VERIFIED_MANUAL_RELEASE") != "true"):
+        raise SystemExit("Only the main review workflow can export an iOS candidate.")
+    check_archive(archive)
+    info = plistlib.loads((archive / "Products/Applications/Keyline.app/Info.plist").read_bytes())
+    if info["CFBundleShortVersionString"] != "1.0":
+        raise SystemExit("Expected the initial 1.0 release.")
+    _export(archive, mac=False, internal=False)
+
+
+def _export(archive, *, mac, internal):
     team = required("APPLE_TEAM_ID", r"[A-Z0-9]{10}")
     key_id = required("ASC_KEY_ID", r"[A-Z0-9]{10}")
     issuer = required("ASC_ISSUER_ID", r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -159,7 +177,7 @@ def upload(archive, *, mac=False):
             "destination": "upload",
             "signingStyle": "automatic",
             "teamID": team,
-            "testFlightInternalTestingOnly": True,
+            "testFlightInternalTestingOnly": internal,
             "manageAppVersionAndBuildNumber": True,
             "uploadSymbols": True,
         }))

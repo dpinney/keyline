@@ -1,0 +1,94 @@
+name: Keyline iOS review candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload iOS 1.0 to App Store Connect without submitting or releasing"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ios-candidate.yml', 'script/store_screenshots.py']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyline-ios-review
+  cancel-in-progress: false
+
+jobs:
+  manual:
+    if: github.repository == 'dpinney/keyline' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: testflight
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B -m unittest discover -s script/tests
+          /usr/bin/python3 -B script/store_preflight.py --test
+      - name: Require a verified manual iOS draft
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_preflight.py --inspect
+
+  screenshots:
+    needs: manual
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 -B script/store_screenshots.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: Keyline-Store-Screenshots
+          path: ${{ runner.temp }}/store-images/*.jpg
+          if-no-files-found: error
+          retention-days: 14
+
+  archive:
+    needs: manual
+    runs-on: xcode-27
+    timeout-minutes: 25
+    environment: testflight
+    env:
+      KEYLINE_GOOGLE_CLIENT_ID: ${{ vars.KEYLINE_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: bash script/configure_google.sh
+      - name: Build and verify the store candidate with the draft's version number
+        run: |
+          archive="$RUNNER_TEMP/Keyline.xcarchive"
+          xcodebuild -version
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" \
+            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+            MARKETING_VERSION=1.0 archive
+          python3 -B script/testflight.py "$archive"
+          bash script/configure_google.sh --verify "$archive/Products/Applications/Keyline.app/Info.plist"
+      - name: Sign and upload to App Store Connect without submitting
+        if: inputs.upload || (github.event_name == 'push' && github.event.before == 'e0e5757902a71016149b3a0f1a978b07a8b5ccf0')
+        env:
+          VERIFIED_MANUAL_RELEASE: ${{ needs.manual.result == 'success' }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          PYTHONPATH=script python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+          from testflight import upload_ios_candidate
+          upload_ios_candidate(Path(os.environ["RUNNER_TEMP"]) / "Keyline.xcarchive")
+          PY
