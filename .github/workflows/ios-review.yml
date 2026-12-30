@@ -33,7 +33,7 @@ jobs:
         run: /usr/bin/python3 -B script/store_preflight.py --test
       - name: Check the iOS draft and verify the manual release setting
         env:
-          LOCK_IOS_DRAFT: ${{ inputs.manual_release || (github.event_name == 'push' && github.event.before == '66362050f7141d4cf99f6d69e83548257ec3d632') }}
+          LOCK_IOS_DRAFT: ${{ inputs.manual_release || (github.event_name == 'push' && github.event.before == '481f90d38c23cd2f3bd9679ffc567beb55caa5db') }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
