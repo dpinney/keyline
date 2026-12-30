@@ -51,7 +51,7 @@ def api(path, *, query=None, method="GET", record=None, optional=False, missing=
         body = json.loads(raw) if raw.strip().startswith(b"{") else {}
         if response.status not in (200, 201):
             print(method, path.split("/")[2], "HTTP", response.status)
-            for error in body.get("errors", []):
+            for error in body.get("errors", [])[:3]:
                 print(safe(error.get("code")), safe(error.get("source", {}).get("pointer", "").split("/")[-1]))
             if (missing and response.status == 404 and len(body.get("errors", [])) == 1
                     and body["errors"][0].get("code") == "NOT_FOUND"):

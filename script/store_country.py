@@ -30,13 +30,20 @@ def setup():
     if not current():
         raise SystemExit("Verify the free price first.")
     if not api(APP + "/appAvailabilityV2", missing=True).get("data"):
-        local = ref("territoryAvailabilities", "${USA}")
+        # Apple requires an explicit decision for every storefront, even disabled ones.
+        countries = api("/v1/territories", query={"limit": "200"})
+        codes = {country["id"] for country in countries["data"]}
+        if "USA" not in codes or countries.get("links", {}).get("next") or len(codes) < 175:
+            raise SystemExit("Incomplete storefront list. No change.")
+        locals_ = {code: ref("territoryAvailabilities", "${" + code + "}") for code in sorted(codes)}
         app = ref("apps", APP.split("/")[-1])
         record = {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": False},
-                  "relationships": {"app": {"data": app}, "territoryAvailabilities": {"data": [local]}}}
-        territory = dict(local, attributes={"available": True},
-                         relationships={"territory": {"data": ref("territories", "USA")}})
-        api("/v2/appAvailabilities", method="POST", record=record, included=[territory])
+                  "relationships": {"app": {"data": app}, "territoryAvailabilities": {"data": list(locals_.values())}}}
+        territories = [dict(local, attributes={"available": code == "USA"},
+                            relationships={"territory": {"data": ref("territories", code)}})
+                       for code, local in locals_.items()]
+        print("Submitting one enabled draft storefront and", len(codes) - 1, "disabled.")
+        api("/v2/appAvailabilities", method="POST", record=record, included=territories)
     verify()
 
 

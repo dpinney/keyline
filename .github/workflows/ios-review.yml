@@ -89,14 +89,14 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_price.py
       - name: Limit the held draft to the US without preorders
-        if: ${{ inputs.setup_us || (github.event_name == 'push' && github.event.before == 'b322216dc6f7a17c0497bb72fe4b42c4bfb8d3f1') }}
+        if: ${{ inputs.setup_us || (github.event_name == 'push' && github.event.before == '0627bce4a74da41093362d9ee83c658208429444') }}
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_country.py
       - name: Verify and attach the single eligible iOS 1.0 build
-        if: ${{ !cancelled() && steps.hold.outcome == 'success' && (inputs.attach_build || (github.event_name == 'push' && github.event.before == 'b322216dc6f7a17c0497bb72fe4b42c4bfb8d3f1')) }}
+        if: ${{ !cancelled() && steps.hold.outcome == 'success' && (inputs.attach_build || (github.event_name == 'push' && github.event.before == '0627bce4a74da41093362d9ee83c658208429444')) }}
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
