@@ -94,50 +94,18 @@ jobs:
                   try FixtureOnly.set("North")
                   FixtureOnly.driver("install")
                   try? await Task.sleep(for: .milliseconds(800))
-                  let apps = URL(fileURLWithPath: "/Applications", isDirectory: true)
-                  if let files = try? FileManager.default.contentsOfDirectory(atPath: apps.path) {
-                      FixtureOnly.emit("Observation Applications readable \(files.count)")
-                  } else { FixtureOnly.emit("Observation cannot list applications") }
-                  for key in ["APP_DIRECT","APP_NESTED"] {
-                      let guarded = URL(fileURLWithPath: ProcessInfo.processInfo.environment[key]!, isDirectory: true)
-                      let isBundle = Bundle(url: guarded)?.bundleIdentifier != nil
-                      let canRead = FileManager.default.isReadableFile(atPath: guarded.appendingPathComponent("Contents/Info.plist").path)
-                      FixtureOnly.emit("Observation \(key) valid=\(isBundle) plist=\(canRead)")
-                  }
                   let current = URL(fileURLWithPath: ProcessInfo.processInfo.environment["APP_NESTED"]!).deletingLastPathComponent()
-                  do {
-                      let kids = try FileManager.default.contentsOfDirectory(at: current, includingPropertiesForKeys: nil)
-                      FixtureOnly.emit("Observation children count \(kids.count), package \(String(describing:try? current.resourceValues(forKeys: [.isPackageKey]).isPackage))")
-                  } catch { FixtureOnly.emit("Observation cannot list nested folder \(error.localizedDescription)") }
-                  for root in [apps, URL(fileURLWithPath: "/System/Applications", isDirectory: true)] {
-                      for strategy in 0...4 {
-                          let options: FileManager.DirectoryEnumerationOptions = strategy == 2 ? [.skipsHiddenFiles] : [.skipsHiddenFiles, .skipsPackageDescendants]
-                          var nestedCount = 0, rootCount = 0
-                          var sawParent = false, sawChild = false
-                          let logError: (URL,Error) -> Bool = { url, e in
-                              FixtureOnly.emit("Observation enumeration error at \(url.lastPathComponent) code \((e as NSError).code)")
-                              return true
-                          }
-                          let fm = FileManager.default
-                          if let stream = fm.enumerator(at: root, includingPropertiesForKeys: strategy == 4 ? nil : [.localizedNameKey],
-                                  options: options, errorHandler: strategy == 0 ? nil : logError) {
-                              while let url = stream.nextObject() as? URL {
-                                  if url.lastPathComponent == current.lastPathComponent { sawParent = true }
-                                  if stream.level >= 4 { stream.skipDescendants() }
-                                  guard url.pathExtension.lowercased() == "app" else { continue }
-                                  if strategy != 3 { stream.skipDescendants() }
-                                  if url.lastPathComponent == "Nested Shuttle.app" { sawChild = true }
-                                  if stream.level == 1 { rootCount += 1 } else { nestedCount += 1 }
-                              }
-                          }
-                          FixtureOnly.emit("Enumeration \(root.path) v\(strategy) top=\(rootCount) sub=\(nestedCount) parent=\(sawParent) child=\(sawChild)")
-                      }
+                  for stage in ["standard","private","restored"] {
+                      if stage != "standard" { FixtureOnly.driver(stage) }
+                      try? await Task.sleep(for: .milliseconds(410))
+                      let matches = await ApplicationSource.items(platformExtras: true)
+                      let top = matches.filter { $0.title == "Pluvial Shuttle" }.count
+                      let inner = matches.filter { $0.title == "Nested Shuttle" }.count
+                      let listing = (try? FileManager.default.contentsOfDirectory(atPath: current.path))?.count ?? -1
+                      FixtureOnly.emit("Observation \(stage) top=\(top), nested=\(inner), readable child count=\(listing)")
+                      guard top == 1, stage == "private" || inner == 1 else { exit(39) }
                   }
-                  let scanned = await ApplicationSource.items(platformExtras: true)
-                  let directMatches = scanned.filter { $0.title == "Pluvial Shuttle" }
-                  let nestedMatches = scanned.filter { $0.title == "Nested Shuttle" }
-                  FixtureOnly.emit("Observation total=\(scanned.count) direct=\(directMatches.count) nested=\(nestedMatches.count)")
-                  let enabledProbe = !directMatches.isEmpty
+                  let enabledProbe = true
                   await model.setLiveSafariBookmarks(true)
                   await model.setLiveSafariHistory(true)
                   await model.refreshShortcuts(force: true)
@@ -203,7 +171,8 @@ jobs:
                         model.liveFilters.isEmpty, model.bookmarkCount == 0, model.safariCount == 0 else { exit(30) }
                   await model.setPlatformExtras(true)
                   await expect("Return", app: false, code: 31)
-                  guard enabledProbe else { exit(32) }
+                  let after = await ApplicationSource.items(platformExtras: true)
+                  guard !after.contains(where: { $0.title=="Nested Shuttle" || $0.title=="Pluvial Shuttle" }) else { exit(40) }
                   FixtureOnly.emit("Live add, rename, filter, remove, read failure, recovery and opt-out passed.")
               } catch { exit(18) }
               exit(0)
@@ -252,12 +221,14 @@ jobs:
                           other.rename(nested)
                           for leaf in (bundle,nested):
                               subprocess.run(['codesign','--force','--sign','-',str(leaf)],check=True,stdout=subprocess.DEVNULL)
+                      elif text in ('private','restored'):
+                          Path(work).chmod(0o700 if text=='private' else 0o755)
                       elif text=='uninstall':
                           bundle.rename(off)
                           nested.rename(other)
                       elif text.endswith('opt-out passed.'): passed=True
                       else: continue
-                      if text in ('install','uninstall'):
+                      if text in ('install','uninstall','private','restored'):
                           process.stdin.write(b'1')
                           process.stdin.flush()
                   print('Exit',process.wait(timeout=10))
