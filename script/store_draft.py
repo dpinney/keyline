@@ -1,4 +1,4 @@
-"""Fill empty fields on the unreleased iOS 1.0 draft. Never submit or release."""
+"""Fill empty fields on the unreleased iOS 1.0 draft. No release operations."""
 import http.client
 import json
 import os
@@ -33,8 +33,9 @@ def api(path, *, query=None, method="GET", record=None, optional=False, missing=
             ("PATCH", "appStoreVersions"), ("PATCH", "appStoreVersionLocalizations"),
             ("PATCH", "appInfos"), ("PATCH", "appInfoLocalizations"),
             ("POST", "appAssetLibraryImages"), ("PATCH", "appAssetLibraryImages"),
-            ("POST", "appAssetLibraryPlacements")}:
-        raise SystemExit("This tool only edits the draft and its images.")
+            ("POST", "appAssetLibraryPlacements"), ("POST", "reviewSubmissions"),
+            ("POST", "reviewSubmissionItems"), ("PATCH", "reviewSubmissions")}:
+        raise SystemExit("Unsupported write endpoint.")
     scope = method + " " + path
     if query:
         scope += "?" + "&".join(k + "=" + v for k, v in query.items() if k != "limit")

@@ -1,0 +1,33 @@
+name: Submit Keyline iOS 1.0 (33) for unlisted review
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ios-submit.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keyline-ios-preflight
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    if: github.repository == 'dpinney/keyline' && github.ref == 'refs/heads/main' && github.event.before == 'b9fac939d6cb082f93bb3815abfa80caf6542c6b' && github.run_attempt == 1
+    environment: testflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: script
+      - name: Test the manual release guard
+        run: /usr/bin/python3 -B script/store_preflight.py --test
+      - name: Verify the held build and submit only to App Review
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -Bu script/store_submit.py
