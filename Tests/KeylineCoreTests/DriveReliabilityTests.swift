@@ -271,6 +271,36 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertEqual(Set(complete.items.map(\.title)), ["Plan", "Forecast"])
     }
 
+    func testLiveMatchesPreferFreshFolderAndShortcutMetadataWithoutReplacingCache() async throws {
+        let cached = #"""
+        {"accountID":"owner","updatedAt":0,"lastFullIndex":0,"cursor":"saved","coverageIsPartial":false,"files":{
+            "root":{"id":"root","name":"Work","mimeType":"application/vnd.google-apps.folder"},
+            "p":{"id":"p","name":"Old","mimeType":"application/vnd.google-apps.folder","parents":["root"]},
+            "a":{"id":"a","name":"Plan","mimeType":"application/pdf","resourceKey":"old","parents":["p"]}
+        }}
+        """#
+        let snapshot = try JSONDecoder().decode(DriveSnapshot.self, from: Data(cached.utf8))
+        let page = #"""
+        {"files":[
+            {"id":"p","name":"Plan folder","mimeType":"application/vnd.google-apps.folder","parents":["root"]},
+            {"id":"a","name":"Plan","mimeType":"application/pdf","resourceKey":"current","parents":["p"]},
+            {"id":"link","name":"Plan shortcut","mimeType":"application/vnd.google-apps.shortcut","shortcutDetails":{"targetId":"a"}}
+        ]}
+        """#
+        let sync = makeSync([.init("files", page), .init("files", page)])
+        defer { DriveRefreshStub.verify(token) }
+        for fullText in [false, true] {
+            let matches = try await sync.search("Plan", fullText: fullText, snapshot: snapshot,
+                                                expectedPermissionID: "owner", accessToken: token)
+            let plan = try XCTUnwrap(matches.items.first { $0.title == "Plan" })
+            let link = try XCTUnwrap(matches.items.first { $0.title == "Plan shortcut" })
+            XCTAssertEqual(plan.detail, "PDF / Work / Plan folder")
+            XCTAssertEqual(link.url, plan.url)
+            XCTAssertEqual(link.url?.absoluteString, "https://drive.google.com/open?id=a&resourcekey=current")
+        }
+        XCTAssertEqual(snapshot.items.first { $0.title == "Plan" }?.detail, "PDF / Work / Old")
+    }
+
     func testNetworkHandoffRetriesOnlyInterruptedPageAndKeepsBreadcrumbs() async throws {
         let siblings = #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf","parents":["p"]},{"id":"b","name":"Specs","mimeType":"application/pdf","parents":["p"]}]}"#
         let sync = makeSync([
