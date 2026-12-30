@@ -52,9 +52,8 @@ final class FastmailModel {
         nextAnchor = page.nextAnchor
     }
 
-    func expandedResults(after ranked: [SearchItem]) -> [SearchItem] {
-        let visible = Set(ranked.map(\.id))
-        return (ranked + (matches + older).filter { !visible.contains($0.id) }).uniqueMessages()
+    func expandedResults(after ranked: [SearchItem], retaining id: String? = nil) -> [SearchItem] {
+        ranked.appendingMessages(matches + older, retaining: id)
     }
 
     func remove(_ id: String) async -> Bool {

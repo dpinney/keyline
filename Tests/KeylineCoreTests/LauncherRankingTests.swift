@@ -143,6 +143,22 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual([inbox, other].uniqueMessages(retaining: selected.id), [inbox, other])
     }
 
+    func testMoreMailKeepsChosenCopyWhenRecentHeadersRefresh() throws {
+        let link = try XCTUnwrap(MailMessageLink.url(for: "<report@example.org>"))
+        func copy(_ id: String) -> SearchItem {
+            SearchItem(id: "fastmail:account:" + id, title: "Report", detail: "",
+                       url: URL(string: "https://app.fastmail.com/mail/show/" + id),
+                       source: .mail, icon: "envelope", mailMessageURL: link)
+        }
+        let first = row("fastmail:account:first", "Report A", .mail)
+        let chosen = copy("older"), recent = copy("newer")
+        let pages = [first, chosen]
+        XCTAssertEqual([recent, first].appendingMessages(pages, retaining: chosen.id), [first, chosen])
+        XCTAssertEqual([recent, first].appendingMessages(pages, retaining: nil), [recent, first])
+        XCTAssertEqual([chosen, first].appendingMessages(pages, retaining: chosen.id), [chosen, first])
+        XCTAssertEqual([recent, first].appendingMessages([first], retaining: chosen.id), [recent, first])
+    }
+
     func testShortKeyFallsBackToFuzzyAndBodyHitsWithoutDuplicateRows() {
         let projects = (0..<600).map { row("project-\($0)", "Project \($0)") }
         let fuzzy = row("fuzzy", "Input Zone")
