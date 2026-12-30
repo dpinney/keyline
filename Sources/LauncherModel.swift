@@ -1390,7 +1390,8 @@ final class LauncherModel: ObservableObject {
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
                                       retaining: chosenID, visible: visibleRows)
-            let displayed = fastmailStore.expanded ? fastmailStore.expandedResults(after: rows) : rows
+            let displayed = fastmailStore.expanded
+                ? fastmailStore.expandedResults(after: rows, retaining: chosenID) : rows
             let ordered = LauncherRanking.stabilize(displayed, keeping: previous, old: results, learned: target)
             if ordered != results { results = ordered }
         case .folders(_, let contents, let browserIndex):

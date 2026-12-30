@@ -145,6 +145,13 @@ extension Array where Element == SearchItem {
         }
     }
 
+    // A refresh can bring in another copy of an older message. Preserve
+    // the selected provider ID when combining the ranked and paged rows.
+    func appendingMessages(_ page: [SearchItem], retaining id: String?) -> [SearchItem] {
+        let visible = Set(map(\.id))
+        return (self + page.filter { !visible.contains($0.id) }).uniqueMessages(retaining: id)
+    }
+
     func uniqueMessages(retaining id: String? = nil) -> [SearchItem] {
         guard contains(where: { $0.source == .mail }) else { return self }
         return removingDuplicates(retaining: id) { row in
