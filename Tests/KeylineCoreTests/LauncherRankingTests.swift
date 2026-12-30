@@ -68,6 +68,24 @@ final class LauncherRankingTests: XCTestCase {
         XCTAssertEqual(index.search("mr", usage: usage, limit: 2), [renamed, reports[670]])
     }
 
+    func testRenameKeepsCachedProviderHitsOutsideTheTitleFilters() {
+        let old = row("drive:1", "Juniper + Ledger")
+        let renamed = row(old.id, "Juniper + Ledger Final")
+        let online = row("drive:2", "Minutes")
+        let body = row("fastmail:3", "Receipt", .mail)
+        let extras = (0..<600).map { row("drive:other:\($0)", "Schedule \($0)") }
+        var ranking = LauncherRanking()
+        ranking.index = SearchIndex(items: extras + [old, online, body])
+
+        for query in ["juniper", "+"] {
+            XCTAssertEqual(ranking.search(query, fullText: true), [old])
+            let live = ranking.search(query, fullText: true, contentMatches: [body],
+                                      indexedTitleMatches: [renamed, online, online])
+            XCTAssertEqual(live, [renamed, online, body])
+            XCTAssertEqual(ranking.search(query, fullText: true), [old])
+        }
+    }
+
     func testLateTitlesKeepTheMovedSelectionInsideTheResultLimit() throws {
         let budget = row("drive:budget", "Microgrid Deployment Budget")
         let roadmap = row("drive:roadmap", "Microgrid Deployment Roadmap")
