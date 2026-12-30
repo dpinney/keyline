@@ -30,7 +30,7 @@ struct DriveSnapshot: Codable, Sendable {
 
     var items: [SearchItem] {
         var paths: [String: String] = [:]
-        return files.values.map { $0.searchItem(accountID: accountID, files: files, paths: &paths) }
+        return files.values.map { $0.searchItem(accountID: accountID, paths: &paths) { files[$0] } }
     }
 
     var browser: DriveBrowser {
@@ -137,7 +137,7 @@ struct DriveBrowser: Sendable {
         let folderID = resolvedFolder(id) ?? id
         var paths: [String: String] = [:]
         return (childIDs[folderID] ?? []).compactMap { entryID in
-            files[entryID]?.searchItem(accountID: accountID, files: files, paths: &paths)
+            files[entryID]?.searchItem(accountID: accountID, paths: &paths) { files[$0] }
         }.sorted(by: SearchItem.folderOrder)
     }
 
@@ -212,11 +212,13 @@ actor DriveSync {
                                                 query: expression, titles: titles, maxResults: resultLimit)
         try Task.checkCancellation()
         var paths: [String: String] = [:]
-        let files = snapshot?.files ?? search.files
+        // Live results can contain a newer parent or shortcut target. Consult the
+        // offline catalog only for missing IDs, without copying it for each query.
+        func lookup(_ id: String) -> DriveFile? { search.files[id] ?? snapshot?.files[id] }
         // File IDs are opaque. Rank the merged candidates by filename before
         // applying the display limit, so a late shared-drive hit can win.
         let candidates = search.files.values.map {
-            $0.searchItem(accountID: accountID, files: files, paths: &paths)
+            $0.searchItem(accountID: accountID, paths: &paths, lookup: lookup)
         }
         let items = fullText ? Array(candidates.sorted { $0.id < $1.id }.prefix(resultLimit))
             : SearchIndex(items: candidates).search(query, limit: resultLimit)
@@ -654,12 +656,12 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
 
     // Share each breadcrumb across siblings for this one snapshot, folder
     // listing or text search. No path survives a rename or account switch.
-    private func folderPath(in files: [String: DriveFile], paths: inout [String: String]) -> String {
+    private func folderPath(paths: inout [String: String], lookup: (String) -> DriveFile?) -> String {
         guard let parentID = parents?.first else { return "" }
         if let cached = paths[parentID] { return cached }
         var folders: [String] = []
         var parent: String? = parentID
-        while folders.count < 5, let folderID = parent, let folder = files[folderID], folderID != id {
+        while folders.count < 5, let folderID = parent, let folder = lookup(folderID), folderID != id {
             folders.append(folder.name)
             parent = folder.parents?.first
         }
@@ -668,11 +670,11 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
         return path
     }
 
-    func searchItem(accountID: String, files: [String: DriveFile], paths: inout [String: String]) -> SearchItem {
-        let target = shortcutDetails.flatMap { files[$0.targetId] }
+    func searchItem(accountID: String, paths: inout [String: String], lookup: (String) -> DriveFile?) -> SearchItem {
+        let target = shortcutDetails.flatMap { lookup($0.targetId) }
         let appearance = Self.appearance(for: shortcutDetails?.targetMimeType ?? target?.mimeType ?? mimeType)
         let kind = shortcutDetails == nil ? appearance.label : "Shortcut to \(appearance.label)"
-        let path = folderPath(in: files, paths: &paths)
+        let path = folderPath(paths: &paths, lookup: lookup)
         let detail = path.isEmpty ? kind : kind + " / " + path
         return SearchItem(id: "drive:\(accountID):\(id)", title: name, detail: detail,
                           url: openURL(target: target), source: .drive, icon: appearance.icon)
