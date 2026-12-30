@@ -31,13 +31,6 @@ on:
         description: "Place the iOS 1.0 candidate screenshots on the held draft"
         type: boolean
         default: false
-  workflow_run:
-    workflows: ["Keyline iOS review candidate"]
-    types: [completed]
-    branches: [main]
-  push:
-    branches: [main]
-    paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
 
 permissions:
   actions: read
@@ -111,7 +104,7 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_review.py attach
       - name: Get only the simulator images from the verified candidate
-        if: ${{ inputs.screenshots || (github.event.workflow_run.id == 52688920623 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015') }}
+        if: inputs.screenshots
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -120,7 +113,7 @@ jobs:
           path: store-images
           digest-mismatch: error
       - name: Upload screenshots to the iOS draft
-        if: ${{ inputs.screenshots || (github.event.workflow_run.id == 52688920623 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd08a54b735ae3ec4b4fb6556ac1b215f0185d015') }}
+        if: inputs.screenshots
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
