@@ -223,6 +223,8 @@ struct LauncherSettings: View {
         if let launcher { UpdateSettings(launcher: launcher) }
         #else
         Section {
+            Link("Privacy Policy", destination: URL(string: "https://github.com/dpinney/keyline/blob/main/PRIVACY.md")!)
+            Link("Support", destination: URL(string: "https://github.com/dpinney/keyline/blob/main/SUPPORT.md")!)
             LabeledContent("Keyline", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
         }
         #endif
