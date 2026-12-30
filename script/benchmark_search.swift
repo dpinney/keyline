@@ -1,7 +1,7 @@
 import Foundation
 
 // A repeatable, optimized-build check of the in-memory path. No network,
-// provider, Spotlight or UI time is included. Timing is diagnostic only.
+// provider or UI time is included. Timing is diagnostic only.
 @main
 struct Benchmark {
     static func main() throws {
@@ -39,21 +39,20 @@ struct Benchmark {
 
         // Reusing uneven source indexes is the common refresh path. Keep
         // preparation outside the measurement, and check against a fresh build.
-        let ranges = [0..<30_000, 30_000..<32_000, 32_000..<40_000, 40_000..<42_000,
-                      42_000..<47_000, 47_000..<47_500, 47_500..<48_500]
+        let ranges = [0..<47_500, 47_500..<48_500]
         let prepared = ranges.map { SearchIndex(items: Array(rows[$0])) }
-        let local = Array(rows[48_500...])
+        let records = Array(rows[48_500...])
         var refresh: [Double] = []
         for _ in 0..<5 {
             let start = DispatchTime.now().uptimeNanoseconds
-            let rebuilt = SearchIndex(items: local, reusing: prepared)
+            let rebuilt = SearchIndex(items: records, reusing: prepared)
             refresh.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
             precondition(rebuilt.count == index.count)
             for key in ["", "ann rep", "mm", "invoice 2049", "budegt"] {
                 precondition(rebuilt.search(key, usage: usage) == index.search(key, usage: usage))
             }
         }
-        print(String(format: "Keyline index refresh | 7 prepared sources + local titles | median %.2f ms",
+        print(String(format: "Keyline index refresh | 2 prepared accounts + Apple records | median %.2f ms",
                      refresh.sorted()[refresh.count / 2]))
 
         // Exercise the same cache and merge path as the two native launchers.
@@ -62,8 +61,8 @@ struct Benchmark {
         ranking.index = index
         ranking.usage = usage
         let late = (0..<64).map { n in
-            SearchItem(id: "spotlight:sample:\(n)", title: "\(names[n % names.count]) \(n).txt",
-                       detail: "Example", url: nil, source: .files, icon: "doc")
+            SearchItem(id: "drive:live:\(n)", title: "\(names[n % names.count]) \(n).txt",
+                       detail: "Example", url: nil, source: .drive, icon: "doc")
         }
         for key in keys {
             let expected = index.search(key, usage: usage, limit: rows.count)

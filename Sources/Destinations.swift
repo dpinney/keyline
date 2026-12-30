@@ -3,9 +3,8 @@ import Foundation
 import EventKit
 #endif
 
-/// The subject is fixed at the first Tab. Never interpret a contact, event,
-/// message body or app link as a command. Use only the visible title and an
-/// explicitly supported reference. A file reference is not an attachment.
+/// Capture only the selected title and a shareable cloud link. A meeting
+/// URL belongs to the event and must never become an implicit share target.
 struct ActionInput: Sendable, Equatable {
     let item: SearchItem
     let title: String
@@ -14,7 +13,7 @@ struct ActionInput: Sendable, Equatable {
     // separate, explicit copy action. Never forward it as the record itself.
     let originalLink: URL?
 
-    init(_ item: SearchItem, file: URL? = nil, recordURL: URL? = nil) {
+    init(_ item: SearchItem, recordURL: URL? = nil) {
         self.item = item
         title = item.title.components(separatedBy: .newlines).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,49 +24,19 @@ struct ActionInput: Sendable, Equatable {
         } else {
             originalLink = nil
         }
-        if item.source == .files, let file, file.isFileURL {
-            link = file
-        } else if let url = item.url, url.user == nil, url.password == nil,
-                  [.drive, .bookmark, .safari, .mail, .apps].contains(item.source),
-                  url.isWebLink || (item.source == .mail && MailMessageLink.isValid(url)) {
+        if item.source == .drive || item.source == .mail,
+           let url = item.url, url.scheme?.lowercased() == "https",
+           url.isWebLink, url.user == nil, url.password == nil {
             link = url
         } else {
             link = nil
         }
     }
 
-    var isFile: Bool { link?.isFileURL == true }
-    var canAttach: Bool { isFile && !item.isFolder }
-    var canEmail: Bool { !item.isFolder || link?.isWebLink == true }
-    static let attachmentLimit = 20 * 1024 * 1024
-    var text: String { link.map { title + "\n" + $0.absoluteString } ?? (isIncomingText ? item.title : title) }
-    var isIncomingText: Bool { item.id.hasPrefix("incoming:") && link == nil }
-    var inputLabel: String { isFile ? "title and file URL" : link == nil ? "title" : "title and link" }
-    var reference: String {
-        guard let link else { return isIncomingText ? item.title : title }
-        return isFile ? link.path : link.absoluteString
-    }
-
-    enum Format: Sendable { case automatic, title, reference }
-
-    func runURL(_ name: String, format: Format = .automatic) -> URL? {
-        let value: String
-        switch format {
-        case .automatic: value = text
-        case .title: value = isIncomingText ? item.title : title
-        case .reference:
-            guard let link else { return nil }
-            value = link.absoluteString
-        }
-        guard !title.isEmpty, value.utf8.count <= 8192,
-              let url = ApplicationSource.shortcutURL(named: name, input: value),
-              url.absoluteString.utf8.count <= 16_384 else { return nil }
-        return url
-    }
-
-    // Calendars and reminder lists may be shared. Never include a local
-    // file path, even when the system automatically syncs a new entry.
-    var planLink: URL? { isFile ? nil : link }
+    var text: String { link.map { title + "\n" + $0.absoluteString } ?? title }
+    var reference: String { link?.absoluteString ?? title }
+    var inputLabel: String { link == nil ? "title" : "title and link" }
+    var planLink: URL? { link }
 
     var defaultEventTitle: String {
         item.source == .contacts ? "Meeting with \(title)" : title
@@ -86,7 +55,6 @@ struct ActionInput: Sendable, Equatable {
 
     func draftURL(to recipient: String?, blank: Bool = false) -> URL? {
         if let recipient, !Self.validAddress(recipient) { return nil }
-        guard canEmail, !isFile else { return nil }
         var parts = URLComponents()
         parts.scheme = "mailto"
         parts.path = recipient ?? ""
@@ -131,33 +99,22 @@ struct DestinationPerson: Sendable, Equatable {
     }
 }
 
-enum DestinationGroup: String, Sendable {
-    case contacts, shortcuts
-    var title: String { self == .contacts ? "Contacts" : "Shortcuts" }
-    var icon: String { self == .contacts ? "person.2" : "square.stack.3d.up" }
-}
-
 struct SendChoice: Sendable {
     enum SubjectAction: Sendable { case open, quickLook }
 
     enum Action: Sendable {
         case subject(SubjectAction)
-        case reference, originalLink, share, copy(to: String)
-        case compose, person(DestinationPerson), address(DestinationPerson, String)
-        case shortcut(String), run(String, String, ActionInput.Format), plan(PlanningKind), group(DestinationGroup), handoff
-        #if !SWIFT_PACKAGE
-        case application(HandoffApplication)
-        #endif
+        case reference, originalLink, share
+        case compose, contacts, person(DestinationPerson), address(DestinationPerson, String)
+        case plan(PlanningKind)
     }
 
     let row: SearchItem
     let action: Action
 
-    static let moveHere = makeRow("move-here", "Move here", "Review before moving the original", "folder.badge.arrow.forward")
-    static let copyHere = makeRow("copy-here", "Copy here", "Copy into the current folder", "doc.on.doc")
-
-    static func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: Action) -> Self {
-        var row = makeRow(id, title, detail, icon)
+    static func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: Action,
+                        source: SearchSource) -> Self {
+        var row = SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: source, icon: icon)
         switch action {
         case .subject(.open): row.keywords = ["open", "launch"]
         case .subject(.quickLook): row.keywords = ["preview", "quicklook"]
@@ -168,106 +125,74 @@ struct SendChoice: Sendable {
         case .person(let person): row.keywords = person.addresses
         case .plan(.event): row.keywords = ["calendar", "schedule", "meeting", "appointment"]
         case .plan(.reminder): row.keywords = ["task", "to do", "follow up", "reminders"]
-        case .group(.contacts): row.keywords = ["people", "recipient"]
-        case .group(.shortcuts): row.keywords = ["workflow", "automation"]
-        case .handoff: row.keywords = ["handoff", "other device"]
-        default: break
+        case .contacts: row.keywords = ["people", "recipient"]
+        case .address: break
         }
         return Self(row: row, action: action)
     }
 
-    // These act on the item captured by Tab, never on a destination or the
-    // current search selection. A Drive web link is not a document preview.
     static func forSubject(_ input: ActionInput) -> [Self] {
         let item = input.item
         let detail: String
+        let preview: String
         switch item.source {
-        case .files:
-            guard input.isFile else { return [] }
-            detail = item.isFolder ? "Browse this folder" : "Open in an app"
-        case .bookmark, .safari, .drive:
-            guard input.link?.isWebLink == true else { return [] }
-            detail = input.link?.host ?? "Open link"
-        case .contacts: detail = "View contact"
-        case .calendar: detail = "View event"
-        case .reminders: detail = "View reminder"
-        case .mail: detail = item.id.hasPrefix("fastmail:") ? "View in Fastmail" : "View in Mail"
-        case .apps, .shortcuts:
-            guard item.url != nil else { return [] }
-            if item.shortcutName != nil {
-                return [.command("open", "Run Shortcut", "Run in Apple Shortcuts", "play", .subject(.open))]
-            }
-            guard item.source == .apps else { return [] }
-            detail = "Open app or link"
-        case .sample: return []
+        case .drive:
+            guard input.link != nil else { return [] }
+            detail = "Open in Google Drive"
+            preview = "Preview file information"
+        case .mail:
+            guard input.link != nil else { return [] }
+            detail = "Open in Fastmail"
+            preview = "Preview message text"
+        case .contacts:
+            detail = "View contact"
+            preview = "Preview contact details"
+        case .calendar:
+            detail = "View event"
+            preview = "Preview event details"
+        case .reminders:
+            detail = "View reminder"
+            preview = "Preview reminder details"
         }
-        var rows: [Self] = [.command("open", "Open", detail, "arrow.up.right.square", .subject(.open))]
-        if input.isFile && !item.isFolder {
-            rows.append(.command("quick-look", "Quick Look", "Preview this file", "eye", .subject(.quickLook)))
-        } else if item.source == .mail && item.id.hasPrefix("fastmail:") {
-            rows.append(.command("quick-look", "Quick Look", "Preview message text", "eye", .subject(.quickLook)))
-        }
-        return rows
-    }
-
-    private static func makeRow(_ id: String, _ title: String, _ detail: String, _ icon: String) -> SearchItem {
-        SearchItem(id: "send:" + id, title: title, detail: detail, url: nil, source: .files, icon: icon)
-    }
-
-    static func formats(_ input: ActionInput, for shortcut: String, id: String) -> [Self] {
-        let link = input.isFile ? "File URL" : "Link"
         return [
-            command("both", input.isFile ? "Title and file URL" : "Title and link", "Two lines of text", "text.alignleft",
-                    .run(id, shortcut, .automatic)),
-            command("title", "Title only", input.title, "textformat", .run(id, shortcut, .title)),
-            command("link", link + " only", "One line of text", "link", .run(id, shortcut, .reference))
-        ].filter { row in
-            guard case .run(_, _, let format) = row.action else { return false }
-            return (input.link != nil || format == .title) && input.runURL(shortcut, format: format) != nil
-        }
+            .command("open", "Open", detail, "arrow.up.right.square", .subject(.open), source: item.source),
+            .command("quick-look", "Quick Look", preview, "eye", .subject(.quickLook), source: item.source)
+        ]
     }
 
     static func addresses(_ person: DestinationPerson) -> [Self] {
         person.addresses.enumerated().map { index, address in
-            command("address:\(index)", address, "Draft email to \(person.name)", "envelope", .address(person, address))
+            command("address:\(index)", address, "Draft email to \(person.name)", "envelope", .address(person, address), source: .contacts)
         }
     }
-
-    #if !SWIFT_PACKAGE
-    static func application(_ app: HandoffApplication) -> Self {
-        command("app:" + app.id.absoluteString, app.name, "Open with this app", "app", .application(app))
-    }
-    #endif
 }
 
-/// One compatibility table for both front ends. Extensions enter through
-/// plain, named Shortcuts. Group rows drill down into the very same targets
-/// that are searchable directly from Tab.
+/// The same actions and address picker on Mac and iPhone. A command always
+/// describes the original item, even if search results change while typing.
 struct DestinationCatalog: Sendable {
     let primary: [SendChoice]
     let contacts: [SendChoice]
-    let shortcuts: [SendChoice]
 
-    init(input: ActionInput, people: [DestinationPerson], shortcuts items: [SearchItem],
-         inputs: [String: ShortcutInput] = [:], canCompose: Bool, canPlan: Set<PlanningKind>, peer: String?,
-         isBatch: Bool = false) {
+    init(input: ActionInput, people: [DestinationPerson], canCompose: Bool, canPlan: Set<PlanningKind>) {
         let item = input.item
-        let reference = input.isIncomingText ? "Copy text" : input.isFile ? "Copy path" : input.link == nil ? "Copy title" : "Copy link"
-        var main: [SendChoice] = [
-            .command("clipboard", reference, "Clipboard", "clipboard", .reference),
-            .command("share", "Share", input.isIncomingText ? "Share text" : input.link == nil ? "Share title" : "System share options",
-                     "square.and.arrow.up", .share)
-        ]
+        func command(_ id: String, _ title: String, _ detail: String, _ icon: String, _ action: SendChoice.Action) -> SendChoice {
+            .command(id, title, detail, icon, action, source: item.source)
+        }
+        var main = SendChoice.forSubject(input)
+        main.append(command("clipboard", input.link == nil ? "Copy title" : "Copy link",
+                            "Clipboard", "clipboard", .reference))
+        main.append(command("share", "Share", input.link == nil ? "Share title" : "Share link",
+                            "square.and.arrow.up", .share))
         if let link = input.originalLink {
             let detail = link.isWebLink ? link.host ?? "Web page" : "Email message"
-            main.append(.command("original", "Copy original link", detail, "link", .originalLink))
+            main.append(command("original", "Copy original link", detail, "link", .originalLink))
         }
         var recipients: [SendChoice] = []
-        if canCompose && input.canEmail {
+        if canCompose {
             if item.source == .contacts, let person = people.first(where: { $0.id == item.id }) {
-                main.append(.command("write", "Email \(person.name)", "Start a new message", "envelope", .person(person)))
+                main.append(command("write", "Email \(person.name)", "Start a new message", "envelope", .person(person)))
             }
-            main.append(.command("compose", "Draft email", input.canAttach ? "Attach this file" : "Use \(input.inputLabel)",
+            main.append(command("compose", "Draft email", "Use \(input.inputLabel)",
                                  "envelope", .compose))
             for person in people where person.id != item.id {
                 let detail = person.addresses.count > 1 ? "Choose an email address" : "Email · " + person.addresses[0]
@@ -276,62 +201,16 @@ struct DestinationCatalog: Sendable {
                 recipients.append(SendChoice(row: row, action: .person(person)))
             }
             if !recipients.isEmpty {
-                main.append(.command("people", "Contacts", "Choose an email recipient", "person.2", .group(.contacts)))
+                main.append(command("people", "Contacts", "Choose an email recipient", "person.2", .contacts))
             }
         }
         contacts = recipients
 
         for kind in [PlanningKind.reminder, .event] where canPlan.contains(kind) {
             let detail = kind == .event ? "Choose a date and calendar" : "Choose a list and due date"
-            main.append(.command(kind.rawValue, kind.title, detail, kind.symbol, .plan(kind)))
+            main.append(command(kind.rawValue, kind.title, detail, kind.symbol, .plan(kind)))
         }
-        if let peer {
-            main.append(.command("peer", "Continue on \(peer)", "Offer this item to your paired device",
-                                 "arrow.right.square", .handoff))
-        }
-        var names = Set<String>()
-        var runs: [SendChoice] = []
-        for entry in items where entry.id != input.item.id {
-            guard let name = entry.shortcutName, name.utf8.count <= 1024,
-                  let policy = inputs[name], policy != .off,
-                  names.insert(name.lowercased()).inserted else { continue }
-            let detail: String
-            let action: SendChoice.Action
-            if policy == .text {
-                if name.lowercased() == "1tht" {
-                    guard input.link != nil, input.runURL(name) != nil else { continue }
-                    main.insert(.command("1tht", name, "Send \(input.inputLabel) to 1THT",
-                                         "tray.and.arrow.down", .run(entry.id, name, .automatic)), at: 2)
-                    continue
-                }
-                guard input.runURL(name, format: .title) != nil else { continue }
-                detail = input.link == nil ? "Run with title" : "Choose text for this Shortcut"
-                action = .shortcut(name)
-            } else {
-                guard policy.accepts(input, format: .reference), input.runURL(name, format: .reference) != nil else {
-                    continue
-                }
-                detail = policy.label
-                action = .run(entry.id, name, .reference)
-            }
-            let row = SearchItem(id: entry.id, title: entry.title, detail: detail, url: nil,
-                                 source: .shortcuts, icon: "square.stack.3d.up",
-                                 keywords: entry.title == name ? nil : [name])
-            runs.append(SendChoice(row: row, action: action))
-        }
-        shortcuts = runs
-        if !runs.isEmpty {
-            main.append(.command("shortcuts", "Shortcuts", "Choose a Shortcut for this item", "square.stack.3d.up",
-                                 .group(.shortcuts)))
-        }
-        if isBatch {
-            primary = main.filter {
-                if case .reference = $0.action { return false }
-                return true
-            }
-        } else {
-            primary = SendChoice.forSubject(input) + main
-        }
+        primary = main
     }
 }
 

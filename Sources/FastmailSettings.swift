@@ -6,26 +6,15 @@ struct FastmailSettings: View {
     @State private var token = ""
     @FocusState private var focused: Bool
 
+    @State private var confirmDisconnect = false
+
     var body: some View {
         Section {
-            if editing {
+            if editing || model.fastmail.username == nil {
                 editor
             } else if let username = model.fastmail.username {
-                Label(username, systemImage: "envelope")
-                Text("\(model.fastmail.count.formatted()) recent headers across folders")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Text("Choose Mail to search older messages. Keyline encrypts recent headers on this device and fetches message text only for Quick Look.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                AutomaticSearchControl(model: model, provider: .fastmail)
-                Button("Refresh Fastmail", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshFastmail(force: true) }
-                }
-                Button("Update API token", systemImage: "key") { editing = true }
-                Button("Disconnect Fastmail", role: .destructive) {
-                    Task { await model.disconnectFastmail() }
-                }
-            } else {
-                Button("Connect Fastmail…", systemImage: "envelope.badge") { editing = true }
+                Label(username, systemImage: "checkmark.circle")
+                Text(model.summary(for: .mail)).foregroundStyle(.secondary)
             }
             if model.fastmail.busy {
                 ProgressView("Checking Fastmail…").controlSize(.small)
@@ -33,19 +22,39 @@ struct FastmailSettings: View {
             if let issue = model.fastmail.message ?? model.fastmail.searchMessage {
                 Text(issue).font(.footnote).foregroundStyle(.secondary)
             }
-        } header: {
-            Text("Fastmail")
+        } footer: {
+            if !editing && model.fastmail.username != nil {
+                Text("Choose Fastmail in search to include older messages. Keyline encrypts recent headers on this device and loads message text for Quick Look.")
+            }
         }
         .disabled(model.fastmail.busy)
         .onDisappear { token = "" }
+
+        if !editing && model.fastmail.username != nil {
+            AutomaticSearchControl(model: model, provider: .fastmail)
+            Section {
+                Button("Refresh Fastmail", systemImage: "arrow.clockwise") {
+                    Task { await model.refreshFastmail(force: true) }
+                }
+                Button("Update API token", systemImage: "key") { editing = true }
+                Button("Disconnect Fastmail", role: .destructive) { confirmDisconnect = true }
+                    .confirmationDialog("Disconnect Fastmail?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) { Task { await model.disconnectFastmail() } }
+                    } message: {
+                        Text("This removes the token and saved headers from Keyline on this device. Your mail stays in Fastmail.")
+                    }
+            }
+            .disabled(model.fastmail.busy)
+        }
     }
 
     @ViewBuilder
     private var editor: some View {
-        Link("Manage Fastmail API tokens", destination: URL(string: "https://app.fastmail.com/settings/security/tokens")!)
-        Text("Create a JMAP token for Keyline with Read-only access. Paste it here to save it in this device’s Keychain.")
+        Text("Search your inbox and archive. Paste a read-only JMAP token to save it in this device’s Keychain.")
             .font(.footnote).foregroundStyle(.secondary)
+        Link("Get a Fastmail API token", destination: URL(string: "https://app.fastmail.com/settings/security/tokens")!)
         SecureField("Fastmail API token", text: $token)
+            .accessibilityIdentifier("fastmail-token")
             .focused($focused)
             #if os(iOS)
             .textInputAutocapitalization(.never)
@@ -56,7 +65,7 @@ struct FastmailSettings: View {
             .onSubmit { submit() }
         Button(model.fastmail.username == nil ? "Connect Fastmail" : "Save token", action: submit)
             .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        Button("Cancel") { token = ""; editing = false }
+        if editing { Button("Cancel") { token = ""; editing = false } }
     }
 
     private func submit() {

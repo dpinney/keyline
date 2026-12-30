@@ -9,7 +9,7 @@ enum SearchReliability {
     }
 
     enum Failure: Error { case incomplete, unexpected, duplicate, stale, input }
-    private static let sources: [SearchSource] = [.drive, .mail, .files, .calendar, .contacts, .reminders]
+    private static let sources: [SearchSource] = SearchSource.allCases
 
     private static func row(_ id: String, _ title: String, _ source: SearchSource = .drive) -> SearchItem {
         SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
@@ -18,7 +18,7 @@ enum SearchReliability {
     private static func catalog(_ count: Int) -> [SearchItem] {
         let stems = ["Quarterly Budget", "Field Notes", "Annual Report", "Minutes", "Budget Forecast",
                      "Project Schedule", "Meeting Recap", "Survey", "Contract", "Invoice"]
-        let tail: [SearchSource] = [.mail, .files, .calendar, .contacts, .reminders]
+        let tail: [SearchSource] = [.mail, .calendar, .contacts, .reminders]
         return (0..<count).map { i in
             let source: SearchSource = i % 100 < 93 ? .drive : tail[i % tail.count]
             let name = i % 100 == 95 ? "Re: Budget" : "\(stems[i % stems.count]) \(i)"
@@ -31,12 +31,12 @@ enum SearchReliability {
     static func verify(size: Int = 100_000) throws -> String {
         let drive = row("drive:test:1", "Juniper Ledger")
         let mail = row("fastmail:test:1", "Juniper Ledger", .mail)
-        let file = row("file:1", "Résumé Orchard.pdf", .files)
+        let file = row("drive:test:4", "Résumé Orchard.pdf", .drive)
         let calendar = row("calendar:1", "Cedar Review", .calendar)
         let person = row("contact:1", "Zoë Marlow", .contacts)
         let task = row("reminder:server:1", "Renew passport", .reminders)
         let symbol = row("drive:test:3", "Revenue + Expenses")
-        var body = row("file:2", "Unrelated Notes.txt", .files)
+        var body = row("reminder:server:2", "Unrelated Notes", .reminders)
         body.keywords = ["Thistledown"]
         let shared = row("drive:test:2", "Juniper Ledger Archive")
         let older = row("fastmail:test:2", "Juniper Ledger", .mail)
@@ -71,13 +71,13 @@ enum SearchReliability {
         try check("juniper ledger", .mail, [mail, older], live: [older, mail, older])
         try check("juniper ledger", .drive, [rename, shared], live: [rename, shared])
         try check("juniper ledger", .drive, [drive])
-        try check("resume orchard", .files, [file])
+        try check("resume orchard", .drive, [file])
         try check("cedar review", .calendar, [calendar])
         try check("zoe marlow", .contacts, [person])
         try check("renew pass", .reminders, [task])
         try check("+", nil, [symbol])
         try check("thistledown", nil, [])
-        try check("thistledown", .files, [body], fullText: true)
+        try check("thistledown", .reminders, [body], fullText: true)
         try check("thistledown", .mail, [older], live: [older], fullText: true)
         try check("thistledown", nil, [])
         try check("cedar review", .mail, [])

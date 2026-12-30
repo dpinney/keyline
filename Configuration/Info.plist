@@ -49,13 +49,11 @@
 	<string>$(KEYLINE_GOOGLE_CLIENT_ID)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>KeylineICloudLearningEnabled</key>
-	<string>$(KEYLINE_ICLOUD_LEARNING_ENABLED)</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Keyline searches your calendars and creates a new event when you choose Create.</string>
+	<string>Search events in your calendar accounts and add events you choose to create.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Keyline searches the contacts you allow and lets you choose a recipient for an email draft.</string>
+	<string>Find people in your contact accounts and choose recipients for email drafts.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Keyline searches your open reminders and creates a new reminder when you choose Create.</string>
+	<string>Search unfinished reminders in your accounts and add reminders you choose to create.</string>
 </dict>
 </plist>

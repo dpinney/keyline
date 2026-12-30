@@ -12,8 +12,7 @@ final class SharedSearchTests: XCTestCase {
             for fullText in [true, false] {
                 let lookup = OnlineLookup(source: source, fullText: fullText, query: "budget")
                 XCTAssertEqual(lookup.drive, source == .drive || (source == nil && fullText))
-                XCTAssertEqual(lookup.mail, source == .mail || (source == nil && fullText))
-                XCTAssertEqual(lookup.fastmail, lookup.mail)
+                XCTAssertEqual(lookup.fastmail, source == .mail || (source == nil && fullText))
             }
         }
     }
@@ -47,9 +46,8 @@ final class SharedSearchTests: XCTestCase {
         func lookup(_ allowed: Set<OnlineAccount>, query: String = "Budget", source: SearchSource? = nil) -> OnlineLookup {
             OnlineLookup(source: source, fullText: false, query: query, automatic: allowed)
         }
-        for allowed: Set<OnlineAccount> in [[], [.drive], [.fastmail], [.iCloudMail], all] {
+        for allowed: Set<OnlineAccount> in [[], [.drive], [.fastmail], all] {
             XCTAssertEqual(lookup(allowed).drive, allowed.contains(.drive))
-            XCTAssertEqual(lookup(allowed).mail, allowed.contains(.iCloudMail))
             XCTAssertEqual(lookup(allowed).fastmail, allowed.contains(.fastmail))
         }
         for text in ["", "   ", " a ", "ab\ncd", "x\u{0}y", String(repeating: "é", count: 257)] {
@@ -67,7 +65,7 @@ final class SharedSearchTests: XCTestCase {
         let scoped = item("drive:4", "Scope")
         let body = item("drive:5", "Private")
         let gone = item("drive:6", "Unavailable")
-        let rows = [starred, recent, saved, scoped, body, item("app:1", "Alpha", .apps)]
+        let rows = [starred, recent, saved, scoped, body, item("contact:1", "Alpha", .contacts)]
         var ranking = LauncherRanking()
         ranking.index = SearchIndex(items: rows)
         XCTAssertTrue(ranking.home().isEmpty)
@@ -142,18 +140,6 @@ final class SharedSearchTests: XCTestCase {
     }
 
     @MainActor
-    func testNoPretendAppsOrCopiedSourcesInSharedSearch() async throws {
-        let common = await ApplicationSource.items()
-        XCTAssertTrue(common.isEmpty)
-        #if !os(macOS)
-        let legacyOptIn = await ApplicationSource.items(platformExtras: true)
-        XCTAssertTrue(legacyOptIn.isEmpty)
-        #endif
-        for id in ["app:com.apple.maps", "app:compose-email", "app:link:id", "shortcut:id", "safari:id", "bookmark:id"] {
-            XCTAssertFalse(SearchUsage.portable(id))
-        }
-    }
-
     func testCorrectingTheFirstOpenDoesNotOverrideExplicitChoices() {
         let a = item("drive:a", "Project Atlas"), b = item("drive:b", "Project Beta")
         var usage = SearchUsage()
@@ -163,7 +149,6 @@ final class SharedSearchTests: XCTestCase {
             usage.recordOpen(row, query: "pr")
         }
         choose(a)
-        var peer = usage
         choose(b)
         choose(b)
         XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
@@ -172,23 +157,21 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
         choose(b)
         choose(b)
-        peer.mergePaired(usage) { _ in true }
-        XCTAssertEqual(peer.preferredID(for: "pr"), b.id)
+        XCTAssertEqual(usage.preferredID(for: "pr"), b.id)
         usage.setPreferred(a, for: "pr")
         for _ in 0..<5 { choose(b) }
         XCTAssertEqual(usage.preferredID(for: "pr"), a.id)
     }
 
-    func testLateResultsAndIncomingText() throws {
+    func testLateResultsAndMultilineTitles() throws {
         let a = item("a", "Alpha"), b = item("b", "Beta"), c = item("c", "Charlie")
         XCTAssertEqual(LauncherRanking.stabilize([c, a, b], keeping: "b", old: [a, b], learned: nil), [c, b, a])
         XCTAssertEqual(LauncherRanking.stabilize([c, a, b], keeping: "b", old: [a, b], learned: "c"), [c, a, b])
         XCTAssertEqual(LauncherRanking.stabilize([c], keeping: "b", old: [a, b], learned: nil), [c])
-        let text = ActionInput(item("incoming:1", "Line one\nLine two", .bookmark))
-        XCTAssertEqual(text.reference, "Line one\nLine two")
+        let text = ActionInput(item("calendar:1", "Line one\nLine two", .calendar))
+        XCTAssertEqual(text.reference, "Line one Line two")
         XCTAssertEqual(text.title, "Line one Line two")
         XCTAssertNil(text.link)
-        XCTAssertFalse(SearchUsage.portable(text.item.id))
         let url = try XCTUnwrap(text.draftURL(to: "test@example.com"))
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "body" }?.value, text.reference)
@@ -208,7 +191,7 @@ final class SharedSearchTests: XCTestCase {
         for text in ["tomorrow 2:30", "today 12pm", "mon 25", "tomorrow", "Ana 3", "fri 2:75", "fri 13pm"] {
             XCTAssertNil(parse(text), text)
         }
-        let plan = item("file:a", "Plan")
+        let plan = item("drive:a", "Plan")
         let index = SearchIndex(items: [plan])
         XCTAssertEqual(index.search("paln"), [plan])
         XCTAssertTrue(index.search("plin").isEmpty)
@@ -247,36 +230,6 @@ final class SharedSearchTests: XCTestCase {
         }
     }
 
-    func testSameFavoriteRecentAndLearnedOrderAcrossDevices() throws {
-        let report = item("drive:report", "Budget Report")
-        let receipt = item("drive:receipt", "Budget Receipt")
-        let phoneOnly = item("pin:private", "Budget.txt", .files)
-        let a = SearchIndex(items: [receipt, report, phoneOnly])
-        let b = SearchIndex(items: [report, receipt])
-        var phone = SearchUsage(), mac = SearchUsage()
-        phone.recordOpen(receipt, query: "br")
-        phone.recordOpen(phoneOnly, query: "private")
-        phone.setFavorite(true, for: report)
-        phone.setFavorite(true, for: phoneOnly)
-        let shared = phone.pairedLearning { _ in true }
-        XCTAssertFalse(String(decoding: try JSONEncoder().encode(shared), as: UTF8.self).contains("private"))
-        XCTAssertFalse(phone.forCloudSync().isFavorite(report.id))
-        mac.mergePaired(shared, available: b.contains)
-        mac.mergePaired(shared, available: b.contains)
-        XCTAssertEqual(b.search("", usage: mac), [report, receipt])
-        XCTAssertEqual(b.search("bu", usage: mac), [report, receipt])
-        XCTAssertEqual(b.search("br", usage: mac).first, receipt)
-        XCTAssertEqual(b.search("", usage: mac), a.search("", usage: phone, source: .drive))
-        XCTAssertEqual(mac.openCount(for: receipt), 1)
-        mac.setFavorite(false, for: report)
-        phone.mergePaired(mac, available: a.contains)
-        phone.mergePaired(shared, available: a.contains)
-        XCTAssertFalse(phone.isFavorite(report.id))
-        XCTAssertTrue(phone.isFavorite(phoneOnly.id))
-        XCTAssertEqual(a.search("", usage: phone, source: .drive).first, receipt)
-        XCTAssertFalse(SearchIndex(items: []).search("", usage: phone).contains(report))
-    }
-
     func testEarlierUsageDecodesAndRecentWindowStaysBounded() throws {
         let old = #"{"deviceID":"test","clock":0,"countsByItem":{},"preferences":{}}"#
         var usage = try JSONDecoder().decode(SearchUsage.self, from: Data(old.utf8))
@@ -290,20 +243,20 @@ final class SharedSearchTests: XCTestCase {
     func testDuplicateWebDestinationsKeepTheChosenProviderAndDoNotCollapseDistinctQueries() {
         let same = URL(string: "https://example.com/doc?id=1")
         let drive = SearchItem(id: "drive:1", title: "Plan", detail: "", url: same, source: .drive, icon: "doc")
-        let page = SearchItem(id: "bookmark:1", title: "Plan", detail: "", url: same, source: .bookmark, icon: "bookmark")
-        let other = SearchItem(id: "safari:2", title: "Plan", detail: "", url: URL(string: "https://example.com/doc?id=2"),
-                               source: .safari, icon: "safari")
+        let page = SearchItem(id: "drive:shortcut", title: "Plan", detail: "", url: same, source: .drive, icon: "bookmark")
+        let other = SearchItem(id: "drive:2", title: "Plan", detail: "", url: URL(string: "https://example.com/doc?id=2"),
+                               source: .drive, icon: "safari")
         XCTAssertEqual([drive, page, other].uniqueWebDestinations(), [drive, other])
         XCTAssertEqual([drive, page, other].uniqueWebDestinations(retaining: page.id), [page, other])
         let folder = SearchItem(id: "drive:f", title: "Plan", detail: "", url: same, source: .drive, icon: "folder")
-        let alias = SearchItem(id: "app:link:2", title: "Client", detail: "", url: same, source: .apps, icon: "link")
+        let alias = SearchItem(id: "drive:3", title: "Client", detail: "", url: same, source: .drive, icon: "link")
         XCTAssertEqual([drive, folder, alias, page].uniqueWebDestinations(), [drive, folder, alias])
     }
 
     func testTypedSearchCorpusAcrossSourcesAndIndexSizes() {
         let samples: [(String, SearchItem)] = [
             ("mp", item("drive:one", "Microgrid Plan")),
-            ("cafe", item("file:one", "Café Menu.pdf", .files)),
+            ("cafe", item("drive:a:one", "Café Menu.pdf", .drive)),
             ("jw", item("contact:one", "Jamie Wu", .contacts)),
             ("team rev", item("calendar:one", "Team Design Review", .calendar)),
             ("ceramics", item("reminder:one", "Collect ceramics", .reminders)),
@@ -319,5 +272,59 @@ final class SharedSearchTests: XCTestCase {
             XCTAssertEqual(rows, Array(launcher.index.search(text, limit: 2000).prefix(32)))
             XCTAssertEqual(launcher.search(text, source: target.source).first?.id, target.id)
         }
+    }
+
+    func testUpgradeKeepsOnlyCompatiblePreferencesAndFavorites() throws {
+        // 0.12 could record a title for a local Drive mirror in the Drive
+        // scope, as well as messages from several unrelated mail accounts.
+        let old = #"""
+        {
+          "deviceID":"one", "clock":30,
+          "countsByItem":{"drive:a:x":{"one":2},"file:temp":{"one":8}},
+          "stars":{"drive:a:x":{"enabled":true,"stamp":23,"device":"one"},
+                   "safari:old":{"enabled":true,"stamp":30,"device":"one"}},
+          "recentOpens":{"contact:ada":2,"fastmail:a:msg":4,"file:temp":18,"mail:local:7":27},
+          "preferences":{
+            ":x":{"itemID":"drive:a:x","stamp":11,"deviceID":"one","explicit":true},
+            "mail:email":{"itemID":"fastmail:a:msg","stamp":16,"deviceID":"one","explicit":true},
+            "calendar:review":{"itemID":"calendar:review","stamp":20,"deviceID":"one","explicit":false},
+            "fullText::due":{"itemID":"reminder:local:r","stamp":21,"deviceID":"one","explicit":false},
+            "fullText:mail:legacy":{"itemID":"mail:local:7","stamp":10,"deviceID":"one","explicit":true},
+            "drive:mirror":{"itemID":"file:temp","stamp":29,"deviceID":"one","explicit":false,"desktopDrive":true},
+            "files:doc":{"itemID":"drive:a:x","stamp":21,"deviceID":"one","explicit":true},
+            ":local":{"itemID":"app:com.example","stamp":22,"deviceID":"one","explicit":true},
+            ":gone":{"itemID":"spotlight:41","stamp":29,"deviceID":"one","explicit":true}
+          },
+          "spotlightPaths":{"spotlight:41":"/private/path"}
+        }
+        """#
+        let saved = try JSONDecoder().decode(SearchUsage.self, from: Data(old.utf8))
+        XCTAssertEqual(saved.preferredID(for: "x"), "drive:a:x")
+        XCTAssertEqual(saved.preferredID(for: "email", source: .mail), "fastmail:a:msg")
+        XCTAssertEqual(saved.preferredID(for: "review", source: .calendar), "calendar:review")
+        XCTAssertEqual(saved.preferredID(for: "due", fullText: true), "reminder:local:r")
+        XCTAssertEqual(saved.openCount(for: item("drive:a:x", "Report")), 2)
+        XCTAssertEqual(saved.openCount(for: item("file:temp", "Report")), 0)
+        XCTAssertTrue(saved.isFavorite("drive:a:x"))
+        XCTAssertTrue(saved.isRecent("contact:ada"))
+        XCTAssertTrue(saved.isRecent("fastmail:a:msg"))
+        XCTAssertNil(saved.preferredID(for: "mirror", source: .drive))
+        XCTAssertNil(saved.preferredID(for: "legacy", source: .mail, fullText: true))
+        let updated = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        for value in ["spotlight:", "safari:", "file:", "app:", "files:", "mail:local:", "private"] {
+            XCTAssertFalse(updated.contains(value), value)
+        }
+    }
+
+    func testRemovedAccountCannotTransferOnlineConsent() throws {
+        let suite = "Keyline.test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "searchAll.onlineAccounts.v2"
+        defaults.set(["drive": "one", "iCloudMail": "two"], forKey: key)
+        let current = OnlineSearchPermissions(defaults: defaults)
+        XCTAssertFalse(current.allows(.fastmail, owner: "two"))
+        XCTAssertTrue(current.allows(.drive, owner: "one"))
+        XCTAssertEqual(defaults.dictionary(forKey: key) as? [String: String], ["drive": "one"])
     }
 }

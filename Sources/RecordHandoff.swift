@@ -41,9 +41,40 @@ enum RecordLink {
     }
 }
 
-#if !SWIFT_PACKAGE
+#if canImport(Contacts) && canImport(EventKit)
 import Contacts
 import EventKit
+
+/// Only account-backed stores. Don't rely on the display name or on the
+/// device's default calendar, which can point to an "On My…" store.
+enum AccountStore {
+    static func includes(_ type: CNContainerType) -> Bool {
+        type == .cardDAV || type == .exchange || (type == .local && planningFixture)
+    }
+
+    static func includes(_ type: EKSourceType) -> Bool {
+        type == .calDAV || type == .exchange || type == .mobileMe || (type == .local && planningFixture)
+    }
+
+    static func includes(_ calendar: EKCalendar) -> Bool {
+        guard let source = calendar.source else { return false }
+        return includes(source.sourceType)
+    }
+
+    private static var planningFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator) && os(iOS) && !SWIFT_PACKAGE
+        let process = ProcessInfo.processInfo
+        return (process.arguments.contains("--keyline-planning-test") ||
+                process.arguments.contains("--keyline-planning-reopen")) &&
+            process.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-large-Debug-") == true
+        #else
+        return false
+        #endif
+    }
+}
+#endif
+
+#if !SWIFT_PACKAGE
 #if os(iOS)
 import ContactsUI
 import EventKitUI
@@ -69,7 +100,7 @@ enum RecordHandoff {
         }
     }
 
-    // Refetch on demand. Never search by title or trust an imported abbreviation
+    // Refetch on demand. Never search by title or trust a saved abbreviation
     // to supply a URL. The caller rechecks the query before presenting the result.
     @MainActor
     static func resolve(_ item: SearchItem, model: LauncherModel) async throws -> RecordHandoff {
@@ -81,8 +112,22 @@ enum RecordHandoff {
             #else
             let keys = CNContactIdentifierKey as NSString
             #endif
-            let contact = await Task.detached(priority: .userInitiated) {
-                try? CNContactStore().unifiedContact(withIdentifier: person.identifier, keysToFetch: [keys])
+            let contact = await Task.detached(priority: .userInitiated) { () -> CNContact? in
+                let store = CNContactStore()
+                let owner = CNContainer.predicateForContainerOfContact(withIdentifier: person.identifier)
+                guard let containers = try? store.containers(matching: owner),
+                      containers.contains(where: { AccountStore.includes($0.type) }) else { return nil }
+                let request = CNContactFetchRequest(keysToFetch: [keys])
+                request.predicate = CNContact.predicateForContacts(withIdentifiers: [person.identifier])
+                request.unifyResults = false
+                var result: CNContact?
+                do {
+                    try store.enumerateContacts(with: request) { match, stop in
+                        result = match
+                        stop.pointee = true
+                    }
+                } catch { return nil }
+                return result
             }.value
             guard let contact, contact.identifier == person.identifier,
                   model.contact(item) != nil else { throw Failure.unavailable }
@@ -99,8 +144,10 @@ enum RecordHandoff {
             // the selected time and check all IDs to avoid opening another week.
             let result = await Task.detached(priority: .userInitiated) { () -> (EKEventStore, EKEvent)? in
                 let store = EKEventStore()
+                let calendars = store.calendars(for: .event).filter(AccountStore.includes)
+                guard !calendars.isEmpty else { return nil }
                 let predicate = store.predicateForEvents(withStart: detail.start.addingTimeInterval(-1),
-                                                         end: detail.start.addingTimeInterval(1), calendars: nil)
+                                                         end: detail.start.addingTimeInterval(1), calendars: calendars)
                 let match = store.events(matching: predicate).first { event in
                     event.status != .canceled && event.startDate == detail.start &&
                     event.eventIdentifier == detail.identity.eventID &&
@@ -122,7 +169,7 @@ enum RecordHandoff {
             let current = await Task.detached(priority: .userInitiated) {
                 let store = EKEventStore()
                 guard let reminder = store.calendarItem(withIdentifier: detail.localID) as? EKReminder,
-                      !reminder.isCompleted else { return false }
+                      let list = reminder.calendar, AccountStore.includes(list), !reminder.isCompleted else { return false }
                 return reminder.calendarItemIdentifier == detail.localID
             }.value
             guard current, model.reminder(item)?.localID == detail.localID else { throw Failure.unavailable }

@@ -7,8 +7,3 @@
 
 // Google Sign-In on Mac requires Apple Development signing and its Keychain group.
 // KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS.entitlements
-
-// Optional, after enabling iCloud Key-value storage for this app ID:
-// KEYLINE_ICLOUD_LEARNING_ENABLED = YES
-// KEYLINE_IOS_ENTITLEMENTS = Configuration/Keyline.iOS-iCloud.entitlements
-// KEYLINE_MAC_ENTITLEMENTS = Configuration/Keyline.macOS-iCloud.entitlements

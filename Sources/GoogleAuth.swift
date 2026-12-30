@@ -26,7 +26,7 @@ final class GoogleAuth {
     private let builtIn: GoogleClient?
     private let defaults: UserDefaults
     private let makeOAuth: (GoogleClient) -> GoogleOAuth
-    private(set) var imported: GoogleClient?
+    private var imported: GoogleClient?
     var client: GoogleClient? { imported ?? builtIn }
     private var credential: DriveCredential?
     private var bearer: (token: String, expires: Date)?
@@ -40,20 +40,12 @@ final class GoogleAuth {
          makeOAuth: @escaping (GoogleClient) -> GoogleOAuth = { GoogleOAuth(client: $0) }) {
         self.defaults = defaults
         self.makeOAuth = makeOAuth
-        let bundleID = bundle.bundleIdentifier ?? ""
         let configured = bundle.object(forInfoDictionaryKey: "GIDClientID") as? String ?? ""
-        builtIn = try? GoogleClient.parse(Data(configured.utf8), bundleID: bundleID)
-        if let value = defaults.string(forKey: Self.overrideKey) {
-            imported = try? GoogleClient.parse(Data(value.utf8), bundleID: bundleID)
+        builtIn = try? GoogleClient.parse(Data(configured.utf8))
+        if defaults.string(forKey: Self.sessionKey).flatMap(UUID.init(uuidString:)) != nil,
+           let value = defaults.string(forKey: Self.overrideKey) {
+            imported = try? GoogleClient.parse(Data(value.utf8))
         }
-    }
-
-    func configure(_ value: GoogleClient?) throws {
-        guard value != imported else { return }
-        // Never pair a new client with a previous client's refresh token.
-        if defaults.string(forKey: Self.sessionKey) != nil { try signOut() }
-        imported = value
-        defaults.set(value?.id, forKey: Self.overrideKey)
     }
 
     var hasSavedSignIn: Bool {
@@ -190,6 +182,8 @@ final class GoogleAuth {
         credential = nil
         bearer = nil
         warning = nil
+        imported = nil
+        defaults.removeObject(forKey: Self.overrideKey)
         defaults.set("disconnected", forKey: Self.sessionKey)
     }
 
@@ -207,7 +201,7 @@ private enum AccessError: LocalizedError {
     case configuration, browser, reconnect, keychain
     var errorDescription: String? {
         switch self {
-        case .configuration: "Open Accounts to add the Google iOS client ID."
+        case .configuration: "Google sign-in is unavailable in this build."
         case .browser: "Open Keyline in the foreground and try Google sign-in again."
         case .reconnect: "Sign in to Google again and allow access to Drive file information."
         case .keychain: "Keychain is unavailable. Unlock the device and allow Keyline access, then try again."
@@ -272,14 +266,14 @@ private final class SignInBrowser: NSObject, ASWebAuthenticationPresentationCont
     }
 }
 
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && (os(macOS) || targetEnvironment(simulator))
 extension GoogleAuth {
     // An in-memory sign-in for the disposable simulator. Do not read or
     // write a Google credential in the simulator's Keychain.
     static func simulatedDrive(permissionID: String, transport: @escaping GoogleOAuth.Transport) -> GoogleAuth {
         let defaults = UserDefaults(suiteName: "org.pinney.keyline.drive-fixture")!
         let account = Account(id: "drive:" + permissionID, email: "fixture@example.invalid")
-        let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8), bundleID: "")
+        let client = try! GoogleClient.parse(Data("12345-simulator.apps.googleusercontent.com".utf8))
         let id = UUID()
         defaults.setVolatileDomain([sessionKey: id.uuidString], forName: UserDefaults.argumentDomain)
         let auth = GoogleAuth(defaults: defaults) { GoogleOAuth(client: $0, transport: transport) }

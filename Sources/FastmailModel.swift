@@ -13,7 +13,7 @@ final class FastmailModel {
         var searchMessage: String?
     }
 
-    #if DEBUG && targetEnvironment(simulator) && os(iOS)
+    #if DEBUG && (os(macOS) || targetEnvironment(simulator))
     let service = SimulatorFastmail.source() ?? FastmailSource()
     #else
     let service = FastmailSource()

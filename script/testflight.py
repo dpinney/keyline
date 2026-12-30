@@ -93,28 +93,25 @@ def prepare_keychain_access(app, team, directory):
 
     Xcode reads requested entitlements from the archived signatures. These
     temporary signatures use no identity. Xcode replaces them during export.
-    Only the host can read both groups, with its original group still first.
+    Keep the original app group for existing Drive and Fastmail credentials.
     """
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise SystemExit("Invalid team for Keychain groups.")
     host = f"{team}.org.pinney.keyline"
-    share = host + ".Share"
-    plugin = app / "PlugIns" / "KeylineShare.appex"
-    for bundle, groups in [(plugin, [share]), (app, [host, share])]:
-        entitlements = {
-            "application-identifier": groups[0],
-            "com.apple.developer.team-identifier": team,
-            "keychain-access-groups": groups,
-        }
-        path = directory / (bundle.name + ".plist")
-        path.write_bytes(plistlib.dumps(entitlements))
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
-                        "--entitlements", str(path), str(bundle)], check=True)
-        output = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(bundle)],
-                                check=True, stdout=subprocess.PIPE)
-        if plistlib.loads(output.stdout) != entitlements:
-            raise SystemExit("Unexpected Keychain permissions in the iPhone archive.")
-    print("Checked separate Keychain groups for Keyline and Share.")
+    entitlements = {
+        "application-identifier": host,
+        "com.apple.developer.team-identifier": team,
+        "keychain-access-groups": [host],
+    }
+    path = directory / (app.name + ".plist")
+    path.write_bytes(plistlib.dumps(entitlements))
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
+                    "--entitlements", str(path), str(app)], check=True)
+    output = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(app)],
+                            check=True, stdout=subprocess.PIPE)
+    if plistlib.loads(output.stdout) != entitlements:
+        raise SystemExit("Unexpected Keychain permissions in the iPhone archive.")
+    print("Verified Keyline’s app-only Keychain group.")
 
 
 def prepare_mac_access(app, team, directory):

@@ -3,18 +3,13 @@ import Foundation
 import CryptoKit
 #endif
 
-/// A small, device-local record of actions, independent of Return targets,
-/// paired learning and the contents of the selected item.
+/// Store action fingerprints, never names, addresses or the selected item's text.
 struct DestinationHistory: Codable, Sendable {
     private enum Family: String, Codable, Sendable {
-        case command, person, folder, shortcut, app
+        case command, person
 
         init(id: String) {
-            if id.hasPrefix("contact:") { self = .person }
-            else if id.hasPrefix("file:") { self = .folder }
-            else if id.hasPrefix("send:app:") { self = .app }
-            else if id.hasPrefix("send:") { self = .command }
-            else { self = .shortcut }
+            self = id.hasPrefix("contact:") ? .person : .command
         }
     }
 
@@ -33,8 +28,7 @@ struct DestinationHistory: Codable, Sendable {
     // Never make a subject key from a filename, message or recipient.
     static func subject(_ item: SearchItem) -> String {
         switch item.source {
-        case .files, .drive: item.source.rawValue + (item.isFolder ? ".folder" : ".document")
-        case .bookmark, .safari: "page"
+        case .drive: item.source.rawValue + (item.isFolder ? ".folder" : ".document")
         default: item.source.rawValue
         }
     }
@@ -53,7 +47,7 @@ struct DestinationHistory: Codable, Sendable {
     }
 
     /// Resolve all suggestions from the current compatibility list. A learned
-    /// address or format always leads back to the parent, never to its value.
+    /// address always leads back to the parent, never to its value.
     func suggestions(for subject: String, candidates: [SearchItem],
                      fingerprint: (String) -> Data) -> [SearchItem] {
         guard let history = recent[subject], history.count >= 2 else { return [] }
@@ -84,7 +78,7 @@ struct DestinationHistory: Codable, Sendable {
         return suggestions + defaults.filter { !ids.contains($0.id) }
     }
 
-    private static let key = "tabHistory.v1"
+    private static let key = "tabHistory.v2"
 
     static func load(from defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: key), data.count < 32_768,
@@ -101,11 +95,9 @@ struct DestinationHistory: Codable, Sendable {
 extension SendChoice.Action {
     func suggestedID(rowID: String, originID: String) -> String? {
         switch self {
-        case .group, .subject: nil
+        case .contacts, .subject: nil
         case .address(let person, _), .person(let person):
             person.id == originID ? "send:write" : person.id
-        case .run(let id, _, _): rowID == "send:1tht" ? rowID : id
-        case .copy(let destination): destination
         case .plan(let kind): "send:" + kind.rawValue
         default: rowID
         }

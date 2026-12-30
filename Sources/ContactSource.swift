@@ -45,7 +45,7 @@ final class ContactSource {
 
     var canRead: Bool { status == .authorized || limited }
     // iOS can swap allowed contacts without changing either the status or
-    // the count. Never rely on a file refresh or a notification to notice it.
+    // the count. Never rely on a notification to notice it.
     var refreshOnActivation: Bool { limited || (loadedAccess != nil && loadedAccess != status) }
 
     func discard() {
@@ -128,21 +128,27 @@ private actor ContactReader {
             CNContactEmailAddressesKey as NSString,
             CNContactPostalAddressesKey as NSString,
         ])
-        request.unifyResults = true
+        // Unified contacts can include phone numbers from a linked device-only
+        // card. Ask for the account cards themselves on both platforms.
+        request.unifyResults = false
 
         let formatter = ContactFormatter()
         var items: [SearchItem] = []
         var details: [String: ContactDetail] = [:]
 
-        try store.enumerateContacts(with: request) { contact, stop in
-            if Task.isCancelled {
-                stop.pointee = true
-                return
+        for container in try store.containers(matching: nil) where AccountStore.includes(container.type) {
+            try Task.checkCancellation()
+            request.predicate = CNContact.predicateForContactsInContainer(withIdentifier: container.identifier)
+            try store.enumerateContacts(with: request) { contact, stop in
+                if Task.isCancelled {
+                    stop.pointee = true
+                    return
+                }
+                let (item, detail) = formatter.entry(for: contact)
+                guard details[item.id] == nil else { return }
+                details[item.id] = detail
+                items.append(item)
             }
-
-            let (item, detail) = formatter.entry(for: contact)
-            details[item.id] = detail
-            items.append(item)
         }
 
         try Task.checkCancellation()

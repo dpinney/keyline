@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import testflight
-from verify_iphone import verify_export_compliance, verify_upload_sdk, verify_share
+from verify_iphone import verify_export_compliance, verify_upload_sdk, verify_cloud_bundle
 
 
 class TestFlightTests(unittest.TestCase):
@@ -44,23 +44,29 @@ class TestFlightTests(unittest.TestCase):
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
 
-    def test_embedded_extension_must_match_app(self):
+    def test_cloud_bundle_has_three_permission_descriptions_and_no_extensions(self):
         app = self.archive / "Products/Applications/Keyline.app"
-        plugin = app / "PlugIns/KeylineShare.appex"
-        plugin.mkdir(parents=True)
-        info = {"CFBundleIdentifier": "org.pinney.keyline", "CFBundleVersion": "28",
-                "CFBundleShortVersionString": "0.10.0"}
-        with self.assertRaises(SystemExit):
-            verify_share(app, info)
-        embedded = dict(info, CFBundleIdentifier="org.pinney.keyline.Share",
-                        NSExtension={"NSExtensionPointIdentifier": "com.apple.share-services"})
-        (plugin / "KeylineShare").touch()
-        (plugin / "Info.plist").write_bytes(plistlib.dumps(embedded))
-        verify_share(app, info)
-        for key in info:
-            (plugin / "Info.plist").write_bytes(plistlib.dumps(dict(embedded, **{key: "wrong"})))
+        info = plistlib.loads((testflight.CONFIG / "Info.plist").read_bytes())
+        verify_cloud_bundle(app, info)
+        for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
+                    "NSRemindersFullAccessUsageDescription"):
             with self.assertRaises(SystemExit):
-                verify_share(app, info)
+                verify_cloud_bundle(app, {k: v for k, v in info.items() if k != key})
+        with self.assertRaises(SystemExit):
+            verify_cloud_bundle(app, dict(info, NSAppDataUsageDescription="Unexpected"))
+        (app / "PlugIns/Old.appex").mkdir(parents=True)
+        with self.assertRaises(SystemExit):
+            verify_cloud_bundle(app, info)
+
+    def test_sandbox_cannot_read_local_libraries_or_ask_for_file_grants(self):
+        required = {"com.apple.security.app-sandbox", "com.apple.security.network.client",
+                    "com.apple.security.personal-information.calendars",
+                    "com.apple.security.personal-information.addressbook"}
+        for name in ("Keyline.macOS-Local", "Keyline.macOS", "Keyline.iOS"):
+            entitlements = plistlib.loads((testflight.CONFIG / (name + ".entitlements")).read_bytes())
+            groups = entitlements.pop("keychain-access-groups", [])
+            self.assertEqual(len(groups), 0 if name.endswith("-Local") else 1)
+            self.assertEqual(entitlements, {} if name == "Keyline.iOS" else dict.fromkeys(required, True))
 
     def test_export_compliance_requires_a_boolean_declaration(self):
         key = "ITSAppUsesNonExemptEncryption"
@@ -100,7 +106,7 @@ class TestFlightTests(unittest.TestCase):
                     testflight.upload(self.archive)
         self.run_xcode.assert_not_called()
 
-    def test_keychain_permissions_are_asymmetric(self):
+    def test_keychain_keeps_the_original_app_group_only(self):
         signatures = {}
         def simulate(args, **kwargs):
             self.assertEqual(args[0], "/usr/bin/codesign")
@@ -112,8 +118,7 @@ class TestFlightTests(unittest.TestCase):
         app = self.root / "Keyline.app"
         testflight.prepare_keychain_access(app, "A123456789", self.root)
         groups = [plistlib.loads(value)["keychain-access-groups"] for value in signatures.values()]
-        self.assertEqual(groups, [["A123456789.org.pinney.keyline.Share"],
-                                  ["A123456789.org.pinney.keyline", "A123456789.org.pinney.keyline.Share"]])
+        self.assertEqual(groups, [["A123456789.org.pinney.keyline"]])
 
     @patch.object(testflight, "prepare_keychain_access")
     def test_internal_only_export_and_private_key_lifetime(self, prepare):

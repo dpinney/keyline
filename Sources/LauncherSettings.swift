@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #endif
@@ -14,51 +13,36 @@ struct LauncherSettings: View {
     @State private var path: [SettingsPane]
     #endif
 
-    @State private var importType: SettingsImport = .folder
-    @State private var showingImporter = false
-    @State private var exporting = false
-    @State private var confirmingHistoryReset = false
-    @State private var learningDocument: LearningDocument?
-    @State private var errorMessage: String?
+    @State private var confirmingReset = false
 
     #if os(macOS)
     init(model: LauncherModel, launcher: MacLauncherDelegate?, initialSection: SearchSource?) {
         self.model = model
         self.launcher = launcher
-        _selection = State(initialValue: SettingsPane(source: initialSection) ?? .files)
+        _selection = State(initialValue: SettingsPane.source(initialSection ?? .drive))
     }
     #else
     init(model: LauncherModel, initialSection: SearchSource?) {
         self.model = model
-        _path = State(initialValue: SettingsPane(source: initialSection).map { [$0] } ?? [])
+        _path = State(initialValue: initialSection.map { [.source($0)] } ?? [])
     }
     #endif
 
     var body: some View {
         settings
-            .fileImporter(isPresented: $showingImporter, allowedContentTypes: importType.contentTypes,
-                          allowsMultipleSelection: importType == .documents, onCompletion: receiveImport)
-            .fileExporter(isPresented: $exporting, document: learningDocument,
-                          contentType: .json, defaultFilename: "Keyline-Learning.json") { result in
-                if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                    errorMessage = error.localizedDescription
-                }
-            }
-            .alert("Keyline settings", isPresented: Binding(
-                get: { (errorMessage ?? model.actionError) != nil },
-                set: { if !$0 { errorMessage = nil; model.actionError = nil } }
+            .alert("Keyline", isPresented: Binding(
+                get: { model.actionError != nil },
+                set: { if !$0 { model.actionError = nil } }
             )) {
-                Button("OK") { errorMessage = nil; model.actionError = nil }
-            } message: {
-                Text(errorMessage ?? model.actionError ?? "")
-            }
+                Button("OK") { model.actionError = nil }
+            } message: { Text(model.actionError ?? "") }
     }
 
     #if os(macOS)
     private var settings: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Keyline settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Keyline Settings").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Done") { dismiss() }
             }
@@ -69,20 +53,27 @@ struct LauncherSettings: View {
                 List(selection: Binding<SettingsPane?>(
                     get: { selection }, set: { if let pane = $0 { selection = pane } }
                 )) { navigation }
-                .listStyle(.inset)
-                .frame(width: 246)
+                .listStyle(.sidebar)
+                .frame(width: 222)
                 Divider()
-                detail(selection)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(selection.title)
+                        .font(.title2.weight(.semibold))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .accessibilityAddTraits(.isHeader)
+                    detail(selection)
+                }
             }
         }
-        .frame(width: 735, height: 628)
+        .frame(width: 710, height: 525)
     }
     #else
     private var settings: some View {
         NavigationStack(path: $path) {
             List { navigation }
                 .listStyle(.insetGrouped)
-                .navigationTitle("Keyline settings")
+                .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { done }
                 .navigationDestination(for: SettingsPane.self) { pane in
@@ -102,19 +93,17 @@ struct LauncherSettings: View {
     #endif
 
     private var navigation: some View {
-        ForEach(SettingsGroup.visible, id: \.self) { group in
+        ForEach(SettingsGroup.allCases, id: \.self) { group in
             Section {
                 ForEach(group.panes, id: \.self) { pane in
                     #if os(macOS)
-                    if pane != .updates || launcher != nil {
-                        rowLabel(pane)
-                            .tag(pane)
-                            .listRowSeparator(.hidden)
-                            .accessibilityIdentifier("settings-\(pane.rawValue)")
-                    }
+                    rowLabel(pane)
+                        .tag(pane)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("settings-\(pane.key)")
                     #else
                     NavigationLink(value: pane) { rowLabel(pane) }
-                        .accessibilityIdentifier("settings-\(pane.rawValue)")
+                        .accessibilityIdentifier("settings-\(pane.key)")
                     #endif
                 }
             } header: {
@@ -148,65 +137,24 @@ struct LauncherSettings: View {
 
     private func summary(_ pane: SettingsPane) -> String {
         switch pane {
-        case .files: fileSummary
-        case .mail: mailSummary
-        case .personal: "Calendar, Contacts & Reminders"
-        case .sync:
-            model.pairing.connected ? "Paired with \(model.peerLabel)" : "Pair with your \(model.peerLabel)"
-        case .drive:
-            model.account != nil ? "\(model.driveCount.formatted()) indexed"
-                : model.googleConfigured ? "Sign in with Google" : "Requires a Google client ID"
-        #if os(macOS)
-        case .device: model.platformExtras ? "Spotlight and local apps" : "Off"
-        case .general: "Hotkey and suggestions"
-        case .updates: "Installed \(UpdateSettings.installed)"
-        #else
-        case .general: "Suggestions and learning"
-        #endif
+        case .general:
+            #if os(macOS)
+            "Hotkey, suggestions and updates"
+            #else
+            "Suggestions and search history"
+            #endif
+        case .source(let source):
+            model.summary(for: source)
         }
-    }
-
-    private var fileSummary: String {
-        let folders = model.folderRoots.count
-        let pins = model.pinnedFiles.count
-        guard folders > 0 else {
-            return pins > 0 ? "\(pins.formatted()) pinned" : "iCloud Drive and folders"
-        }
-        let label = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
-        return pins > 0 ? "\(label) · \(pins.formatted()) pinned" : label
-    }
-
-    private var mailSummary: String {
-        guard model.mailUsername != nil || model.fastmail.username != nil else { return "Fastmail and iCloud Mail" }
-        let count = model.mailCount + model.fastmail.count
-        if count == 0 { return model.fastmail.busy || model.mailBusy ? "Checking mail…" : "Connected" }
-        return count == 1 ? "1 recent message" : "\(count.formatted()) recent messages"
-    }
-
-    private func show(_ pane: SettingsPane) {
-        #if os(macOS)
-        selection = pane
-        #else
-        path.append(pane)
-        #endif
     }
 
     private func detail(_ pane: SettingsPane) -> some View {
         Form {
             switch pane {
-            case .files: FileAccessSettings(model: model, pick: pick)
-            case .personal: PersonalAccessSettings(model: model)
-            case .mail: MailAccountSettings(model: model)
-            case .sync:
-                DeviceSyncSettings(model: model, show: show)
-            case .drive: GoogleDriveSettings(model: model) { show(.files) }
+            case .source(.drive): GoogleDriveSettings(model: model)
+            case .source(.mail): FastmailSettings(model: model)
+            case .source(let source): AppleAccessSettings(model: model, source: source)
             case .general: general
-            #if os(macOS)
-            case .updates:
-                if let launcher { UpdateSettings(launcher: launcher) }
-            case .device:
-                MacSourceSettings(model: model, addFolder: { pick(.folder) }, manageFolders: { show(.files) })
-            #endif
             }
         }
         .id(pane)
@@ -216,154 +164,39 @@ struct LauncherSettings: View {
         #endif
     }
 
-    private var cloudAvailable: Bool {
-        (Bundle.main.object(forInfoDictionaryKey: "KeylineICloudLearningEnabled") as? String) == "YES"
-    }
-
     @ViewBuilder
     private var general: some View {
         #if os(macOS)
         if let launcher { MacShortcutSettings(launcher: launcher) }
         #endif
-        Section("Search") {
-            Toggle("Show example files", isOn: Binding(
-                get: { model.showExamples },
-                set: { enabled in Task { await model.setExamples(enabled) } }
-            ))
-        }
         Section {
-            Toggle("Suggest frequent destinations", isOn: Binding(
+            Toggle("Suggest frequent actions", isOn: Binding(
                 get: { model.suggestsDestinations }, set: model.setSuggestsDestinations
             ))
             .accessibilityIdentifier("tab-suggestions")
-            if model.hasDestinationHistory {
-                Button("Clear destination history…", role: .destructive) { confirmingHistoryReset = true }
-                    .confirmationDialog("Clear destination history on this device?",
-                                        isPresented: $confirmingHistoryReset, titleVisibility: .visible) {
-                        Button("Clear history", role: .destructive) { model.resetDestinationHistory() }
-                    } message: {
-                        Text("Your favorites and learned abbreviations will stay the same.")
-                    }
-            }
-        } header: {
-            Text("Actions")
-        } footer: {
-            Text("Press Tab or tap the arrow on a result to see frequent destinations first. History stays on this device.")
-        }
-        Section {
-            if cloudAvailable {
-                Toggle("Sync learning with iCloud", isOn: Binding(
-                    get: { model.syncLearning },
-                    set: model.setSyncLearning
-                ))
-            }
-            Button("Export learning", systemImage: "square.and.arrow.up") {
-                do {
-                    learningDocument = LearningDocument(bytes: try model.exportLearning())
-                    exporting = true
-                } catch {
-                    errorMessage = error.localizedDescription
+            Button("Clear search history…", role: .destructive) { confirmingReset = true }
+                .confirmationDialog("Clear your search history on this device?",
+                                    isPresented: $confirmingReset, titleVisibility: .visible) {
+                    Button("Clear history", role: .destructive) { model.clearLearning() }
+                } message: {
+                    Text("This removes recents, favorites, abbreviations and action suggestions. Your accounts stay connected.")
                 }
-            }
-            Button("Import learning", systemImage: "square.and.arrow.down") { pick(.learning) }
         } header: {
-            Text("Learning")
+            Text("Search")
         } footer: {
-            Text("Transfer favorites, recents and abbreviations manually. Use Device Sync to keep shared items up to date.")
+            Text("Keyline remembers what you open on this device. Press Tab or tap the actions button on a result to see what you can do with it.")
         }
-    }
-
-    private func pick(_ type: SettingsImport) {
         #if os(macOS)
-        if type == .folder || type == .copyFolder {
-            MacFolderPicker.choose(writable: type == .copyFolder) { url in
-                selection = .files
-                Task { await model.addFolder(url, writable: type == .copyFolder) }
-            }
-            return
+        if let launcher { UpdateSettings(launcher: launcher) }
+        #else
+        Section {
+            LabeledContent("Keyline", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
         }
         #endif
-        importType = type
-        showingImporter = true
-    }
-
-    private func receiveImport(_ result: Result<[URL], Error>) {
-        do {
-            let urls = try result.get()
-            guard let url = urls.first else { return }
-            switch importType {
-            case .documents:
-                Task { await model.addFiles(urls) }
-            case .learning:
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-                try model.importLearning(bytes)
-            case .folder, .copyFolder:
-                let writable = importType == .copyFolder
-                Task { await model.addFolder(url, writable: writable) }
-            }
-        } catch CocoaError.userCancelled {
-            return
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-}
-
-enum SettingsImport {
-    case folder, copyFolder, documents, learning
-
-    var contentTypes: [UTType] {
-        switch self {
-        case .folder, .copyFolder: [.folder]
-        case .documents: [.data, .package]
-        case .learning: [.json]
-        }
-    }
-}
-
-struct LearningDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
-    let bytes: Data
-
-    init(bytes: Data) { self.bytes = bytes }
-
-    init(configuration: ReadConfiguration) throws {
-        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        self.bytes = bytes
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: bytes)
     }
 }
 
 #if os(macOS)
-@MainActor
-enum MacFolderPicker {
-    // Resolve Finder aliases before the system creates the security extension.
-    static func choose(writable: Bool, onPick: @escaping (URL) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.resolvesAliases = true
-        panel.directoryURL = FolderCatalog.accountHome
-        panel.prompt = writable ? "Add Destination" : "Add Folder"
-        panel.message = writable ? "Choose a folder where Keyline can save copies."
-            : "Choose a folder or Finder alias to index filenames."
-        let handle: (NSApplication.ModalResponse) -> Void = { response in
-            if response == .OK, let url = panel.url { onPick(url) }
-        }
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            panel.begin(completionHandler: handle)
-        }
-    }
-}
-
 private struct MacShortcutSettings: View {
     @ObservedObject var launcher: MacLauncherDelegate
 
@@ -415,17 +248,6 @@ private struct UpdateSettings: View {
                     .foregroundStyle(.secondary)
             } else {
                 Button("Get the Mac installer for automatic updates…") { launcher.checkForUpdate() }
-            }
-        }
-        if launcher.canUpdate {
-            Section {
-                Button("Remove old update token…") { launcher.checkForUpdate("account") }
-                    .disabled(launcher.checkingUpdate)
-                Link("Download Mac installer", destination: URL(string: "https://github.com/dpinney/keyline/releases/latest/download/Keyline-Mac-Installer.zip")!)
-            } header: {
-                Text("Verified releases")
-            } footer: {
-                Text("Updates verify the public build and download. No GitHub login is needed. For a manual update, quit Keyline and run the installer over your existing copy.")
             }
         }
     }

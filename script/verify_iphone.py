@@ -24,17 +24,15 @@ def verify_export_compliance(info):
         sys.exit("Review the export compliance declaration before uploading Keyline.")
 
 
-def verify_share(app, info):
-    extension = app / "PlugIns" / "KeylineShare.appex"
-    if not (extension / "Info.plist").is_file():
-        sys.exit("Missing Keyline Share extension.")
-    plugin = plistlib.loads((extension / "Info.plist").read_bytes())
-    if (plugin.get("CFBundleIdentifier") != info["CFBundleIdentifier"] + ".Share"
-            or any(plugin.get(key) != info[key] for key in ("CFBundleVersion", "CFBundleShortVersionString"))
-            or plugin.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.share-services"
-            or not (extension / "KeylineShare").is_file()):
-        sys.exit("Check the Share extension bundle ID, versions, executable and activation.")
-    print("Verified embedded Keyline Share extension.")
+def verify_cloud_bundle(app, info):
+    if any((app / "PlugIns").glob("*.appex")):
+        sys.exit("Unexpected extension in the iPhone app.")
+    if "NSAppDataUsageDescription" in info or "KeylineICloudLearningEnabled" in info:
+        sys.exit("Unexpected local data or sync capability in the iPhone app.")
+    for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
+                "NSRemindersFullAccessUsageDescription"):
+        if not info.get(key):
+            sys.exit(f"Missing Apple account permission description for {key}.")
 
 
 def verify(app):
@@ -43,7 +41,7 @@ def verify(app):
     if info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"]:
         verify_upload_sdk(info)
         verify_export_compliance(info)
-    verify_share(app, info)
+    verify_cloud_bundle(app, info)
     if not any("keyline" in entry.get("CFBundleURLSchemes", []) for entry in info.get("CFBundleURLTypes", [])):
         sys.exit("The built app did not register keyline://search.")
 
@@ -51,9 +49,9 @@ def verify(app):
         privacy = plistlib.load(stream)
     reasons = {entry["NSPrivacyAccessedAPIType"]: entry["NSPrivacyAccessedAPITypeReasons"]
                for entry in privacy["NSPrivacyAccessedAPITypes"]}
-    # Full Text checks modification dates on files the user chose in Files.
-    if "3B52.1" not in reasons.get("NSPrivacyAccessedAPICategoryFileTimestamp", []):
-        sys.exit("Missing privacy reason for reading metadata of user-selected files.")
+    # Only interrupted Quick Look previews in the app container need timestamps.
+    if "C617.1" not in reasons.get("NSPrivacyAccessedAPICategoryFileTimestamp", []):
+        sys.exit("Missing privacy reason for reading metadata of files in the app container.")
     if "CA92.1" not in reasons.get("NSPrivacyAccessedAPICategoryUserDefaults", []):
         sys.exit("Missing privacy reason for Keyline's own defaults.")
 
@@ -65,7 +63,7 @@ def verify(app):
         sys.exit("Xcode did not register Open Keyline Search as an app shortcut.")
 
     binary = (app / info["CFBundleExecutable"]).read_bytes()
-    if any(marker in binary for marker in (b"KEYLINE_UI_DRIVE", b"--keyline-smoke-test")):
+    if any(marker in binary for marker in (b"KEYLINE_UI_DRIVE", b"KEYLINE_UI_FASTMAIL", b"--keyline-smoke-test", b"--keyline-planning-test")):
         sys.exit("Simulator fixture present in Release app.")
     print(f"Verified the {info['CFBundleSupportedPlatforms'][0]} shortcut, URL scheme, privacy manifest and Release binary.")
 

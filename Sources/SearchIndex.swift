@@ -8,58 +8,57 @@ struct SearchUsage: Codable, Equatable, Sendable {
         let stamp: UInt64
         let deviceID: String
         let explicit: Bool
-        // Deletions leave a marker with no target. Relearning carries the
-        // reset stamp so an old explicit assignment cannot win on import.
-        var resetStamp: UInt64?
-        var privateDeletion: Bool?
-        // Remember which portable record was unassigned, so a paired device can
-        // drop the same abbreviation without exporting device-specific queries.
-        var pairedResetID: String?
-        var desktopDrive: Bool?
-        var mailRowID: Int64?
-
-        var hasTarget: Bool { !itemID.isEmpty }
-
-        func wins(over other: Self) -> Bool {
-            if resetStamp != other.resetStamp { return (resetStamp ?? 0) > (other.resetStamp ?? 0) }
-            if hasTarget != other.hasTarget { return hasTarget }
-            if explicit != other.explicit { return explicit }
-            // Keep the first learned winner. The latest explicit assignment wins.
-            if stamp != other.stamp { return explicit ? stamp > other.stamp : stamp < other.stamp }
-            if deviceID != other.deviceID { return deviceID < other.deviceID }
-            return itemID < other.itemID
-        }
     }
 
     private var deviceID = UUID().uuidString
     private var clock: UInt64 = 0
     private var countsByItem: [String: [String: Int]] = [:]
     private var preferences: [String: Preference] = [:]
-    private var spotlightURLs: [String: URL]?
 
-    // Optional additions keep 0.8 learning files readable. Only IDs travel
-    // through the encrypted pairing channel, never titles or message bodies.
+    // Keep the 0.12 shape of learning.json so upgrades keep favorites and
+    // abbreviations. Legacy identity and timestamp fields can still decode.
     private struct Star: Codable, Equatable, Sendable {
         var enabled: Bool
         var stamp: UInt64
         var device: String
-
-        static func newer(_ a: Self, _ b: Self) -> Self {
-            if a.stamp != b.stamp { return a.stamp > b.stamp ? a : b }
-            if a.device != b.device { return a.device < b.device ? a : b }
-            return a.enabled ? b : a
-        }
     }
     private var stars: [String: Star]?
     private var recentOpens: [String: UInt64]?
     private static let recentLimit = 32
+
+    init() {}
+
+    private enum CodingKeys: CodingKey { case clock, deviceID, countsByItem, preferences, stars, recentOpens }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try data.decode(String.self, forKey: .deviceID)
+        clock = try data.decode(UInt64.self, forKey: .clock)
+        countsByItem = try data.decode([String: [String: Int]].self, forKey: .countsByItem)
+            .filter { SearchSource.recognizes($0.key) }
+        let saved = try data.decode([String: Preference].self, forKey: .preferences)
+        preferences = saved.filter { key, value in
+            let suffix = key.hasPrefix(Self.fullTextKeyPrefix)
+                ? key.dropFirst(Self.fullTextKeyPrefix.count) : key[...]
+            guard let end = suffix.firstIndex(of: ":") else { return false }
+            let scope = String(suffix[..<end])
+            return scope.isEmpty ? SearchSource.recognizes(value.itemID)
+                : SearchSource(rawValue: scope)?.owns(value.itemID) == true
+        }
+        stars = try data.decodeIfPresent([String: Star].self, forKey: .stars)?
+            .filter { SearchSource.recognizes($0.key) && $0.value.enabled }
+        recentOpens = try data.decodeIfPresent([String: UInt64].self, forKey: .recentOpens)?
+            .filter { SearchSource.recognizes($0.key) }
+        trimRecents()
+    }
 
     func isFavorite(_ id: String) -> Bool { stars?[id]?.enabled == true }
     func isRecent(_ id: String) -> Bool { recentOpens?[id] != nil }
 
     mutating func setFavorite(_ enabled: Bool, for item: SearchItem) {
         guard enabled != isFavorite(item.id) else { return }
-        let value = Star(enabled: enabled, stamp: nextStamp(), device: deviceID)
+        guard enabled else { stars?[item.id] = nil; return }
+        let value = Star(enabled: true, stamp: nextStamp(), device: deviceID)
         if stars == nil { stars = [:] }
         stars?[item.id] = value
     }
@@ -88,7 +87,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
     fileprivate func learnedHomeIDs(excluding quick: [String]) -> [String] {
         var seen = Set(quick)
         let learned = preferences.compactMap { key, value -> Preference? in
-            key.hasPrefix(":") && value.hasTarget && !seen.contains(value.itemID) ? value : nil
+            key.hasPrefix(":") && !seen.contains(value.itemID) ? value : nil
         }.sorted {
             if $0.explicit != $1.explicit { return $0.explicit }
             return $0.stamp == $1.stamp ? $0.itemID < $1.itemID : $0.stamp > $1.stamp
@@ -116,7 +115,6 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 
     mutating func recordOpen(_ item: SearchItem, query: String, source: SearchSource? = nil, fullText: Bool = false) {
-        rememberSpotlightURL(item)
         if !fullText {
             let stamp = nextStamp()
             if recentOpens == nil { recentOpens = [:] }
@@ -128,12 +126,12 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText),
               preferredID(for: query, source: source, fullText: fullText) == nil else { return }
-        preferences[key] = makePreference(item, key: key, explicit: false)
+        preferences[key] = makePreference(item, explicit: false)
     }
 
     // A mistaken first open should be correctable without silently
     // replacing an explicit abbreviation. Keep a single streak in memory,
-    // outside all persisted, exported and synchronized records.
+    // outside persisted records.
     struct Corrections {
         private var candidate: (key: String, winner: String, alternative: String, count: Int)?
 
@@ -141,7 +139,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
                               fullText: Bool, usage: inout SearchUsage) {
             guard !fullText, query.utf8.count <= 64,
                   let key = SearchUsage.preferenceKey(query, source: source, fullText: false),
-                  let saved = usage.preferences[key], !saved.explicit, saved.hasTarget,
+                  let saved = usage.preferences[key], !saved.explicit,
                   saved.itemID != item.id else { candidate = nil; return }
             if let last = candidate, last.key == key, last.winner == saved.itemID, last.alternative == item.id {
                 if last.count == 2 {
@@ -156,16 +154,7 @@ struct SearchUsage: Codable, Equatable, Sendable {
 
     mutating func setPreferred(_ item: SearchItem, for query: String, source: SearchSource? = nil, fullText: Bool = false) {
         guard let key = Self.preferenceKey(query, source: source, fullText: fullText) else { return }
-        rememberSpotlightURL(item)
-        preferences[key] = makePreference(item, key: key, explicit: true)
-    }
-
-    func spotlightURL(for id: String) -> URL? { spotlightURLs?[id] }
-
-    private mutating func rememberSpotlightURL(_ item: SearchItem) {
-        guard item.source == .files, item.id.hasPrefix("spotlight:"), let url = item.url, url.isFileURL else { return }
-        if spotlightURLs == nil { spotlightURLs = [:] }
-        spotlightURLs?[item.id] = url
+        preferences[key] = makePreference(item, explicit: true)
     }
 
     func openCount(for item: SearchItem) -> Int {
@@ -181,39 +170,15 @@ struct SearchUsage: Codable, Equatable, Sendable {
         return preferences[key]?.itemID
     }
 
-    // Only a row number and the hashed identity are kept on disk. Verify both
-    // when restoring an older message outside the recent subject index.
-    func learnedMailRow(query: String, source: SearchSource?, fullText: Bool) -> (Int64, String)? {
-        guard let key = learnedKey(for: query, source: source, fullText: fullText),
-              let pref = preferences[key], pref.itemID.hasPrefix("mail:local:"),
-              let row = pref.mailRowID else { return nil }
-        return (row, pref.itemID)
-    }
-
     private func preferredKey(for query: String, source: SearchSource?, fullText: Bool) -> String? {
         guard !preferences.isEmpty, let key = Self.preferenceKey(query, source: source, fullText: false) else { return nil }
-        // Before filename-only Spotlight, opening a body hit could train a
-        // shortcut that restored it indefinitely. Keep deliberate aliases.
-        if fullText, let saved = preferences[Self.fullTextKeyPrefix + key], saved.hasTarget {
-            if saved.explicit || !saved.itemID.hasPrefix("spotlight:") {
-                return Self.fullTextKeyPrefix + key
-            }
-            if let url = spotlightURL(for: saved.itemID),
-               SpotlightFilenameQuery(query.split(whereSeparator: \.isWhitespace).map(String.init)).matches(url) {
-                return Self.fullTextKeyPrefix + key
-            }
-        }
-        return preferences[key]?.hasTarget == true ? key : nil
+        if fullText, preferences[Self.fullTextKeyPrefix + key] != nil { return Self.fullTextKeyPrefix + key }
+        return preferences[key] == nil ? nil : key
     }
 
     func learnedID(for query: String, source: SearchSource?, fullText: Bool) -> String? {
         guard let key = learnedKey(for: query, source: source, fullText: fullText) else { return nil }
         return preferences[key]?.itemID
-    }
-
-    func learnedDesktopDrive(for query: String, source: SearchSource?, fullText: Bool) -> Bool {
-        guard let key = learnedKey(for: query, source: source, fullText: fullText) else { return false }
-        return preferences[key]?.desktopDrive == true
     }
 
     /// A global shortcut still applies in the matching source tab, even when
@@ -222,126 +187,22 @@ struct SearchUsage: Codable, Equatable, Sendable {
         if let key = preferredKey(for: query, source: source, fullText: fullText) { return key }
         guard let source, let key = preferredKey(for: query, source: nil, fullText: fullText),
               let id = preferences[key]?.itemID else { return nil }
-        let matches: Bool = switch source {
-        case .files: id.hasPrefix("file:") || id.hasPrefix("pin:") || id.hasPrefix("spotlight:") || id.hasPrefix("drive:")
-        case .drive: id.hasPrefix("drive:") || preferences[key]?.desktopDrive == true
-        case .calendar: id.hasPrefix("calendar:")
-        case .contacts: id.hasPrefix("contact:")
-        case .reminders: id.hasPrefix("reminder:")
-        case .apps: id.hasPrefix("app:")
-        case .shortcuts: id.hasPrefix("shortcut:")
-        case .mail: id.hasPrefix("mail:") || id.hasPrefix("fastmail:")
-        case .safari: id.hasPrefix("safari:")
-        case .bookmark: id.hasPrefix("bookmark:")
-        case .sample: id.hasPrefix("example:")
-        }
-        return matches ? key : nil
+        return source.owns(id) ? key : nil
     }
 
     mutating func forgetPreference(for query: String, source: SearchSource?, fullText: Bool) {
-        guard let key = learnedKey(for: query, source: source, fullText: fullText),
-              let target = preferences[key]?.itemID else { return }
-        let reset = nextStamp()
-        preferences[key] = Preference(itemID: "", stamp: reset, deviceID: deviceID, explicit: false,
-                                      resetStamp: reset, privateDeletion: Self.staysOnDevice(target),
-                                      pairedResetID: Self.portable(target) ? target : nil)
-    }
-
-    mutating func merge(_ other: Self) {
-        clock = max(clock, other.clock)
-        if let incoming = other.stars, !incoming.isEmpty {
-            stars = (stars ?? [:]).merging(incoming, uniquingKeysWith: Star.newer)
-        }
-        if let incoming = other.recentOpens, !incoming.isEmpty {
-            recentOpens = (recentOpens ?? [:]).merging(incoming, uniquingKeysWith: max)
-            trimRecents()
-        }
-        // Each device owns its counter. Max makes repeated imports idempotent.
-        for (itemID, otherCounts) in other.countsByItem {
-            countsByItem[itemID, default: [:]].merge(otherCounts, uniquingKeysWith: max)
-        }
-        preferences.merge(other.preferences) { local, remote in
-            remote.wins(over: local) ? remote : local
-        }
-        if let otherURLs = other.spotlightURLs {
-            spotlightURLs = (spotlightURLs ?? [:]).merging(otherURLs) { current, _ in current }
-        }
-    }
-
-    // The original iCloud store only carries learning records. Favorites
-    // and recency stamps participate in encrypted pairing separately.
-    func hasSameRecords(as other: Self) -> Bool {
-        countsByItem == other.countsByItem && preferences == other.preferences && spotlightURLs == other.spotlightURLs
-    }
-
-    func hasSamePairedRecords(as other: Self) -> Bool {
-        hasSameRecords(as: other) && (stars ?? [:]) == (other.stars ?? [:])
-            && (recentOpens ?? [:]) == (other.recentOpens ?? [:])
-    }
-
-    private static func staysOnDevice(_ id: String) -> Bool {
-        ["contact:", "mail:", "fastmail:", "safari:", "bookmark:", "spotlight:", "file:", "pin:", "shortcut:", "app:"].contains(where: id.hasPrefix)
-    }
-
-    // Encrypted device pairing is separate from legacy iCloud KVS. Only
-    // share IDs that mean the same thing on another device. In particular,
-    // never transmit local paths, contact IDs, message headers or body queries.
-    static func portable(_ id: String) -> Bool {
-        id.hasPrefix("drive:") || id.hasPrefix("fastmail:") ||
-        (id.hasPrefix("mail:") && id.contains(":INBOX:") && !id.hasPrefix("mail:local:")) ||
-        id.hasPrefix("reminder:server:")
-    }
-
-    func pairedLearning(include: (String) -> Bool) -> Self {
-        var copy = self
-        copy.spotlightURLs = nil
-        copy.stars = stars?.filter { Self.portable($0.key) && include($0.key) }
-        copy.recentOpens = recentOpens?.filter { Self.portable($0.key) && include($0.key) }
-        copy.countsByItem = countsByItem.filter { Self.portable($0.key) && include($0.key) }
-        copy.preferences = preferences.filter { key, pref in
-            let id = pref.hasTarget ? pref.itemID : pref.pairedResetID ?? ""
-            return !key.hasPrefix(Self.fullTextKeyPrefix) && Self.portable(id) && include(id)
-        }
-        return copy
-    }
-
-    mutating func mergePaired(_ remote: Self, available: (String) -> Bool) {
-        var incoming = remote.pairedLearning(include: available)
-        incoming.preferences = incoming.preferences.filter { key, pref in
-            guard let local = preferences[key], local.hasTarget else { return true }
-            // A global abbreviation for a local-only file remains local, even
-            // if the other device has assigned the same letters to a shared page.
-            guard Self.portable(local.itemID) else { return false }
-            return pref.hasTarget || pref.pairedResetID == local.itemID
-        }
-        merge(incoming)
-    }
-
-    func forCloudSync() -> Self {
-        // Learned queries may contain private identifiers even under All.
-        var copy = self
-        copy.spotlightURLs = nil
-        copy.stars = nil
-        copy.recentOpens = nil
-        copy.countsByItem = countsByItem.filter { !Self.staysOnDevice($0.key) }
-        copy.preferences = preferences.filter { key, preference in
-            !key.hasPrefix(Self.fullTextKeyPrefix) && preference.privateDeletion != true &&
-                !Self.staysOnDevice(preference.itemID)
-        }
-        return copy
+        guard let key = learnedKey(for: query, source: source, fullText: fullText) else { return }
+        preferences.removeValue(forKey: key)
     }
 
     private mutating func nextStamp() -> UInt64 {
-        // Use wall time across devices and ensure later local assignments still advance.
         let wallTime = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
         if clock < UInt64.max { clock = max(clock + 1, wallTime) }
         return clock
     }
 
-    private mutating func makePreference(_ item: SearchItem, key: String, explicit: Bool) -> Preference {
-        Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit,
-                   resetStamp: preferences[key]?.resetStamp, desktopDrive: item.desktopDrive,
-                   mailRowID: item.mailRowID)
+    private mutating func makePreference(_ item: SearchItem, explicit: Bool) -> Preference {
+        Preference(itemID: item.id, stamp: nextStamp(), deviceID: deviceID, explicit: explicit)
     }
 
     private static func preferenceKey(_ query: String, source: SearchSource?, fullText: Bool) -> String? {
@@ -372,7 +233,7 @@ struct SearchIndex: Sendable {
             let normalized = SearchText.words(item.title)
             sortTitle = normalized.joined(separator: " ")
             // Store each scalar once, with the position of its word. Avoid
-            // one heap allocation per word in large Drive and Safari indexes.
+            // one heap allocation per word in large Drive indexes.
             var letters: [UInt32] = []
             var offsets: [Int] = []
             letters.reserveCapacity(sortTitle.utf8.count)
@@ -394,7 +255,7 @@ struct SearchIndex: Sendable {
         // each contribute one normalized scalar, even in MP3 or DOCX.
         // Keep dotfiles, version numbers and dotted folder names intact.
         private static func fileExtensionLength(_ item: SearchItem) -> UInt8 {
-            guard (item.source == .drive || item.source == .files), !item.isFolder else { return 0 }
+            guard item.source == .drive, !item.isFolder else { return 0 }
             let bytes = item.title.utf8
             var length: UInt8 = 0
             var startsWithLetter = false
@@ -415,8 +276,6 @@ struct SearchIndex: Sendable {
             // JMAP supplies newest first. Keep that order for identical
             // subjects on disk and offline instead of sorting opaque IDs.
             if item.id.hasPrefix("fastmail:"), other.item.id.hasPrefix("fastmail:") { return false }
-            // Apple Mail supplies the row number for the same tie.
-            if let lhs = item.mailRowID, let rhs = other.item.mailRowID, lhs != rhs { return lhs > rhs }
             return item.id < other.item.id
         }
     }
@@ -451,7 +310,6 @@ struct SearchIndex: Sendable {
         let mask: UInt64
         let source: SearchSource
         let keywords: Bool
-        let desktopDrive: Bool
         let first: UInt8
         let symbols: UInt16
         let singleExtra: UInt8
@@ -460,7 +318,6 @@ struct SearchIndex: Sendable {
             mask = entry.titleMask
             source = entry.item.source
             keywords = entry.keywords != nil
-            desktopDrive = entry.item.desktopDrive == true
             symbols = entry.symbols
             first = UInt8(clamping: entry.compact.first ?? 0)
             // Zero sends short titles and one-letter filenames to the
@@ -646,7 +503,7 @@ struct SearchIndex: Sendable {
         @inline(__always)
         func consider(_ entry: Entry, at index: Int) {
             if !replaced.isEmpty && replaced.contains(index) { return }
-            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { return }
+            if let source, source != entry.item.source { return }
             let match: (tier: MatchTier, quality: Int)?
             if index == scopedOffset || (index >= entries.count && entry.item.id == scopedID) {
                 match = (.preference, 0)
@@ -717,7 +574,7 @@ struct SearchIndex: Sendable {
             @inline(__always)
             func visit(_ index: Int) {
                 let filter = filters[index]
-                if let source, !source.includes(filter.source, desktopDrive: filter.desktopDrive) { return }
+                if let source, source != filter.source { return }
                 if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
                    index != scopedOffset, index != globalOffset, !hasExternal,
                    !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
@@ -740,7 +597,7 @@ struct SearchIndex: Sendable {
                 if single > 0, single < 128, !hasExternal, let boosted {
                     for index in offsets {
                         let row = filters[index]
-                        if let source, !source.includes(row.source, desktopDrive: row.desktopDrive) { continue }
+                        if let source, source != row.source { continue }
                         if row.singleExtra == 0 || index == scopedOffset || index == globalOffset || boosted.contains(index) {
                             visit(index)
                         } else {
@@ -768,7 +625,7 @@ struct SearchIndex: Sendable {
                 for index in entries.indices { visit(index) }
             }
         }
-        // Spotlight and remote body matches form a small second index. Keep the
+        // Live results form a small second index. Keep the
         // main one in place instead of copying every row on each partial response.
         for index in additional.indices { consider(additional[index], at: entries.count + index) }
         if limit > 128 { results.sort { $0.precedes($1) } }
@@ -782,7 +639,7 @@ struct SearchIndex: Sendable {
         for id in usage.quickIDs {
             guard let index = offsetsByID[id] else { continue }
             let row = entries[index]
-            if let source, !source.includes(row.item.source, desktopDrive: row.item.desktopDrive == true) { continue }
+            if let source, source != row.item.source { continue }
             results.append(row.item)
             if results.count == limit { return results }
         }
@@ -791,7 +648,7 @@ struct SearchIndex: Sendable {
             guard !quick.contains(id) else { return nil }
             guard let index = offsetsByID[id] else { return nil }
             let item = entries[index].item
-            if let source, !source.includes(item.source, desktopDrive: item.desktopDrive == true) { return nil }
+            if let source, source != item.source { return nil }
             return RankedEntry(index: index, tier: .strong, opens: usage.openCount(for: item), quality: 0)
         }.sorted { $0.precedes($1) }
         results += opened.prefix(limit - results.count).map { entries[$0.index].item }
@@ -799,7 +656,7 @@ struct SearchIndex: Sendable {
 
         let shown = Set(results.map(\.id))
         for entry in entries {
-            if let source, !source.includes(entry.item.source, desktopDrive: entry.item.desktopDrive == true) { continue }
+            if let source, source != entry.item.source { continue }
             if shown.contains(entry.item.id) { continue }
             results.append(entry.item)
             if results.count == limit { break }

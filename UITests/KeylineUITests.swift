@@ -41,16 +41,16 @@ final class KeylineUITests: XCTestCase {
         capture("Keyline-iPhone-Return-Keyboard")
         #endif
         app.buttons["Clear search"].tap()
-        selectFilter("Files", in: app)
+        selectFilter("Fastmail", in: app)
         let mode = app.buttons["Full Text"]
         mode.tap()
         XCTAssertTrue(app.buttons["Clear filter"].exists)
         XCTAssertEqual(mode.value as? String, "On")
         app.buttons["Sources and settings"].tap()
         // The gear in a filtered search still bypasses the settings list.
-        let back = app.navigationBars["Files & Folders"]
+        let back = app.navigationBars["Fastmail"]
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.secureTextFields["fastmail-token"].waitForExistence(timeout: 8), app.debugDescription)
 
         let url = try XCTUnwrap(URL(string: "keyline://search?q=Caf%C3%A9%20%26%20Tea"))
         app.open(url)
@@ -80,100 +80,54 @@ final class KeylineUITests: XCTestCase {
         #if targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
+        defer { app.terminate() }
         launchSettings(app)
-        XCTAssertTrue(app.staticTexts["settings-group-cloud"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["settings-mail"].exists)
-        XCTAssertTrue(app.buttons["settings-personal"].exists)
-        XCTAssertTrue(app.buttons["settings-drive"].exists)
-        capture("Keyline-iPhone-Settings")
+        for group in ["accounts", "apple", "preferences"] {
+            XCTAssertTrue(app.staticTexts["settings-group-\(group)"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        for pane in ["drive", "mail", "calendar", "contacts", "reminders"] {
+            XCTAssertTrue(app.buttons["settings-\(pane)"].exists, pane)
+        }
         XCTAssertFalse(app.staticTexts["settings-group-local"].exists)
-        for pane in ["apps", "shortcuts", "safari", "device"] {
-            XCTAssertFalse(app.buttons["settings-\(pane)"].exists)
+        for removed in ["files", "device", "sync", "personal", "safari", "shortcuts", "apps"] {
+            XCTAssertFalse(app.buttons["settings-\(removed)"].exists, removed)
         }
-        XCTAssertTrue(app.buttons["settings-sync"].exists)
-        tapButton("settings-personal", in: app, scrollIfNeeded: true)
-        XCTAssertTrue(app.navigationBars["Apple Sources"].waitForExistence(timeout: 8))
-        for name in ["Calendar", "Contacts", "Reminders"] {
-            XCTAssertTrue(app.buttons["allow-\(name)"].waitForExistence(timeout: 8))
-        }
-        capture("Keyline-iPhone-Apple-Sources")
-        backToSettings(app)
-        tapButton("settings-files", in: app)
-        XCTAssertTrue(app.navigationBars["Files & Folders"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["settings-pin-files"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["settings-pin-files"].label, "Pin Files")
-        capture("Keyline-iPhone-Files-Settings")
-        backToSettings(app)
-        tapButton("settings-drive", in: app, scrollIfNeeded: true)
-        // Exercise the same editor on a preconfigured build. Never start
-        // Google authorization or submit real credentials from CI.
-        let signIn = app.buttons["Sign in with Google"]
-        let preconfigured = signIn.waitForExistence(timeout: 5)
-        if preconfigured {
-            capture("Keyline-iPhone-Drive-SignIn")
-            XCTAssertFalse(app.buttons["Change client ID"].exists)
-            tapButton("Advanced", in: app, scrollIfNeeded: true)
-            tapButton("Change client ID", in: app, scrollIfNeeded: true)
-        }
-        let field = app.textFields["Google iOS client ID"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        capture("Keyline-iPhone-Drive")
-        field.tap()
-        field.typeText("12345-abc")
-        let save = app.buttons["Save client ID"]
-        save.tap()
-        XCTAssertTrue(app.staticTexts["client-error"].waitForExistence(timeout: 8))
-        field.tap()
-        field.typeText(".apps.googleusercontent.com")
-        save.tap()
-        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
-        app.terminate()
-        launchSettings(app)
-        tapButton("settings-drive", in: app, scrollIfNeeded: true)
-        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
-        let remove = app.buttons["Remove saved client ID"]
-        tapButton("Advanced", in: app, scrollIfNeeded: true)
-        tapButton("Remove saved client ID", in: app, scrollIfNeeded: true)
-        XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
-        if preconfigured { XCTAssertTrue(signIn.waitForExistence(timeout: 5)) }
+        capture("Keyline-iPhone-Settings")
+        tapButton("settings-drive", in: app)
+        XCTAssertTrue(app.buttons["drive-connect"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["Add client ID"].exists)
+        capture("Keyline-iPhone-Drive-Setup")
         backToSettings(app)
         tapButton("settings-mail", in: app)
-        XCTAssertTrue(app.buttons["Connect iCloud Mail…"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.secureTextFields["App-specific password"].exists)
-        capture("Keyline-iPhone-Mail")
-        tapButton("Connect iCloud Mail…", in: app)
-        XCTAssertTrue(app.secureTextFields["App-specific password"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["Connect iCloud Mail"].isEnabled)
-        capture("Keyline-iPhone-iCloud-Mail")
-        tapButton("Cancel", in: app)
-        XCTAssertTrue(app.secureTextFields["App-specific password"].waitForNonExistence(timeout: 5))
-        tapButton("Connect Fastmail…", in: app)
-        XCTAssertTrue(app.secureTextFields["Fastmail API token"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["Connect Fastmail"].isEnabled)
-        capture("Keyline-iPhone-Fastmail")
-        backToSettings(app)
-        tapButton("settings-sync", in: app, scrollIfNeeded: true)
-        XCTAssertTrue(app.secureTextFields["Pairing code"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["Choose sync folder…"].isEnabled)
-        capture("Keyline-iPhone-Sync")
+        let token = app.secureTextFields["fastmail-token"]
+        XCTAssertTrue(token.waitForExistence(timeout: 8), app.debugDescription)
+        let connect = app.buttons["Connect Fastmail"]
+        XCTAssertFalse(connect.isEnabled)
+        token.tap()
+        token.typeText("placeholder")
+        XCTAssertTrue(connect.isEnabled)
+        capture("Keyline-iPhone-Fastmail-Setup")
         tapButton("Done", in: app)
-        // Exercise the launcher entry point on the unconfigured distribution.
-        if !preconfigured {
-            tapButton("Launcher actions", in: app)
-            let setup = app.buttons["Set up Google Drive"]
-            XCTAssertTrue(setup.waitForExistence(timeout: 10))
-            setup.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 8))
-            // A user who only wants one folder can skip the Google client setup.
-            tapButton("drive-open-files", in: app, scrollIfNeeded: true)
-            XCTAssertTrue(app.buttons["settings-add-folder"].waitForExistence(timeout: 8))
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 8))
-        }
+        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 8))
+        app.textFields.firstMatch.typeText("atlas")
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, "atlas")
         app.terminate()
+        launchSettings(app)
+        tapButton("settings-mail", in: app)
+        XCTAssertTrue(token.waitForExistence(timeout: 8))
+        XCTAssertFalse(connect.isEnabled, "Discard an unsubmitted token")
+        backToSettings(app)
+        for source in ["calendar", "contacts", "reminders"] {
+            tapButton("settings-\(source)", in: app, scrollIfNeeded: true)
+            XCTAssertTrue(app.buttons["allow-\(source.capitalized)"].waitForExistence(timeout: 8), app.debugDescription)
+            backToSettings(app)
+        }
+        tapButton("settings-general", in: app, scrollIfNeeded: true)
+        XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.switches["Show example files"].exists)
+        capture("Keyline-iPhone-General")
         #else
-        throw XCTSkip("Use a disposable simulator for account setup.")
+        throw XCTSkip("Use a clean simulator with no previous accounts.")
         #endif
     }
 
@@ -186,7 +140,7 @@ final class KeylineUITests: XCTestCase {
         defer { app.terminate() }
         selectFilter("Calendar", in: app, captureMenu: true)
         // Merely filtering and typing should never prompt for access.
-        let allow = app.buttons["Allow Calendar access"]
+        let allow = app.buttons["setup-calendar"]
         XCTAssertTrue(allow.waitForExistence(timeout: 8), app.debugDescription)
         let field = app.textFields.firstMatch
         field.tap()
@@ -195,6 +149,9 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Clear filter"].exists)
         XCTAssertTrue(allow.isHittable)
         capture("Keyline-iPhone-Calendar")
+        tapButton("setup-calendar", in: app)
+        XCTAssertTrue(app.buttons["allow-Calendar"].waitForExistence(timeout: 8), app.debugDescription)
+        capture("Keyline-iPhone-Calendar-Setup")
         #else
         throw XCTSkip("Use a clean simulator without calendar access.")
         #endif
@@ -326,7 +283,7 @@ final class KeylineUITests: XCTestCase {
         let copy = app.buttons["Copy link"]
         XCTAssertTrue(copy.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Open"].exists)
-        XCTAssertFalse(app.buttons["Quick Look"].exists)
+        XCTAssertTrue(app.buttons["Quick Look"].exists)
         copy.tap()
         XCTAssertTrue(app.staticTexts["Link copied"].waitForExistence(timeout: 10))
         XCTAssertTrue(renamed.isSelected)
@@ -362,7 +319,7 @@ final class KeylineUITests: XCTestCase {
         app.launch()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 20))
-        selectFilter("Mail", in: app)
+        selectFilter("Fastmail", in: app)
         field.tap()
         field.typeText("juniper")
         XCTAssertTrue(app.buttons["Juniper Schedule"].waitForExistence(timeout: 15), app.debugDescription)
@@ -385,105 +342,39 @@ final class KeylineUITests: XCTestCase {
     }
 
     @MainActor
-    func testFileLaunchAndColdSearchLink() throws {
-        #if targetEnvironment(simulator)
+    func testCloudLauncherAndColdSearchLink() throws {
+        #if DEBUG && targetEnvironment(simulator)
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--keyline-smoke-test"]
+        app.launchEnvironment["KEYLINE_UI_DRIVE"] = "online"
+        app.launchEnvironment["KEYLINE_UI_FASTMAIL"] = "archive"
         app.launch()
-        let finished = NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@",
-                                   "keyline-smoke-", "keyline-smoke-pending")
-        let ready = app.descendants(matching: .any).matching(finished).firstMatch
-        XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
-        XCTAssertEqual(ready.identifier, "keyline-smoke-PASS")
-        let latency = try XCTUnwrap(ready.value as? String)
-        XCTAssertTrue(latency.hasSuffix(" ms"))
-        print("KeylineUITests.swift search field first responder from \(latency)")
-        let eye = app.buttons["Quick Look for Aster Report.txt"]
-        XCTAssertTrue(eye.waitForExistence(timeout: 15), app.debugDescription)
-        // Force a real cold start. The new process only has the saved bookmark
-        // and cached titles. No fixture arguments are passed a second time.
+        defer { app.terminate() }
+        let ready = app.descendants(matching: .any)["keyline-smoke-Passed"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 45), app.debugDescription)
+        print("Keyline \(ready.value as? String ?? "")")
+        XCTAssertTrue(app.buttons["Juniper Budget"].exists)
+        XCTAssertTrue(app.buttons["Juniper"].exists)
+        XCTAssertTrue(app.buttons["Search Fastmail online"].exists)
+        capture("Keyline-iPhone-Mixed")
         app.terminate()
         app.launchArguments = []
-        app.open(try XCTUnwrap(URL(string: "keyline://search?q=aster")))
+        app.launchEnvironment = [:]
+        app.open(try XCTUnwrap(URL(string: "keyline://search?q=private%20query")))
         let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), app.debugDescription)
-        let query = NSPredicate(format: "value == %@", "aster")
-        let entered = XCTNSPredicateExpectation(predicate: query, object: field)
-        XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 10), .completed, app.debugDescription)
-        XCTAssertTrue(eye.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertFalse(app.buttons["Quick Look for Roadmap.txt"].exists)
-        // A cold search link must accept typing without a focus tap.
-        // With a result already selected, Space must keep editing the query.
-        field.typeText(" report")
-        XCTAssertEqual(field.value as? String, "aster report")
-        XCTAssertTrue(eye.waitForExistence(timeout: 10))
-        capture("Keyline-iPhone-Simulator-search")
-        let tab = app.buttons["Tab to actions"]
-        XCTAssertTrue(tab.waitForExistence(timeout: 5))
-        tab.tap()
-        let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Quick Look"].exists)
-        XCTAssertTrue(app.buttons["Copy path"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Share"].exists)
-        capture("Keyline-iPhone-Destinations")
-        XCTAssertFalse(app.buttons["1THT"].exists, "A saved Shortcut must not appear on iPhone")
-        field.typeText("ql")
-        XCTAssertEqual(field.value as? String, "ql")
-        XCTAssertTrue(app.buttons["Quick Look"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Open"].exists)
-        XCTAssertFalse(app.buttons["Copy path"].exists)
-        capture("Keyline-iPhone-Send")
-        cancel.tap()
-        XCTAssertTrue(eye.waitForExistence(timeout: 10))
-        XCTAssertEqual(field.value as? String, "aster report")
-        XCTAssertTrue(app.buttons["Aster Report.txt"].isSelected)
-        let fileRow = app.buttons["Aster Report.txt"]
-        fileRow.press(forDuration: 1)
-        let favorite = app.buttons["Add to Favorites"]
-        XCTAssertTrue(favorite.waitForExistence(timeout: 8), app.debugDescription)
-        favorite.tap()
-        let starred = NSPredicate(format: "value CONTAINS[c] %@", "favorite")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: starred, object: fileRow)],
-                                      timeout: 8), .completed)
-        // Check the touch UI rather than only calling the search model.
-        app.buttons["Clear search"].tap()
-        XCTAssertTrue(fileRow.waitForExistence(timeout: 10))
-        XCTAssertTrue(fileRow.isSelected)
-        XCTAssertFalse(app.buttons["Set up sources"].exists)
-        XCTAssertFalse(app.buttons["Meeting notes.txt"].exists)
-        capture("Keyline-iPhone-Favorites")
-        selectFilter("Files", in: app)
-        XCTAssertTrue(app.buttons["Meeting notes.txt"].waitForExistence(timeout: 10))
-        capture("Keyline-iPhone-Simulator")
-        field.tap()
-        field.typeText("ar")
-        XCTAssertTrue(eye.waitForExistence(timeout: 10))
-        XCTAssertTrue(eye.isHittable)
-        XCTAssertFalse(fileRow.isSelected, "Missing abbreviations must not arm Return on a different file")
-        let forget = app.buttons["Forget abbreviation"]
-        XCTAssertTrue(forget.waitForExistence(timeout: 15), app.debugDescription)
-        capture("Keyline-iPhone-Abbreviation")
-        forget.tap()
-        XCTAssertTrue(forget.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(fileRow.isSelected)
-        app.buttons["Actions for Aster Report.txt"].tap()
-        tapButton("Quick Look", in: app)
-        // The launcher remains in the accessibility tree underneath Quick Look.
-        // Check the actual document body, which cannot appear in a title result.
-        let body = NSPredicate(format: "value == %@ OR label == %@", "quartzindigo", "quartzindigo")
-        let text = app.textViews.matching(body).firstMatch
-        XCTAssertTrue(text.waitForExistence(timeout: 25), app.debugDescription)
-        capture("Keyline-iPhone-QuickLook")
+        XCTAssertTrue(field.waitForExistence(timeout: 25))
+        XCTAssertEqual(field.value as? String, "private query")
+        XCTAssertFalse(app.buttons["Juniper Budget"].exists)
+        XCTAssertFalse(app.buttons["Juniper"].exists)
+        XCTAssertFalse(app.buttons["Clear filter"].exists)
+        field.typeText(" 2")
+        XCTAssertEqual(field.value as? String, "private query 2")
         #else
-        throw XCTSkip("Use a disposable simulator for the file fixtures.")
+        throw XCTSkip("The mixed account test requires a Debug simulator.")
         #endif
     }
 
-    // The smoke script grants access on a fresh, named simulator after the
-    // pre-permission tests have passed, then runs this case in isolation.
     @MainActor
     func testPlanningFromContactAndMail() throws {
         #if targetEnvironment(simulator)
@@ -492,6 +383,7 @@ final class KeylineUITests: XCTestCase {
         else { throw XCTSkip("Requires the disposable simulator created by smoke_ios.sh.") }
         let app = XCUIApplication()
         app.launchArguments = ["--keyline-planning-test"]
+        app.launchEnvironment["KEYLINE_UI_FASTMAIL"] = "planning"
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.descendants(matching: .any)["keyline-smoke-Planning"].waitForExistence(timeout: 30),
@@ -541,7 +433,10 @@ final class KeylineUITests: XCTestCase {
         // On relaunch the synthetic mail is gone. Only the saved reminder
         // and event can satisfy these two searches.
         app.terminate()
-        app.launchArguments = []
+        app.launchEnvironment = [:]
+        app.launchArguments = ["--keyline-planning-reopen"]
+        app.launch()
+        XCTAssertTrue(field.waitForExistence(timeout: 25))
         app.open(try XCTUnwrap(URL(string: "keyline://search?q=solar%20proofs")))
         XCTAssertTrue(app.buttons["Review solar proofs"].waitForExistence(timeout: 25), app.debugDescription)
         // Recover the original link explicitly without launching the mail app.
@@ -560,83 +455,22 @@ final class KeylineUITests: XCTestCase {
         app.buttons["Clear search"].tap()
         field.typeText("alpine wren")
         XCTAssertTrue(meeting.waitForExistence(timeout: 15), app.debugDescription)
+
+        // The same device-only test records must disappear with the isolated
+        // account fixture switched off, even though the OS grants still exist.
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(field.waitForExistence(timeout: 25))
+        field.typeText("alpine wren")
+        XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Alpine Wren"].exists)
+        XCTAssertFalse(meeting.exists)
+        tapButton("Clear search", in: app)
+        field.typeText("solar proofs")
+        XCTAssertFalse(app.buttons["Review solar proofs"].exists)
         #else
         throw XCTSkip("Requires a disposable simulator.")
-        #endif
-    }
-
-    @MainActor
-    func testSystemFilesPinAfterExport() throws {
-        #if targetEnvironment(simulator)
-        // Only save synthetic data on a disposable simulator created by the test script.
-        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasPrefix("Keyline-") == true else {
-            throw XCTSkip("Use script/smoke_ios.sh to create an isolated Files library.")
-        }
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        defer { app.terminate() }
-        launchSettings(app)
-        tapButton("settings-general", in: app, scrollIfNeeded: true)
-        XCTAssertTrue(app.switches["tab-suggestions"].waitForExistence(timeout: 8))
-        capture("Keyline-iPhone-General")
-        tapButton("Export learning", in: app, scrollIfNeeded: true)
-        // Files starts a separate process on a fresh simulator. The sheet
-        // can be visible well before it exposes its controls to XCTest.
-        let pickerTimeout: TimeInterval = 60
-        let save = app.buttons["Save"]
-        XCTAssertTrue(save.waitForExistence(timeout: pickerTimeout), app.debugDescription)
-        let local = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "On My iPhone", "On My iPhone")
-        ).firstMatch
-        XCTAssertTrue(local.waitForExistence(timeout: pickerTimeout), app.debugDescription)
-        capture("Keyline-iPhone-Files-Export")
-        save.tap()
-        XCTAssertTrue(save.waitForNonExistence(timeout: 10), app.debugDescription)
-        app.terminate()
-
-        launchSettings(app)
-        tapButton("settings-files", in: app)
-        // On a fresh install the launcher also offers Pin Files behind this sheet.
-        tapButton("settings-pin-files", in: app)
-        let exported = NSPredicate(format: "label BEGINSWITH %@", "Keyline-Learning")
-        let file = app.descendants(matching: .any).matching(exported).firstMatch
-        if !file.waitForExistence(timeout: 4), app.tabBars.buttons["Browse"].exists {
-            app.tabBars.buttons["Browse"].tap()
-            if !file.waitForExistence(timeout: 2), local.exists { local.tap() }
-        }
-        XCTAssertTrue(file.waitForExistence(timeout: pickerTimeout), app.debugDescription)
-        file.tap()
-        let open = app.buttons["Open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 10), app.debugDescription)
-        capture("Keyline-iPhone-Files-Picker")
-        open.tap()
-        let forget = app.buttons["Forget Keyline-Learning.json"]
-        XCTAssertTrue(forget.waitForExistence(timeout: 10), app.debugDescription)
-        app.terminate()
-
-        // The new process has to reopen the document through its saved bookmark.
-        // "preferences" is a key in the JSON, never part of the filename.
-        app.launch()
-        selectFilter("Files", in: app)
-        let document = app.buttons["Keyline-Learning.json"]
-        let field = app.textFields.firstMatch
-        field.tap()
-        field.typeText("keyline")
-        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse((document.value as? String ?? "").contains("File Provider Storage"))
-        tapButton("Clear search", in: app)
-        field.typeText("preferences")
-        XCTAssertTrue(document.waitForNonExistence(timeout: 5))
-        tapButton("Full Text", in: app)
-        XCTAssertTrue(document.waitForExistence(timeout: 15), app.debugDescription)
-        capture("Keyline-iPhone-Files-Restored")
-        tapButton("Sources and settings", in: app)
-        tapButton("Forget Keyline-Learning.json", in: app)
-        XCTAssertTrue(forget.waitForNonExistence(timeout: 10))
-        tapButton("Done", in: app)
-        XCTAssertTrue(document.waitForNonExistence(timeout: 10))
-        #else
-        throw XCTSkip("Use a disposable iPhone simulator for the local export.")
         #endif
     }
 
@@ -647,7 +481,15 @@ final class KeylineUITests: XCTestCase {
         filter.tap()
         let choice = app.buttons[title]
         XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
-        if captureMenu { capture("Keyline-iPhone-Filters") }
+        if captureMenu {
+            for label in ["Google Drive", "Fastmail", "Calendar", "Contacts", "Reminders"] {
+                XCTAssertTrue(app.buttons[label].exists, label)
+            }
+            for label in ["Files", "Mail", "Apps", "Shortcuts", "Safari", "Examples"] {
+                XCTAssertFalse(app.buttons[label].exists, label)
+            }
+            capture("Keyline-iPhone-Filters")
+        }
         choice.tap()
         XCTAssertTrue(app.buttons["Clear filter"].waitForExistence(timeout: 8), app.debugDescription)
     }
@@ -658,8 +500,8 @@ final class KeylineUITests: XCTestCase {
         let settings = app.buttons["Sources and settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 25))
         settings.tap()
-        XCTAssertTrue(app.navigationBars["Keyline settings"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["settings-files"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
     }
 
     @MainActor
@@ -668,11 +510,11 @@ final class KeylineUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertNotEqual(back.label, "Done")
         back.tap()
-        let bar = app.navigationBars["Keyline settings"]
+        let bar = app.navigationBars["Settings"]
         XCTAssertTrue(bar.waitForExistence(timeout: 8))
         // Back preserves the scroll position. On a large phone XCTest can
         // report the first row as hittable even when it's behind the bar.
-        let first = app.buttons["settings-files"]
+        let first = app.buttons["settings-drive"]
         if !first.exists || first.frame.minY < bar.frame.maxY {
             app.swipeDown()
         }

@@ -67,7 +67,7 @@ jobs:
         run: |
           # Use only the Swift package. The Xcode workspace also pins Apple-only packages.
           package="$(mktemp -d "$RUNNER_TEMP/KeylineCore.XXXXXX")"
-          cp -R Package.swift Sources System Tests "$package/"
+          cp -R Package.swift Sources Tests "$package/"
           swift test --package-path "$package" -j 2
           swiftc -frontend -parse -target arm64-apple-macosx14.0 Sources/*.swift
           swiftc -frontend -parse -target arm64-apple-ios17.0 Sources/*.swift UITests/*.swift
@@ -185,24 +185,30 @@ jobs:
           codesign --verify --deep --strict "$unpacked/Keyline.app"
           echo "archive=$(shasum -a 256 "$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "UNPACKED_APP=$unpacked/Keyline.app" >> "$GITHUB_ENV"
-      - name: Exercise local Drive and Spotlight in the packaged Mac app
+      - name: Launch the cloud-only Mac app and verify its sandbox
         run: |
           log="$RUNNER_TEMP/keyline-start.log"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$UNPACKED_APP/Contents/MacOS/Keyline" > "$log" 2>&1 &
+          codesign -d --entitlements - --xml "$UNPACKED_APP" > "$RUNNER_TEMP/actual.plist"
+          python3 - "$RUNNER_TEMP/actual.plist" <<'POLICY'
+          import plistlib, sys
+          from pathlib import Path
+          expected = plistlib.loads(Path("Configuration/Keyline.macOS-Local.entitlements").read_bytes())
+          if plistlib.loads(Path(sys.argv[1]).read_bytes()) != expected:
+              sys.exit("Unexpected sandbox permissions in Mac release")
+          POLICY
+          KEYLINE_VERIFY_CLOUD=1 "$UNPACKED_APP/Contents/MacOS/Keyline" > "$log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..60}; do
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
-            if grep -q "Keyline Spotlight checks passed" "$log" && grep -q "Keyline local Drive checks passed" "$log"; then
-              grep "Keyline input to list" "$log"
-              grep "Keyline live create, rename and removal passed" "$log"
-              echo "Keyline local Drive and Spotlight checks passed in the unpacked Mac app."
+            if grep -q "Keyline cloud launcher ready" "$log"; then
+              echo "The five-source Mac launcher started with the expected sandbox."
               exit 0
             fi
           done
           cat "$log"
-          echo "::error::Keyline quit or failed to complete its file searches."
+          echo "::error::Keyline quit or failed to finish launch."
           exit 1
       - name: Upload the locally signing Mac installer
         uses: actions/upload-artifact@v7

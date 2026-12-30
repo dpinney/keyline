@@ -21,7 +21,7 @@ git archive --format=tar HEAD -- \
     Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
     Configuration/Assets.xcassets Configuration/Defaults.xcconfig Configuration/Info.plist \
     Configuration/PrivacyInfo.xcprivacy 'Configuration/*.entitlements' \
-    Share 'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
+    'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
 
 # Ask Xcode for the exact target version and resolve dependencies without
 # requiring a signing account, iPhone simulator, or a Mac build of Keyline.

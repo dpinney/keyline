@@ -75,8 +75,10 @@ private actor ReminderReader {
     }
 
     func snapshot() async -> ReminderSnapshot? {
-        let writable = store.calendars(for: .reminder).contains(where: \.allowsContentModifications)
-        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+        let lists = store.calendars(for: .reminder).filter(AccountStore.includes)
+        guard !lists.isEmpty else { return ReminderSnapshot(writable: false) }
+        let writable = lists.contains(where: \.allowsContentModifications)
+        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: lists)
         return await withCheckedContinuation { continuation in
             // Convert EventKit objects to values in the callback. They stay inside
             // the reader, and none of the user's Reminders data is written to disk.

@@ -9,7 +9,7 @@ import XCTest
 
 final class GoogleOAuthTests: XCTestCase {
     private func client() throws -> GoogleClient {
-        try GoogleClient.parse(Data("123456789-test.apps.googleusercontent.com".utf8), bundleID: "org.example.test")
+        try GoogleClient.parse(Data("123456789-test.apps.googleusercontent.com".utf8))
     }
 
     private func parameter(_ name: String, in url: URL) throws -> String {

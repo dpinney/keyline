@@ -31,7 +31,7 @@ jobs:
           python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
           read -r profile runtime model < "$RUNNER_TEMP/profiles"
           echo "$profile $runtime $model"
-          phone=$(xcrun simctl create KeylineQuick "$model" "$runtime")
+          phone=$(xcrun simctl create "Keyline-large-Debug-$GITHUB_RUN_ID" "$model" "$runtime")
           echo "PHONE=$phone" >> "$GITHUB_ENV"
           xcrun simctl boot "$phone"
           mkdir "$RUNNER_TEMP/proof"
@@ -43,28 +43,26 @@ jobs:
           codesign --verify --deep --strict "$app"
           test -s "$icon"
           sips -s format png "$icon" --out "$RUNNER_TEMP/proof/Mac.png"
-          KEYLINE_VERIFY_SPOTLIGHT=1 "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          cp Keyline.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved "$RUNNER_TEMP/proof/Package.resolved"
+          KEYLINE_VERIFY_CLOUD=1 KEYLINE_UI_DRIVE=online KEYLINE_UI_FASTMAIL=archive "$app/Contents/MacOS/Keyline" > "$RUNNER_TEMP/launch.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..60}; do
             sleep 1
             kill -0 "$pid" 2>/dev/null || break
-            if grep -q 'Keyline Spotlight checks passed' "$RUNNER_TEMP/launch.log" && grep -q 'Keyline local Drive checks passed' "$RUNNER_TEMP/launch.log"; then
-              echo "Mac launch, local Drive and Spotlight passed."
+            if grep -q 'Keyline cloud launcher ready' "$RUNNER_TEMP/launch.log"; then
+              grep 'Keyline input to list' "$RUNNER_TEMP/launch.log"
+              echo "Mac launch, Drive and Fastmail, Tab and Quick Look checks passed."
               exit 0
             fi
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
-      - name: Launch on iPhone and exercise keyline URL, typing and search
+      - name: Test native search, permissions, keyboard and actions on iPhone
         run: |
           set -o pipefail
-          xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration Debug \
-            -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$RUNNER_TEMP/Keyline" \
-            -parallel-testing-enabled NO -onlyUsePackageVersionsFromResolvedFile \
-            -only-testing:KeylineUITests/KeylineUITests/testSearchLinkReturnsToTitleSearch \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES test 2>&1 | tee "$RUNNER_TEMP/test.log" | grep -E '([Ee]rror:|[Ww]arning:|Test Case|Test Suite|TEST SUCCEEDED|TEST FAILED|Executed .*test)'
-          grep -q 'Test Case .* testSearchLinkReturnsToTitleSearch.*passed' "$RUNNER_TEMP/test.log"
+          KEYLINE_QUICK_PHONE="$PHONE" KEYLINE_PHONE_PROFILE=large \
+            bash script/smoke_ios.sh "$RUNNER_TEMP/Keyline" "$RUNNER_TEMP/proof/phone"
       - name: Check the installed iPhone icon and capture the Home Screen and launcher
         run: |
           app="$(xcrun simctl get_app_container "$PHONE" org.pinney.keyline app)"
