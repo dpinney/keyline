@@ -2,6 +2,11 @@ name: Keyline iOS review preflight
 
 on:
   workflow_dispatch:
+    inputs:
+      manual_release:
+        description: "Require manual release for the first iOS 1.0 draft"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
@@ -26,8 +31,9 @@ jobs:
           sparse-checkout: script
       - name: Check the release guard with fixtures
         run: /usr/bin/python3 -B script/store_preflight.py --test
-      - name: Inspect the iOS draft without releasing or submitting anything
+      - name: Check the iOS draft and verify the manual release setting
         env:
+          LOCK_IOS_DRAFT: ${{ inputs.manual_release || (github.event_name == 'push' && github.event.before == '66362050f7141d4cf99f6d69e83548257ec3d632') }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
