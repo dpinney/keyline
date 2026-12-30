@@ -193,6 +193,42 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertEqual(cache.items.filter { $0.detail == "PDF / Original" }.count, 2)
     }
 
+    func testInvalidChangeDoesNotAdvanceCursorOrDiscardOfflineResults() async throws {
+        let invalid = [
+            #"{"changeType":"file","fileId":"a","removed":false}"#,
+            #"{"fileId":"a","file":{"id":"b","name":"Other","mimeType":"application/pdf"}}"#,
+            #"{"changeType":"drive","removed":true}"#,
+            #"{"removed":true}"#,
+            #"{"fileId":"","removed":true}"#
+        ]
+        var replies: [DriveRefreshStub.Reply] = [
+            about, .init("files/root", #"{"id":"home"}"#),
+            .init("changes/startPageToken", #"{"startPageToken":"start"}"#),
+            .init("files", #"{"files":[{"id":"a","name":"Offline","mimeType":"application/pdf"}]}"#),
+            .init("changes", page: "start", #"{"newStartPageToken":"saved","changes":[]}"#)
+        ]
+        for change in invalid {
+            replies += [about,
+                        .init("changes", page: "saved", #"{"nextPageToken":"second","changes":[{"file":{"id":"a","name":"Partial","mimeType":"application/pdf"}}]}"#),
+                        .init("changes", page: "second", #"{"newStartPageToken":"lost","changes":[\#(change)]}"#)]
+        }
+        replies += [about, .init("changes", page: "saved", #"{"newStartPageToken":"done","changes":[{"fileId":"a","removed":true}]}"#)]
+        let sync = makeSync(replies)
+        defer { DriveRefreshStub.verify(token) }
+        let cache = try await sync.sync(previous: nil, accessToken: token)
+        for change in invalid {
+            do {
+                _ = try await sync.sync(previous: cache, accessToken: token)
+                XCTFail("Accepted invalid change \(change)")
+            } catch DriveSyncError.invalidResponse {
+                // The next attempt must start at the same saved cursor.
+            }
+        }
+        XCTAssertEqual(cache.items.map(\.title), ["Offline"])
+        let complete = try await sync.sync(previous: cache, accessToken: token)
+        XCTAssertEqual(complete.count, 0)
+    }
+
     func testRescanReusesUnchangedCatalogButReplaysChangesBeforeComparison() async throws {
         let data = Data(#"{"accountID":"owner","rootFolderID":"home","updatedAt":0,"lastFullIndex":0,"cursor":"old","coverageIsPartial":true,"files":{"a":{"id":"a","name":"Plan","mimeType":"application/pdf"}}}"#.utf8)
         let old = try JSONDecoder().decode(DriveSnapshot.self, from: data)
