@@ -691,6 +691,8 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
                           url: openURL(target: target), source: .drive, icon: appearance.icon)
     }
 
+    private static let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
     func openURL(target: DriveFile? = nil) -> URL? {
         // Keep the link and access key on the same file. A shortcut can
         // have a web link and key of its own even when its target isn't indexed.
@@ -698,10 +700,11 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
         let key = shortcutDetails?.targetResourceKey ?? file?.resourceKey
         var parts = URLComponents()
         if let link = file?.webViewLink,
-           let web = URLComponents(url: link, resolvingAgainstBaseURL: false),
-           web.scheme?.lowercased() == "https", let host = web.host?.lowercased(), !host.isEmpty,
-           web.user == nil, web.password == nil {
-            guard host == "drive.google.com" || host == "docs.google.com",
+           link.scheme?.lowercased() == "https", let host = link.host?.lowercased(), !host.isEmpty,
+           link.user == nil, link.password == nil {
+            // Most links are already complete. Only parse the query when adding a key.
+            guard key?.isEmpty == false, host == "drive.google.com" || host == "docs.google.com",
+                  let web = URLComponents(url: link, resolvingAgainstBaseURL: false),
                   !((web.queryItems ?? []).contains { $0.name.lowercased() == "resourcekey" }) else { return link }
             parts = web
         } else {
@@ -722,7 +725,10 @@ fileprivate struct DriveFile: Codable, Sendable, Equatable {
             }
         }
         if let key, !key.isEmpty {
-            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "resourcekey", value: key)]
+            // Rebuilding the other items would turn escapes such as %2B into literal plus signs.
+            let original = parts.percentEncodedQuery ?? ""
+            guard let encoded = key.addingPercentEncoding(withAllowedCharacters: Self.unreserved) else { return nil }
+            parts.percentEncodedQuery = (original.isEmpty ? "" : original + "&") + "resourcekey=" + encoded
         }
         return parts.url
     }
