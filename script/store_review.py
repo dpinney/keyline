@@ -79,6 +79,8 @@ def attach():
         "limit": "50"})
     ids = {row["id"] for row in builds.get("included", []) if row["type"] == "preReleaseVersions"
            and row["attributes"]["platform"] == "IOS" and row["attributes"]["version"] == "1.0"}
+    print("Store-eligible iOS 1.0 build states:", [safe(b["attributes"]["processingState"])
+          for b in builds["data"] if b["relationships"]["preReleaseVersion"]["data"]["id"] in ids])
     build = one(builds, lambda row: row["relationships"]["preReleaseVersion"]["data"]["id"] in ids)
     attrs = build["attributes"]
     if (attrs["processingState"] != "VALID" or attrs["buildAudienceType"] != "APP_STORE_ELIGIBLE"
