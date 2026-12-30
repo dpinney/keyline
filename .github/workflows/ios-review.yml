@@ -15,11 +15,16 @@ on:
         description: "Prepare approved iOS 1.0 declarations and reviewer instructions"
         type: boolean
         default: false
+      free_price:
+        description: "Set up free US base pricing if a price has not already been set"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/ios-review.yml', 'script/store_preflight.py']
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -55,16 +60,23 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_draft.py
       - name: Record the content declaration and age ratings
-        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'df5c220af8abce85841e91310c83e32b3cac4669') }}
+        if: ${{ inputs.review_fields || (github.event_name == 'push' && github.event.before == 'bbe861aed9827051aef2bf192891ca72f6c7a9ab') }}
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_review.py declarations
       - name: Provide reviewer instructions for the unlisted app
-        if: ${{ !cancelled() && steps.hold.outcome == 'success' && (inputs.review_fields || (github.event_name == 'push' && github.event.before == 'df5c220af8abce85841e91310c83e32b3cac4669')) }}
+        if: inputs.review_fields
         env:
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: /usr/bin/python3 -B script/store_review.py notes
+      - name: Check the US base price for the free version
+        if: ${{ inputs.free_price || (github.event_name == 'push' && github.event.before == 'bbe861aed9827051aef2bf192891ca72f6c7a9ab') }}
+        env:
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: /usr/bin/python3 -B script/store_price.py

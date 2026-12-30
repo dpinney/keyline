@@ -47,7 +47,7 @@ def declarations():
     missing = {k: v for k, v in desired.items() if rating["attributes"].get(k) is None}
     if missing:
         change(rating, missing)
-    saved = api(path_for(rating))["data"]["attributes"]
+    saved = api(path_for(info) + "/ageRatingDeclaration")["data"]["attributes"]
     print("Rating fields checked", sum(saved.get(k) == v for k, v in desired.items()), "of", len(desired))
 
 

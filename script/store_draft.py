@@ -24,11 +24,11 @@ TEXT = {
 }
 
 
-def api(path, *, query=None, method="GET", record=None, optional=False):
+def api(path, *, query=None, method="GET", record=None, optional=False, missing=False, included=None):
     if not re.fullmatch(r"/v[12]/[A-Za-z0-9._~/-]+", path):
         raise SystemExit("Invalid path")
     if method != "GET" and (method, path.split("/")[2]) not in {
-            ("PATCH", "apps"), ("PATCH", "ageRatingDeclarations"),
+            ("POST", "appPriceSchedules"), ("PATCH", "apps"), ("PATCH", "ageRatingDeclarations"),
             ("POST", "appStoreReviewDetails"), ("PATCH", "appStoreReviewDetails"),
             ("PATCH", "appStoreVersions"), ("PATCH", "appStoreVersionLocalizations"),
             ("PATCH", "appInfos"), ("PATCH", "appInfoLocalizations"),
@@ -42,7 +42,10 @@ def api(path, *, query=None, method="GET", record=None, optional=False):
     connection = http.client.HTTPSConnection("api.appstoreconnect.apple.com", timeout=35)
     try:
         headers = {"Authorization": "Bearer " + token(scope.rstrip("?")), "Content-Type": "application/json"}
-        connection.request(method, path, json.dumps({"data": record}) if record else None, headers)
+        payload = {"data": record}
+        if included:
+            payload["included"] = included
+        connection.request(method, path, json.dumps(payload) if record else None, headers)
         response = connection.getresponse()
         raw = response.read()
         body = json.loads(raw) if raw.strip().startswith(b"{") else {}
@@ -50,6 +53,9 @@ def api(path, *, query=None, method="GET", record=None, optional=False):
             print(method, path.split("/")[2], "HTTP", response.status)
             for error in body.get("errors", []):
                 print(safe(error.get("code")), safe(error.get("source", {}).get("pointer", "").split("/")[-1]))
+            if (missing and response.status == 404 and len(body.get("errors", [])) == 1
+                    and body["errors"][0].get("code") == "NOT_FOUND"):
+                return {}
             if optional and response.status in (403, 404, 409):
                 return {}
             raise SystemExit("App Store Connect request did not succeed.")
