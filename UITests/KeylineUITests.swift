@@ -463,7 +463,12 @@ final class KeylineUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(field.waitForExistence(timeout: 25))
         field.typeText("alpine wren")
-        XCTAssertTrue(app.staticTexts["No matches"].waitForExistence(timeout: 15), app.debugDescription)
+        // Permission is still granted but the device-only containers no
+        // longer qualify. A fresh simulator must offer account setup again.
+        XCTAssertTrue(app.buttons["setup-drive"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["setup-contacts"].exists)
+        XCTAssertTrue(app.buttons["setup-calendar"].exists)
+        XCTAssertTrue(app.buttons["setup-reminders"].exists)
         XCTAssertFalse(app.buttons["Alpine Wren"].exists)
         XCTAssertFalse(meeting.exists)
         tapButton("Clear search", in: app)
@@ -499,6 +504,8 @@ final class KeylineUITests: XCTestCase {
         app.launch()
         let settings = app.buttons["Sources and settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["setup-drive"].waitForExistence(timeout: 15))
+        capture("Keyline-iPhone-Welcome")
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["settings-drive"].waitForExistence(timeout: 10))
