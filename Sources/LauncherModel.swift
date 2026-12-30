@@ -892,7 +892,7 @@ final class LauncherModel: ObservableObject {
         }
         let revision = beginNavigationLoad()
         let recordChoice = completedDestination(action, rowID: row.id, origin: send.origin)
-        navigationTask = Task {
+        navigationTask = Task { [self] in
             do {
                 try Task.checkCancellation()
                 try validateOrigin(send)

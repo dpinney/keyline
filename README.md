@@ -47,11 +47,11 @@ If a saved result or a file you selected with the arrow keys disappears during a
 
 **Settings → General → Clear search history** resets favorites, recents, abbreviations and action suggestions on this device.
 
-## Upgrading from 0.12
+## Upgrading an existing installation
 
 There are five sources on both platforms. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. Folder grants, manual imports, Device Sync and the incoming share extension are retired. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
 
-The 0.12 Mac updater signs its first automatic upgrade with the previous sandbox permissions. The new app has no readers for those retired sources. To apply the smaller permission set right away, use the new direct installer over your existing direct installation. TestFlight uses its own signed permissions.
+The Mac updaters in 0.11 and 0.12 sign the first automatic upgrade with the previous sandbox permissions. The new app has no readers for those retired sources. To apply the smaller permission set right away, use the new direct installer over your existing direct installation. TestFlight uses its own signed permissions.
 
 ## Downloads
 
