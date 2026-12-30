@@ -73,23 +73,40 @@ def notes():
 
 def attach():
     version = draft()
-    builds = api("/v1/builds", query={
-        "filter[app]": APP.split("/")[-1], "filter[preReleaseVersion.platform]": "IOS",
-        "filter[buildAudienceType]": "APP_STORE_ELIGIBLE", "include": "preReleaseVersion",
-        "limit": "50"})
-    ids = {row["id"] for row in builds.get("included", []) if row["type"] == "preReleaseVersions"
-           and row["attributes"]["platform"] == "IOS" and row["attributes"]["version"] == "1.0"}
-    print("Store-eligible iOS 1.0 build states:", [safe(b["attributes"]["processingState"])
-          for b in builds["data"] if b["relationships"]["preReleaseVersion"]["data"]["id"] in ids])
-    build = one(builds, lambda row: row["relationships"]["preReleaseVersion"]["data"]["id"] in ids)
+    for attempt in range(17):
+        builds = api("/v1/builds", query={
+            "filter[app]": APP.split("/")[-1], "include": "preReleaseVersion",
+            "filter[buildAudienceType]": "APP_STORE_ELIGIBLE", "limit": "50"})
+        releases = {r["id"]: r["attributes"] for r in builds.get("included", [])
+                    if r["type"] == "preReleaseVersions"}
+        matches = []
+        for row in builds["data"]:
+            attrs = row["attributes"]
+            prerelease = row["relationships"]["preReleaseVersion"].get("data") or {}
+            train = releases.get(prerelease.get("id"), {})
+            if attempt == 0:
+                print("Candidate", safe(train.get("platform")), safe(train.get("version")),
+                      safe(attrs["version"]), safe(attrs.get("buildAudienceType")), safe(attrs["processingState"]))
+            if train.get("platform") == "IOS" and train.get("version") == "1.0":
+                matches.append(row)
+        if len(matches) > 1 or builds.get("links", {}).get("next"):
+            raise SystemExit("Ambiguous builds. No build selected.")
+        if matches and matches[0]["attributes"]["processingState"] != "PROCESSING":
+            break
+        print("Waiting for iOS 1.0 processing.", flush=True)
+        time.sleep(30)
+    else:
+        raise SystemExit("Store-eligible iOS 1.0 is not ready yet.")
+    build = matches[0]
     attrs = build["attributes"]
     if (attrs["processingState"] != "VALID" or attrs["buildAudienceType"] != "APP_STORE_ELIGIBLE"
             or attrs["expired"] or attrs.get("usesNonExemptEncryption") is not False):
         raise SystemExit("Check build processing, export compliance and eligibility.")
+    version = draft()
     path = path_for(version) + "/build"
     if not api(path, optional=True).get("data"):
         change(version, {"releaseType": "MANUAL"}, {"build": {"data": {"type": "builds", "id": build["id"]}}})
-    if api(path)["data"]["id"] != build["id"]:
+    if (api(path).get("data") or {}).get("id") != build["id"]:
         raise SystemExit("A different build is selected.")
     print("Verified store-eligible iOS 1.0 build", attrs["version"], "on manual release.")
     draft()
