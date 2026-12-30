@@ -450,20 +450,31 @@ actor DriveSync {
             ], token)
 
             for change in page.changes ?? [] {
-                if change.changeType == "drive", let drive = change.driveId {
+                if change.changeType == "drive" {
+                    guard let drive = change.driveId, !drive.isEmpty else { throw DriveSyncError.invalidResponse }
                     membershipChanged = true
                     if change.removed == true {
                         files = files.filter { $0.value.driveId != drive }
                         indexChanged = true
                     }
-                } else if let file = change.file, file.trashed != true {
+                    continue
+                }
+
+                // A missing file is only a deletion when Drive explicitly says so.
+                // Reject an inconsistent page before committing its new cursor.
+                guard let id = change.fileId ?? change.file?.id, !id.isEmpty,
+                      change.file != nil || change.removed == true else {
+                    throw DriveSyncError.invalidResponse
+                }
+                if let file = change.file, file.id != id { throw DriveSyncError.invalidResponse }
+                if let file = change.file, file.trashed != true {
                     // includeCorpusRemovals supplies a file when it moved between
                     // corpora and the account still has access.
                     if files[file.id] != file {
                         files[file.id] = file
                         indexChanged = true
                     }
-                } else if let id = change.fileId ?? change.file?.id, files[id] != nil {
+                } else if files[id] != nil {
                     files.removeValue(forKey: id)
                     indexChanged = true
                 }
