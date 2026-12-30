@@ -22,12 +22,15 @@ extension LauncherModel {
             return fastmail.count == 1 ? "1 recent message" : "\(fastmail.count.formatted()) recent messages"
         case .calendar:
             guard connected(source) else { return "Allow access" }
+            if missingAccount(source) { return "No synced calendars" }
             return calendarCount == 1 ? "1 event" : "\(calendarCount.formatted()) events"
         case .contacts:
             guard connected(source) else { return "Allow access" }
+            if missingAccount(source) { return "No synced address books" }
             return contactsCount == 1 ? "1 contact" : "\(contactsCount.formatted()) contacts"
         case .reminders:
             guard connected(source) else { return "Allow access" }
+            if missingAccount(source) { return "No synced lists" }
             return remindersCount == 1 ? "1 open reminder" : "\(remindersCount.formatted()) open reminders"
         }
     }
@@ -65,7 +68,7 @@ struct AppleAccessSettings: View {
     private var explanation: String {
         switch source {
         case .calendar: "Find events from the past 90 days through the next year. You can also create events in writable calendars."
-        case .contacts: "Find people by name or initials. Choose a contact in Actions to address a new email."
+        case .contacts: "Find people by name or initials. Choose a person in Actions to start an email."
         case .reminders: "Find unfinished reminders and add new ones to writable lists."
         default: ""
         }
@@ -115,7 +118,7 @@ struct AppleAccessSettings: View {
     var body: some View {
         Section {
             if model.connected(source) {
-                Label(model.summary(for: source), systemImage: "checkmark.circle")
+                Label(model.summary(for: source), systemImage: model.missingAccount(source) ? "info.circle" : "checkmark.circle")
                 #if os(iOS)
                 if #available(iOS 18.0, *), source == .contacts,
                    CNContactStore.authorizationStatus(for: .contacts) == .limited,
@@ -137,7 +140,11 @@ struct AppleAccessSettings: View {
                 Link("Manage access in Settings", destination: settingsURL)
             }
         } footer: {
-            Text("Keyline uses the accounts you’ve added to \(source.title). Use the same accounts and allow access on both devices. Items stored only on this device are excluded.")
+            if model.missingAccount(source) {
+                Text("Turn on \(source.title) for iCloud or another account in system settings. Keyline skips items stored only on this device.")
+            } else {
+                Text("Use the same accounts on Mac and iPhone. Keyline skips items stored only on this device.")
+            }
         }
     }
 }

@@ -20,6 +20,7 @@ final class AppleCalendarSource {
     private var revision = 0
     private var details: [String: CalendarEventDetail] = [:]
     private(set) var hasWritableCalendar: Bool?
+    private(set) var missingAccount = false
 
     var status: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .event)
@@ -36,6 +37,7 @@ final class AppleCalendarSource {
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil
+            missingAccount = false
             return []
         }
 
@@ -44,10 +46,12 @@ final class AppleCalendarSource {
         guard status == .fullAccess else {
             details.removeAll()
             hasWritableCalendar = nil
+            missingAccount = false
             return []
         }
         details = snapshot.details
         hasWritableCalendar = snapshot.writable
+        missingAccount = snapshot.missingAccount
         return snapshot.items
     }
 
@@ -72,9 +76,9 @@ private actor CalendarEventReader {
         }
     }
 
-    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail], writable: Bool) {
+    func snapshot() -> (items: [SearchItem], details: [String: CalendarEventDetail], writable: Bool, missingAccount: Bool) {
         let calendars = store.calendars(for: .event).filter(AccountStore.includes)
-        guard !calendars.isEmpty else { return ([], [:], false) }
+        guard !calendars.isEmpty else { return ([], [:], false, true) }
         let events = events(around: .now, in: calendars)
         let details = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let items = details.values.map { event in
@@ -95,7 +99,7 @@ private actor CalendarEventReader {
                 ].compactMap { $0 }
             )
         }
-        return (items, details, calendars.contains(where: \.allowsContentModifications))
+        return (items, details, calendars.contains(where: \.allowsContentModifications), false)
     }
 
     private func events(around now: Date, in calendars: [EKCalendar]) -> [CalendarEventDetail] {

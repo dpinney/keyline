@@ -17,29 +17,23 @@ permissions:
 jobs:
   launch:
     runs-on: xcode-27
-    # Allow a slow first boot. Launch it while the Mac target compiles.
+    # Let the simulator boot during the unit tests, after the Mac build.
     timeout-minutes: 48
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Start disposable iPhone
+      - name: Verify the checkout
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Testing $GITHUB_SHA"
           xcodebuild -version
-          python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
-          read -r profile runtime model < "$RUNNER_TEMP/profiles"
-          echo "$profile $runtime $model"
-          phone=$(xcrun simctl create "Keyline-large-Debug-$GITHUB_RUN_ID" "$model" "$runtime")
-          echo "PHONE=$phone" >> "$GITHUB_ENV"
-          xcrun simctl boot "$phone"
           mkdir "$RUNNER_TEMP/proof"
       - name: Launch Keyline for Mac and check the packaged icon
         timeout-minutes: 12
         run: |
           echo "Compiling the native launcher"
-          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" ONLY_ACTIVE_ARCH=YES build
+          xcodebuild -quiet -project Keyline.xcodeproj -scheme Keyline -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$RUNNER_TEMP/Keyline" COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES build
           echo "Verifying the app and icon"
           app="$RUNNER_TEMP/Keyline/Build/Products/Debug/Keyline.app"
           icon="$app/Contents/Resources/AppIcon.icns"
@@ -61,6 +55,14 @@ jobs:
           done
           tail -20 "$RUNNER_TEMP/launch.log"
           exit 1
+      - name: Start disposable iPhone
+        run: |
+          python3 script/iphone_simulators.py > "$RUNNER_TEMP/profiles"
+          read -r profile runtime model < "$RUNNER_TEMP/profiles"
+          echo "$profile $runtime $model"
+          phone=$(xcrun simctl create "Keyline-large-Debug-$GITHUB_RUN_ID" "$model" "$runtime")
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+          xcrun simctl boot "$phone"
       - name: Verify Apple sources, Google authorization and Fastmail
         run: swift test -j 3
       - name: Test native search, permissions, keyboard and actions on iPhone

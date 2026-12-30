@@ -33,7 +33,7 @@ run_tests() {
     xcodebuild -project Keyline.xcodeproj -scheme KeylinePhoneTests -configuration "$config" \
         -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
         -parallel-testing-enabled NO -resultBundlePath "$result" \
-        "${options[@]}" CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES "$action" \
+        "${options[@]}" CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES "$action" \
         2>&1 | tee "$log" | grep -E '([Ee]rror:|[Ww]arning:|Test (Case|Suite)|Executed .*test|TEST (SUCCEEDED|FAILED)|KeylineUITests\.|keyline-smoke-|Keyline reliability)' || status=$?
     if [[ -d "$result" ]]; then
         mkdir -p "$(dirname "$screens")"

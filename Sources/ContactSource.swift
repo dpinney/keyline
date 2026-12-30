@@ -21,6 +21,7 @@ struct ContactSnapshot: Sendable {
     let items: [SearchItem]
     let details: [String: ContactDetail]
     let recipients: [DestinationPerson]
+    let missingAccount: Bool
 }
 
 @MainActor
@@ -30,6 +31,7 @@ final class ContactSource {
     private var recipients: [DestinationPerson] = []
     private var revision = 0
     private var loadedAccess: CNAuthorizationStatus?
+    private(set) var missingAccount = false
     var emailDestinations: [DestinationPerson] { canRead ? recipients : [] }
 
     var status: CNAuthorizationStatus {
@@ -53,6 +55,7 @@ final class ContactSource {
         details.removeAll()
         recipients.removeAll()
         loadedAccess = nil
+        missingAccount = false
     }
 
     func requestAccess() async throws -> Bool {
@@ -92,6 +95,7 @@ final class ContactSource {
         loadedAccess = authorization
         details = snapshot.details
         recipients = snapshot.recipients
+        missingAccount = snapshot.missingAccount
         return snapshot.items
     }
 
@@ -136,7 +140,8 @@ private actor ContactReader {
         var items: [SearchItem] = []
         var details: [String: ContactDetail] = [:]
 
-        for container in try store.containers(matching: nil) where AccountStore.includes(container.type) {
+        let containers = try store.containers(matching: nil).filter { AccountStore.includes($0.type) }
+        for container in containers {
             try Task.checkCancellation()
             request.predicate = CNContact.predicateForContactsInContainer(withIdentifier: container.identifier)
             try store.enumerateContacts(with: request) { contact, stop in
@@ -156,7 +161,7 @@ private actor ContactReader {
             guard let detail = details[item.id] else { return nil }
             return DestinationPerson(detail.id, name: detail.name, addresses: detail.emails.map(\.value))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return ContactSnapshot(items: items, details: details, recipients: recipients)
+        return ContactSnapshot(items: items, details: details, recipients: recipients, missingAccount: containers.isEmpty)
     }
 }
 

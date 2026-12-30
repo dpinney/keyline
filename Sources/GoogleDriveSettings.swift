@@ -14,7 +14,7 @@ struct GoogleDriveSettings: View {
                     }
                 }
             } else {
-                Text("Search file and folder names across My Drive and shared drives. Keyline asks for read-only access to file information.")
+                Text("Search file and folder names in My Drive and shared drives. Keyline requests read-only access to file details.")
             }
             if model.driveBusy {
                 ProgressView(model.signingIn ? "Signing in…" : "Updating titles…").controlSize(.small)

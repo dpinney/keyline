@@ -98,8 +98,21 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    // A granted permission and an account-backed store are independent.
+    // Keep empty lists distinct from devices with no synced store at all.
+    func missingAccount(_ source: SearchSource) -> Bool {
+        guard connected(source) else { return false }
+        switch source {
+        case .calendar: return calendar.missingAccount
+        case .contacts: return contacts.missingAccount
+        case .reminders: return reminders.missingAccount
+        case .drive, .mail: return false
+        }
+    }
+
     var needsSourceSetup: Bool {
-        !initialLoad && !driveBusy && !fastmail.busy && !SearchSource.allCases.contains(where: connected)
+        !initialLoad && !driveBusy && !fastmail.busy &&
+            !SearchSource.allCases.contains { connected($0) && !missingAccount($0) }
     }
 
     var manualOnlineSources: Set<SearchSource> {

@@ -9,6 +9,7 @@ struct LauncherSettings: View {
     #if os(macOS)
     let launcher: MacLauncherDelegate?
     @State private var selection: SettingsPane
+    @FocusState private var focusedPane: SettingsPane?
     #else
     @State private var path: [SettingsPane]
     #endif
@@ -50,11 +51,22 @@ struct LauncherSettings: View {
             .padding(.vertical, 12)
             Divider()
             HStack(spacing: 0) {
-                List(selection: Binding<SettingsPane?>(
-                    get: { selection }, set: { if let pane = $0 { selection = pane } }
-                )) { navigation }
-                .listStyle(.sidebar)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) { navigation }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 16)
+                }
                 .frame(width: 222)
+                .background(Color.primary.opacity(0.035))
+                .onMoveCommand { direction in
+                    guard direction == .up || direction == .down else { return }
+                    let panes = SettingsGroup.allCases.flatMap(\.panes)
+                    guard let current = panes.firstIndex(of: focusedPane ?? selection) else { return }
+                    let next = current + (direction == .up ? -1 : 1)
+                    guard panes.indices.contains(next) else { return }
+                    selection = panes[next]
+                    focusedPane = selection
+                }
                 Divider()
                 VStack(alignment: .leading, spacing: 0) {
                     Text(selection.title)
@@ -97,10 +109,28 @@ struct LauncherSettings: View {
             Section {
                 ForEach(group.panes, id: \.self) { pane in
                     #if os(macOS)
-                    rowLabel(pane)
-                        .tag(pane)
-                        .listRowSeparator(.hidden)
-                        .accessibilityIdentifier("settings-\(pane.key)")
+                    Button {
+                        selection = pane
+                        focusedPane = pane
+                    } label: {
+                        HStack(spacing: 4) {
+                            rowLabel(pane)
+                            Spacer(minLength: 0)
+                            if selection == pane {
+                                Image(systemName: "checkmark")
+                                    .font(.caption.bold()).foregroundStyle(.tint)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                        .background(Color.accentColor.opacity(selection == pane ? 0.12 : 0),
+                                    in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focused($focusedPane, equals: pane)
+                    .accessibilityAddTraits(selection == pane ? .isSelected : [])
+                    .accessibilityIdentifier("settings-\(pane.key)")
                     #else
                     NavigationLink(value: pane) { rowLabel(pane) }
                         .accessibilityIdentifier("settings-\(pane.key)")
@@ -110,7 +140,10 @@ struct LauncherSettings: View {
                 Text(group.title)
                     #if os(macOS)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 14)
+                    .padding(.leading, 10)
+                    .padding(.bottom, 3)
                     #endif
                     .textCase(nil)
                     .accessibilityIdentifier("settings-group-\(group)")
@@ -131,7 +164,7 @@ struct LauncherSettings: View {
             .frame(minHeight: 44)
             #endif
         } icon: {
-            Image(systemName: pane.icon).foregroundStyle(.tint)
+            Image(systemName: pane.icon).foregroundStyle(.tint).frame(width: 20)
         }
     }
 
@@ -139,9 +172,9 @@ struct LauncherSettings: View {
         switch pane {
         case .general:
             #if os(macOS)
-            "Hotkey, suggestions and updates"
+            "Hotkey and updates"
             #else
-            "Suggestions and search history"
+            "History and suggestions"
             #endif
         case .source(let source):
             model.summary(for: source)

@@ -50,15 +50,17 @@ struct FastmailSettings: View {
 
     @ViewBuilder
     private var editor: some View {
-        Text("Search your inbox and archive. Paste a read-only JMAP token to save it in this device’s Keychain.")
-            .font(.footnote).foregroundStyle(.secondary)
+        Text("Search your inbox and archive with a read-only JMAP token. Keyline saves it in this device’s Keychain.")
         Link("Get a Fastmail API token", destination: URL(string: "https://app.fastmail.com/settings/security/tokens")!)
-        SecureField("Fastmail API token", text: $token)
+        SecureField("Fastmail API token", text: $token, prompt: Text("Paste API token"))
             .accessibilityIdentifier("fastmail-token")
             .focused($focused)
             #if os(iOS)
             .textInputAutocapitalization(.never)
             .keyboardType(.asciiCapable)
+            #else
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
             #endif
             .autocorrectionDisabled()
             .submitLabel(.go)

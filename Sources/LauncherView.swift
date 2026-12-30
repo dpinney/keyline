@@ -873,7 +873,8 @@ struct LauncherView: View {
             emptyNote("No matching actions", detail: "Try an action, a name or a time like tomorrow at 9.")
         } else if model.browsing {
             emptyNote(model.hasQuery ? "No matches in this folder" : "This folder is empty")
-        } else if let source = model.source, !model.connected(source), searchProgress == nil {
+        } else if let source = model.source, searchProgress == nil,
+                  !model.connected(source) || model.missingAccount(source) {
             setupButton(source)
         } else if model.needsSourceSetup {
             welcome
