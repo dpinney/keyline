@@ -572,18 +572,20 @@ struct SearchIndex: Sendable {
                 }
             }
         } else {
-            let hasExternal = !provided.isEmpty
             let single = compact.count == 1 ? compact[0] : 0
             let symbols = SearchText.symbols(literal)
+            @inline(__always)
+            func excluded(_ filter: Filter, at index: Int) -> Bool {
+                if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
+                   index != scopedOffset, index != globalOffset,
+                   !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return true }
+                return filter.symbols & symbols != symbols && index != scopedOffset && index != globalOffset
+            }
             @inline(__always)
             func visit(_ index: Int) {
                 let filter = filters[index]
                 if let source, source != filter.source { return }
-                if filter.mask & queryMask != queryMask, !(includeKeywords && filter.keywords),
-                   index != scopedOffset, index != globalOffset, !hasExternal,
-                   !canCorrect || (queryMask & ~filter.mask).nonzeroBitCount > 1 { return }
-                if filter.symbols & symbols != symbols, index != scopedOffset, index != globalOffset, !hasExternal { return }
-                consider(entries[index], at: index)
+                if !excluded(filter, at: index) { consider(entries[index], at: index) }
             }
 
             // Strong matches always start at a word boundary. Only a learned
@@ -598,7 +600,7 @@ struct SearchIndex: Sendable {
                 // The bucket proves a word starts with this letter. Score
                 // ordinary titles from the compact filters only. Keep the
                 // regular path for exact names, files like A.txt and boosts.
-                if single > 0, single < 128, !hasExternal, let boosted {
+                if single > 0, single < 128, provided.isEmpty, let boosted {
                     for index in offsets {
                         let row = filters[index]
                         if let source, source != row.source { continue }
@@ -627,6 +629,15 @@ struct SearchIndex: Sendable {
                 }
             } else {
                 for index in entries.indices { visit(index) }
+            }
+
+            // A renamed file forces a rescan. Only the actual provider hits
+            // need a second look if the local title filters excluded them.
+            if !provided.isEmpty {
+                let offsets = Set(provided.compactMap { offsetsByID[$0.id] })
+                for offset in offsets where excluded(filters[offset], at: offset) {
+                    consider(entries[offset], at: offset)
+                }
             }
         }
         // Live results form a small second index. Keep the
