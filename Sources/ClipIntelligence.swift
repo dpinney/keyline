@@ -1,6 +1,8 @@
 import Foundation
 #if canImport(Vision)
 import Vision
+import CoreML
+import CoreVideo
 import ImageIO
 #endif
 
@@ -77,19 +79,62 @@ enum ClipIntelligence {
     }
 
     #if canImport(Vision)
-    static func recognize(_ data: Data) throws -> String {
+    static func recognize(_ data: Data, maxBytes: Int = 128_000) throws -> String {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 2400
               ] as CFDictionary) else { throw CocoaError(.fileReadCorruptFile) }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.automaticallyDetectsLanguage = true
-        try VNImageRequestHandler(cgImage: image).perform([request])
+        let primary = VNRecognizeTextRequest()
+        primary.recognitionLevel = .accurate
+        primary.automaticallyDetectsLanguage = true
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([primary])
+            return recognizedLines(primary, maxBytes: maxBytes)
+        } catch {
+            // A missing accelerator or an unavailable IOSurface can prevent
+            // Vision's default route from even creating its input buffer.
+            // Retry with an ordinary CPU-backed buffer and the fast recognizer.
+            let fallback = VNRecognizeTextRequest()
+            fallback.recognitionLevel = .fast
+            fallback.usesLanguageCorrection = false
+            for (stage, devices) in try fallback.supportedComputeStageDevices {
+                for device in devices {
+                    guard case .cpu = device else { continue }
+                    fallback.setComputeDevice(device, for: stage)
+                    break
+                }
+            }
+            let buffer = try pixelBuffer(image)
+            try VNImageRequestHandler(cvPixelBuffer: buffer).perform([fallback])
+            return recognizedLines(fallback, maxBytes: maxBytes)
+        }
+    }
+
+    static func pixelBuffer(_ image: CGImage) throws -> CVPixelBuffer {
+        var pixels: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA, nil, &pixels)
+        guard status == kCVReturnSuccess, let pixels,
+              CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess else { throw CocoaError(.fileReadUnknown) }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
+        let flags = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let base = CVPixelBufferGetBaseAddress(pixels),
+              let canvas = CGContext(data: base, width: image.width, height: image.height, bitsPerComponent: 8,
+                                     bytesPerRow: CVPixelBufferGetBytesPerRow(pixels),
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: flags) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+        canvas.fill(bounds)
+        canvas.draw(image, in: bounds)
+        return pixels
+    }
+
+    private static func recognizedLines(_ request: VNRecognizeTextRequest, maxBytes: Int) -> String {
         let lines = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-        return String(decoding: lines.joined(separator: "\n").utf8.prefix(127_996), as: UTF8.self)
+        return String(decoding: lines.joined(separator: "\n").utf8.prefix(max(0, maxBytes - 4)), as: UTF8.self)
     }
     #endif
 }

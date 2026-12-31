@@ -97,8 +97,27 @@ final class LibrarySearchTests: XCTestCase {
 import CoreGraphics
 import CoreText
 import ImageIO
+import CoreVideo
+import Vision
 
 extension LibrarySearchTests {
+    func testImageRasterAndInvalidInput() throws {
+        XCTAssertThrowsError(try ClipIntelligence.recognize(Data([0, 1])))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 40, height: 10, bitsPerComponent: 8,
+                                             bytesPerRow: 160, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.setFillColor(CGColor(gray: 0, alpha: 1))
+        canvas.fill(CGRect(x: 0, y: 0, width: 20, height: 10))
+        let buffer = try ClipIntelligence.pixelBuffer(XCTUnwrap(canvas.makeImage()))
+        XCTAssertEqual(CVPixelBufferGetWidth(buffer), 40)
+        XCTAssertEqual(CVPixelBufferGetHeight(buffer), 10)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let raw = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
+        XCTAssertEqual(raw[0], 0)
+        XCTAssertEqual(raw[120], 255)
+    }
+
     func testRecognizeAndSearchActualPixels() throws {
         let canvas = try XCTUnwrap(CGContext(data: nil, width: 1250, height: 210, bitsPerComponent: 8,
                                              bytesPerRow: 5000, space: CGColorSpaceCreateDeviceRGB(),
@@ -116,8 +135,18 @@ extension LibrarySearchTests {
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         var clip = HistoryClip(text: "", kind: .image, imageData: bytes as Data)
         do { clip.recognizedText = try ClipIntelligence.recognize(bytes as Data) }
-        catch let error as NSError where error.domain == "com.apple.Vision" && error.code == 8 {
-            throw XCTSkip("Vision could not allocate its pixel buffer on this host. \(error.localizedDescription)")
+        catch {
+            // Distinguish an unavailable Vision runtime from broken Keyline
+            // preprocessing. The control bypasses all of the app's image code.
+            let control = VNRecognizeTextRequest()
+            control.recognitionLevel = .fast
+            let source = try XCTUnwrap(canvas.makeImage())
+            do { try VNImageRequestHandler(cgImage: source).perform([control]) }
+            catch {
+                let native = error as NSError
+                throw XCTSkip("The independent Apple Vision control also failed on this host (\(native.domain) \(native.code)).")
+            }
+            throw error
         }
         XCTAssertTrue(clip.matches(["boston", "2030"]))
     }

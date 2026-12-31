@@ -1161,12 +1161,7 @@ private struct ClipScanner: View {
             let text = await Task.detached(priority: .userInitiated) { () -> String in
                 autoreleasepool {
                     guard let data = page.jpegData(compressionQuality: 0.95) else { return "" }
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    request.automaticallyDetectsLanguage = true
-                    do { try VNImageRequestHandler(data: data).perform([request]) }
-                    catch { return "" }
-                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
+                    return (try? ClipIntelligence.recognize(data, maxBytes: 1_000_000)) ?? ""
                 }
             }.value
             if !Task.isCancelled { pages.append(text) }
