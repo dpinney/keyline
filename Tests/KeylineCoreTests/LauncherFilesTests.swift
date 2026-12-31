@@ -32,6 +32,19 @@ final class LauncherFilesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: untouched), text)
     }
 
+    func testQuickLookUsesOneBoundedFilenameForDecoratedSeparators() {
+        for separator in ["/", "/\u{FE0F}", "/\u{0338}", ":", ":\u{FE0F}", "\n", "\0"] {
+            XCTAssertEqual(PreviewFiles.metadataFilename("May\(separator)June"), "May June.txt")
+        }
+        XCTAssertEqual(PreviewFiles.metadataFilename("/\u{FE0F}"), "Preview.txt")
+        XCTAssertEqual(PreviewFiles.metadataFilename("東京 👩🏽‍💻"), "東京 👩🏽‍💻.txt")
+        XCTAssertEqual(PreviewFiles.metadataFilename(String(repeating: "a", count: 90)),
+                       String(repeating: "a", count: 80) + ".txt")
+        let long = PreviewFiles.metadataFilename(String(repeating: "🐦‍🔥", count: 90))
+        XCTAssertLessThanOrEqual(long.utf8.count, 184)
+        XCTAssertTrue(long.hasSuffix("🐦‍🔥.txt"))
+    }
+
     func testOnlySearchRoutesCanPrefillTheTitleField() throws {
         func request(_ value: String) throws -> String? {
             LauncherRequest(url: try XCTUnwrap(URL(string: value)))?.query
