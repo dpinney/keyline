@@ -67,6 +67,21 @@ jobs:
               caps = api("/v1/bundleIds/" + item["id"] + "/bundleIdCapabilities")["data"] if item else []
               enabled = any(x["attributes"].get("capabilityType") == "APP_GROUPS" for x in caps)
               print(bid, "registered", bool(item), "app groups", enabled)
+              if item and enabled:
+                  import base64, plistlib
+                  profiles = api("/v1/bundleIds/" + item["id"] + "/profiles")
+                  count = authorized = 0
+                  for profile in profiles["data"]:
+                      attr = profile["attributes"]
+                      if attr.get("profileType") != "IOS_APP_STORE" or attr.get("profileState") != "ACTIVE":
+                          continue
+                      count += 1
+                      content = base64.b64decode(attr.get("profileContent") or "")
+                      if b"<?xml" in content and b"</plist>" in content:
+                          ent = plistlib.loads(content[content.index(b"<?xml"):content.index(b"</plist>")+8])["Entitlements"]
+                          if "group.org.pinney.KeylineKeyboard" in ent.get("com.apple.security.application-groups", []):
+                              authorized += 1
+                  print(bid, "active App Store profiles", count, "with keyboard group", authorized)
               return item, enabled
           status("org.pinney.KeylineKeyboard")
           for suffix, name in [("", "Keyline"), (".Keyboard","Keyline Input Keyboard"), (".Share","Keyline Share Extension")]:
@@ -91,7 +106,7 @@ jobs:
   sign:
     needs: check
     if: inputs.testflight
-    runs-on: xcode-27
+    runs-on: macos-26
     environment: testflight
     timeout-minutes: 18
     env:
@@ -153,7 +168,11 @@ jobs:
           for folder in Path(tempfile.gettempdir()).glob("Keyline_*.xcdistributionlogs"):
               for log in folder.glob("*.log"):
                   tokens = set()
-                  for line in log.read_text(errors="replace").splitlines():
+                  content = log.read_text(errors="replace")
+                  for phrase in ["assignapplicationgroup","appgroups","group.org.pinney.KeylineKeyboard","group.org.pinney.keyline","provisioningprofiles","groupidentifier","listapplicationgroup","assignappgroup","bundleIdCapabilities","capabilities","listTeams","profiles","cloud signing","HTTP 401","SESSION_EXPIRED","forbidden","authentication failed","authorization failed","unauthorized"]:
+                      if phrase.lower() in content.lower():
+                          tokens.add(phrase)
+                  for line in content.splitlines():
                       if not re.search(r'401|403|409|authentication failed|provisioning failed|Error Domain=', line, re.I):
                           continue
                       tokens.update(re.findall(r'(?:[a-zA-Z.]+ErrorDomain Code=-?[0-9]+|HTTP [0-9]{3}|(?:[a-zA-Z]+[.]apple[.]com)/(?:services-account|api|v1)[/a-zA-Z]{1,50})', line))
