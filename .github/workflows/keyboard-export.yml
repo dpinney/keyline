@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       testflight:
-        description: "Register the two Keyline extensions and upload verified 1.1.0 (34) to internal TestFlight"
+        description: "Enable App Groups for Keyline and its two extensions, upload tested 1.1.0 (34) to internal TestFlight"
         type: boolean
         default: false
 permissions:
@@ -57,13 +57,15 @@ jobs:
               finally:
                   connection.close()
           def status(bid):
-              result = api("/v1/bundleIds?" + urlencode({"filter[identifier]":bid,"include":"bundleIdCapabilities"}))
-              if result.get("links",{}).get("next") or len(result["data"]) > 1:
+              result = api("/v1/bundleIds?" + urlencode({"filter[identifier]":bid,"limit":"100"}))
+              exact = [x for x in result["data"] if x["attributes"]["identifier"].lower() == bid.lower()]
+              if result.get("links",{}).get("next") or len(exact) > 1:
                   raise SystemExit("Ambiguous Apple registration")
-              item = next(iter(result["data"]), None)
+              item = next(iter(exact), None)
               if item and (item["type"] != "bundleIds" or item["attributes"]["identifier"] != bid):
                   raise SystemExit("Unexpected bundle identity")
-              enabled = any(x["attributes"].get("capabilityType") == "APP_GROUPS" for x in result.get("included", []))
+              caps = api("/v1/bundleIds/" + item["id"] + "/bundleIdCapabilities")["data"] if item else []
+              enabled = any(x["attributes"].get("capabilityType") == "APP_GROUPS" for x in caps)
               print(bid, "registered", bool(item), "app groups", enabled)
               return item, enabled
           status("org.pinney.KeylineKeyboard")
@@ -71,9 +73,8 @@ jobs:
               bid = "org.pinney.keyline" + suffix
               item, enabled = status(bid)
               if not suffix:
-                  if not item or not enabled:
+                  if not item:
                       raise SystemExit("Check host app registration")
-                  continue
               if os.environ["UPLOAD"] != "true" or enabled:
                   continue
               if not item:
