@@ -144,6 +144,20 @@ enum CloudSmoke {
         try await settle(model)
         guard model.browsing, model.selected?.title == "My Drive", model.enterFolder() else { throw Failure.browse }
         try await settle(model)
+        // Refresh in the action list, then cancel back into a newer folder snapshot.
+        guard model.selected?.title == "Juniper Budget", model.beginSend() else { throw Failure.browse }
+        try await settle(model)
+        await model.refreshDrive(immediate: true)
+        guard model.cancelSend() else { throw Failure.browse }
+        try await settle(model)
+        guard model.selected?.title == "Juniper Forecast" else { throw Failure.browse }
+
+        // A full fixture scan restores the original screenshot and search inputs.
+        await model.refreshDrive(force: true)
+        guard model.selected?.title == "Juniper Budget", model.goBack() else { throw Failure.browse }
+        try await settle(model)
+        guard model.browseAtRoot, model.enterFolder() else { throw Failure.browse }
+        try await settle(model)
         guard model.selected?.title == "Juniper Budget", model.goBack(), model.goBack() else { throw Failure.browse }
 
         model.source = .mail

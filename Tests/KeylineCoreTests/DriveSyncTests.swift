@@ -268,6 +268,14 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-a:external-shortcut"))
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-b:private-folder"))
         XCTAssertTrue(browser.children(of: "drive:acct-b:private-folder").isEmpty)
+        XCTAssertEqual(browser.currentFolder(id: other.id), other)
+        XCTAssertEqual(browser.currentFolder(id: entries[1].id), entries[1])
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-a:external-shortcut"))
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-b:private-folder"))
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-a:document"))
+        let renamed = json.replacingOccurrences(of: "Folder 10", with: "Current alias")
+        let refreshed = try JSONDecoder().decode(DriveSnapshot.self, from: Data(renamed.utf8)).browser
+        XCTAssertEqual(refreshed.currentFolder(id: entries[1].id)?.title, "Current alias")
     }
 
     func testDriveResourceKeyDoesNotReencodeTheOriginalQuery() throws {

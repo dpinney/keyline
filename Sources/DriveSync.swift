@@ -132,6 +132,16 @@ struct DriveBrowser: Sendable {
         return resolvedFolder(id) != nil
     }
 
+    // Resolve a history entry using the current name and shortcut target.
+    func currentFolder(id: String) -> SearchItem? {
+        if let root = roots.first(where: { $0.id == id }) ?? sharedDrives.first(where: { $0.id == id }) {
+            return root
+        }
+        guard resolvedFolder(id) != nil, let file = files[String(id.dropFirst(itemPrefix.count))] else { return nil }
+        var paths: [String: String] = [:]
+        return file.searchItem(accountID: accountID, paths: &paths) { files[$0] }
+    }
+
     func children(of id: String) -> [SearchItem] {
         if id == groupPrefix + "shared-drives" { return sharedDrives }
         let folderID = resolvedFolder(id) ?? id
