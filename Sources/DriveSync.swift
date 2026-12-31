@@ -132,6 +132,16 @@ struct DriveBrowser: Sendable {
         return resolvedFolder(id) != nil
     }
 
+    // Resolve a history entry using the current name and shortcut target.
+    func currentFolder(id: String) -> SearchItem? {
+        if let root = roots.first(where: { $0.id == id }) ?? sharedDrives.first(where: { $0.id == id }) {
+            return root
+        }
+        guard resolvedFolder(id) != nil, let file = files[String(id.dropFirst(itemPrefix.count))] else { return nil }
+        var paths: [String: String] = [:]
+        return file.searchItem(accountID: accountID, paths: &paths) { files[$0] }
+    }
+
     func children(of id: String) -> [SearchItem] {
         if id == groupPrefix + "shared-drives" { return sharedDrives }
         let folderID = resolvedFolder(id) ?? id
@@ -183,7 +193,7 @@ actor DriveSync {
                 expectedPermissionID: String?, accessToken: String) async throws -> DriveTextMatches {
         try Task.checkCancellation()
         guard query.utf8.count <= 1_024,
-              !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+              SearchInput.allowsExplicitText(query)
         else { throw DriveSyncError.searchQueryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return DriveTextMatches(items: [], coverageIsPartial: false) }
@@ -253,8 +263,9 @@ actor DriveSync {
         // An unchanged file missing from a listing will never appear in a
         // delta. Repair partial indexes and explicit refreshes by listing
         // again, retaining the old snapshot until all pages and replay finish.
+        // A clock correction can put a saved scan in the future. Repair it once.
         if !forceFullScan, let current, !current.isProvisional, !current.coverageIsPartial,
-           Date().timeIntervalSince(current.lastFullIndex) < fullIndexInterval {
+           (0..<fullIndexInterval).contains(Date().timeIntervalSince(current.lastFullIndex)) {
             do {
                 let delta = try await applyChanges(after: current.cursor, to: current.files, accessToken)
                 if !delta.driveMembershipMayHaveChanged {

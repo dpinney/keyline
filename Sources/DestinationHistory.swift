@@ -87,8 +87,13 @@ struct DestinationHistory: Codable, Sendable {
     }
 
     func save(to defaults: UserDefaults = .standard) {
-        if isEmpty { defaults.removeObject(forKey: Self.key) }
-        else if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+        if isEmpty {
+            defaults.removeObject(forKey: Self.key)
+            // Clear history also covers suggestions saved before the v2 format.
+            defaults.removeObject(forKey: "tabHistory.v1")
+        } else if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.key)
+        }
     }
 }
 

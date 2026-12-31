@@ -3,6 +3,21 @@ import XCTest
 @testable import KeylineCore
 
 final class LauncherFilesTests: XCTestCase {
+    func testSearchLinksKeepJoiningCharactersInsideWordsAndEmoji() throws {
+        func request(_ query: String) throws -> LauncherRequest? {
+            var parts = try XCTUnwrap(URLComponents(string: "keyline://search"))
+            parts.queryItems = [URLQueryItem(name: "q", value: query)]
+            return LauncherRequest(url: try XCTUnwrap(parts.url))
+        }
+        for text in ["کوه\u{200C}نورد", "Team 👩🏽‍💻", "👨‍👩‍👦 Notes", "क्\u{200D}ष"] {
+            XCTAssertEqual(try request(text)?.query, text)
+        }
+        for text in ["a\u{202E}b", "a\u{200B}b", "a\u{2028}b", "a\u{0000}b", "\u{200C}",
+                     "a\u{200D}", "\u{200D}b", "a\u{200C} b", "a \u{200D}b", "a\u{200C}\u{200D}b"] {
+            XCTAssertNil(try request(text))
+        }
+    }
+
     func testInterruptedQuickLookCleanupOnlyRemovesOldPreviewFiles() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -30,6 +45,19 @@ final class LauncherFilesTests: XCTestCase {
         for folder in [old, empty] { XCTAssertFalse(files.fileExists(atPath: folder.path)) }
         for folder in [active, directory, other, linked, link] { XCTAssertTrue(files.fileExists(atPath: folder.path)) }
         XCTAssertEqual(try Data(contentsOf: untouched), text)
+    }
+
+    func testQuickLookUsesOneBoundedFilenameForDecoratedSeparators() {
+        for separator in ["/", "/\u{FE0F}", "/\u{0338}", ":", ":\u{FE0F}", "\n", "\0"] {
+            XCTAssertEqual(PreviewFiles.metadataFilename("May\(separator)June"), "May June.txt")
+        }
+        XCTAssertEqual(PreviewFiles.metadataFilename("/\u{FE0F}"), "Preview.txt")
+        XCTAssertEqual(PreviewFiles.metadataFilename("東京 👩🏽‍💻"), "東京 👩🏽‍💻.txt")
+        XCTAssertEqual(PreviewFiles.metadataFilename(String(repeating: "a", count: 90)),
+                       String(repeating: "a", count: 80) + ".txt")
+        let long = PreviewFiles.metadataFilename(String(repeating: "🐦‍🔥", count: 90))
+        XCTAssertLessThanOrEqual(long.utf8.count, 184)
+        XCTAssertTrue(long.hasSuffix("🐦‍🔥.txt"))
     }
 
     func testOnlySearchRoutesCanPrefillTheTitleField() throws {

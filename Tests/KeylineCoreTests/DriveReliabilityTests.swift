@@ -284,6 +284,29 @@ final class DriveReliabilityTests: XCTestCase {
         XCTAssertTrue(next.hasSameIndex(as: repaired))
     }
 
+    func testFutureDatedCacheRescansOnceAfterClockCorrection() async throws {
+        let future = Date().addingTimeInterval(86_400).timeIntervalSinceReferenceDate
+        let payload = """
+            {"accountID":"owner","rootFolderID":"home","updatedAt":\(future),"lastFullIndex":\(future),
+             "cursor":"saved","coverageIsPartial":false,"files":{}}
+            """
+        let cache = try JSONDecoder().decode(DriveSnapshot.self, from: Data(payload.utf8))
+        let sync = makeSync([
+            about,
+            .init("changes/startPageToken", #"{"startPageToken":"scan"}"#),
+            .init("files", #"{"files":[{"id":"a","name":"Plan","mimeType":"application/pdf","driveId":"team"}]}"#),
+            .init("changes", page: "scan", #"{"newStartPageToken":"repaired","changes":[]}"#),
+            about,
+            .init("changes", page: "repaired", #"{"newStartPageToken":"next","changes":[]}"#)
+        ])
+        defer { DriveRefreshStub.verify(token) }
+        let repaired = try await sync.sync(previous: cache, accessToken: token)
+        XCTAssertEqual(repaired.items.map(\.title), ["Plan"])
+        XCTAssertFalse(repaired.hasSameIndex(as: cache))
+        let next = try await sync.sync(previous: repaired, accessToken: token)
+        XCTAssertTrue(next.hasSameIndex(as: repaired))
+    }
+
     func testPartialCoverageRetriesListingAtNextAutomaticSync() async throws {
         let sync = makeSync([
             about,

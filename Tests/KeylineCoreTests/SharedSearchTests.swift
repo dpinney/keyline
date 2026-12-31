@@ -7,6 +7,25 @@ final class SharedSearchTests: XCTestCase {
         SearchItem(id: id, title: title, detail: "", url: nil, source: source, icon: "doc")
     }
 
+    func testJoinedSearchTextStillRequiresAnExplicitProviderChoice() {
+        for text in ["کوه\u{200C}نورد", "Team 👩🏽‍💻", "a\u{2028}b", "a\u{2029}b"] {
+            let lookup = OnlineLookup(source: nil, fullText: false, query: text,
+                                      automatic: Set(OnlineAccount.allCases))
+            XCTAssertFalse(lookup.drive)
+            XCTAssertFalse(lookup.fastmail)
+        }
+    }
+
+    func testSavedPermissionsKeepPlatformControlExclusions() {
+        for scalar in "\u{0}\u{200B}\u{2060}\u{1D173}\u{E0001}\u{E0101}".unicodeScalars
+            where CharacterSet.controlCharacters.contains(scalar) {
+            let lookup = OnlineLookup(source: nil, fullText: false, query: "a\(scalar)b",
+                                      automatic: Set(OnlineAccount.allCases))
+            XCTAssertFalse(lookup.drive)
+            XCTAssertFalse(lookup.fastmail)
+        }
+    }
+
     func testSelectedProviderAlwaysChecksForNewerMatches() {
         for source in SearchSource.allCases.map(Optional.some) + [nil] {
             for fullText in [true, false] {

@@ -55,6 +55,36 @@ private final class MockGoogle: URLProtocol, @unchecked Sendable {
 }
 
 final class DriveSyncTests: XCTestCase {
+    func testExplicitSearchPreservesJoinedWordsAndEmoji() async throws {
+        let text = "کوه\u{200C}نورد 👩🏽‍💻"
+        let about = #"{"user":{"permissionId":"acct-a"}}"#
+        let files = #"{"files":[{"id":"a","name":"\#(text)","mimeType":"text/plain"}]}"#
+        let terms = "fullText contains 'کوه\u{200C}نورد' and fullText contains '👩🏽‍💻'"
+        MockGoogle.queue = [
+            .init("about", [:], about),
+            .init("files", ["q": "trashed = false and (name contains '\(text)' or (\(terms)))"], files),
+            .init("about", [:], about),
+            .init("files", ["q": "trashed = false and " + terms], files),
+        ]
+        defer { MockGoogle.queue = [] }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockGoogle.self]
+        let sync = DriveSync(session: URLSession(configuration: config))
+        for fullText in [false, true] {
+            let result = try await sync.search(text, fullText: fullText, snapshot: nil,
+                                               expectedPermissionID: "acct-a", accessToken: "A")
+            XCTAssertEqual(result.items.map(\.title), [text])
+        }
+        XCTAssertTrue(MockGoogle.queue.isEmpty)
+        for invalid in ["a\u{202E}b", "a\u{2028}b", "a\u{200D} b", "x\nz"] {
+            do {
+                _ = try await sync.search(invalid, fullText: true, snapshot: nil,
+                                          expectedPermissionID: "acct-a", accessToken: "A")
+                XCTFail("Unexpected search")
+            } catch DriveSyncError.searchQueryTooLong {}
+        }
+    }
+
     func testIndexPaginationUpdatesRecoveryAndAccountSwitch() async throws {
         let snapshotUser = #"{"user":{"permissionId":"acct-a","emailAddress":"a@example.com"}}"#
         MockGoogle.queue = [
@@ -268,6 +298,14 @@ final class DriveSyncTests: XCTestCase {
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-a:external-shortcut"))
         XCTAssertFalse(browser.containsFolder(id: "drive:acct-b:private-folder"))
         XCTAssertTrue(browser.children(of: "drive:acct-b:private-folder").isEmpty)
+        XCTAssertEqual(browser.currentFolder(id: other.id), other)
+        XCTAssertEqual(browser.currentFolder(id: entries[1].id), entries[1])
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-a:external-shortcut"))
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-b:private-folder"))
+        XCTAssertNil(browser.currentFolder(id: "drive:acct-a:document"))
+        let renamed = json.replacingOccurrences(of: "Folder 10", with: "Current alias")
+        let refreshed = try JSONDecoder().decode(DriveSnapshot.self, from: Data(renamed.utf8)).browser
+        XCTAssertEqual(refreshed.currentFolder(id: entries[1].id)?.title, "Current alias")
     }
 
     func testDriveResourceKeyDoesNotReencodeTheOriginalQuery() throws {
