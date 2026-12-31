@@ -66,6 +66,9 @@ actor FastmailSource {
     private var session: Session?
     private var recent: [String: SearchItem] = [:]
     private var recentOrder: [String] = []
+    // An older query or header response can arrive after Quick Look has
+    // learned the message is gone. Scope exclusions to that refresh only.
+    private var missingDuringRefresh: Set<String>?
     private var busy = false
     private var revision = 0
     private var denied = false
@@ -182,13 +185,20 @@ actor FastmailSource {
         try checkRate()
         busy = true
         let started = revision
-        defer { busy = false }
+        missingDuringRefresh = []
+        defer {
+            missingDuringRefresh = nil
+            busy = false
+        }
         do {
             let next = try await discover(saved.token)
             guard next.credentials.account == saved.account else { throw Failure.unauthorized }
-            let items = try await next.fetch(limit: Self.indexLimit, cached: recent).items
+            var items = try await next.fetch(limit: Self.indexLimit, cached: recent).items
             try Task.checkCancellation()
             guard started == revision else { throw CancellationError() }
+            if let missingDuringRefresh, !missingDuringRefresh.isEmpty {
+                items.removeAll { missingDuringRefresh.contains($0.id) }
+            }
             return install(next, items: items)
         } catch {
             handle(error)
@@ -290,6 +300,7 @@ actor FastmailSource {
         do {
             return try await withSession(namespace: expectedNamespace) { try await $0.preview(email) }
         } catch Failure.missing {
+            missingDuringRefresh?.insert(id)
             if recent.removeValue(forKey: id) != nil, let session {
                 recentOrder.removeAll { $0 == id }
                 cache(recentOrder.compactMap { recent[$0] }, for: session.credentials)
