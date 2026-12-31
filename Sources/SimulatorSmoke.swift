@@ -152,7 +152,12 @@ enum CloudSmoke {
         guard model.hasMoreFastmail, model.results.count == 2 else { throw Failure.archive }
         model.moreFastmail()
         try await settle(model)
-        guard let message = model.results.first(where: { $0.title == "Juniper Archive" }),
+        model.move(model.results.count)
+        // A header refresh recovering from an outage must not restart paging.
+        model.fastmail.message = FastmailSource.Failure.unavailable.localizedDescription
+        await model.refreshFastmail(force: true)
+        try await settle(model)
+        guard let message = model.selected, message.title == "Juniper Archive",
               try await model.fastmailPreview(message).contains("field notes"),
               model.beginSend(message) else { throw Failure.archive }
         model.editorText = "clipboard"

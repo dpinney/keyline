@@ -353,15 +353,43 @@ final class FastmailSourceTests: XCTestCase {
         }
     }
 
-    func testMissingPreviewDuringRefreshStaysOutOfResultsAndOfflineCache() async throws {
-        for cached in [true, false] {
+    func testSearchRemovesOnlyConfirmedMissingHeadersFromOfflineCache() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("header")
+        let store = MemoryStore()
+        let ids = ["M1", "M2", "M3"]
+        let server = try MockHTTP([
+            session(batch: 2), reply(query(ids)), reply(headers(["M1", "M2"])), reply(headers(["M3"])),
+            reply(query(["M2", "M3"]), headers(["M2"], absent: ["M3"])),
+            reply(query(["M1", "M2"]), headers([], absent: ["M1", "M2"]))
+        ])
+        let service = FastmailSource(store: store, cacheURL: cache) { try await server.send($0) }
+        let first = try await service.connect(token: token)
+        let page = try await service.page("Survey", fullText: false)
+        XCTAssertEqual(page.items.map(\.id), [first.namespace + "M2"])
+        XCTAssertEqual(page.missingIDs, [first.namespace + "M3"])
+        XCTAssertEqual(page.nextAnchor, first.namespace + "M2")
+        let offline = FastmailSource(store: store, cacheURL: cache) { _ in throw URLError(.notConnectedToInternet) }
+        let restored = try await offline.cachedSnapshot()
+        XCTAssertEqual(restored?.items.map(\.id), [first.namespace + "M1", first.namespace + "M2"])
+        let empty = try await service.page("Survey", fullText: true)
+        XCTAssertTrue(empty.items.isEmpty)
+        XCTAssertEqual(empty.missingIDs, [first.namespace + "M1", first.namespace + "M2"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+    }
+
+    func testMissingMessagesDuringRefreshStayOutOfResultsAndOfflineCache() async throws {
+        for (cached, preview) in [(true, true), (false, true), (true, false), (false, false)] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let cache = root.appendingPathComponent("header")
             let pending = PendingPreview()
             let store = MemoryStore()
             let missing = cached ? "M1" : "M3"
-            let absent = try reply(headers([], absent: [missing]))
+            let absent = try preview
+                ? reply(headers([], absent: [missing]))
+                : reply(query([missing, "M2"]), headers(["M2"], absent: [missing]))
             let newHeader = try reply(headers(["M3"]))
             let server = try MockHTTP([
                 session(), reply(query(["M1", "M2"])), reply(headers(["M1", "M2"])),
@@ -378,11 +406,16 @@ final class FastmailSourceTests: XCTestCase {
             let first = try await service.connect(token: token)
             let refresh = Task { try await service.refresh() }
             try await pending.waitForRequest()
-            do {
-                _ = try await service.preview(first.namespace + missing, expectedNamespace: first.namespace)
-                XCTFail("Expected the preview to report a missing message")
-            } catch {
-                XCTAssertEqual(error as? FastmailSource.Failure, .missing)
+            if preview {
+                do {
+                    _ = try await service.preview(first.namespace + missing, expectedNamespace: first.namespace)
+                    XCTFail("Expected the preview to report a missing message")
+                } catch {
+                    XCTAssertEqual(error as? FastmailSource.Failure, .missing)
+                }
+            } else {
+                let page = try await service.page("Survey", fullText: false, expectedNamespace: first.namespace)
+                XCTAssertEqual(page.items.map(\.id), [first.namespace + "M2"])
             }
             await pending.resume()
             let updated = try await refresh.value

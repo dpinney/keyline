@@ -17,7 +17,9 @@ actor FastmailSource {
 
     struct Page: Sendable {
         var items: [SearchItem] = []
-        var nextAnchor: String?
+        var anchors: [String] = []
+        var nextAnchor: String? { anchors.last }
+        var missingIDs = Set<String>()
     }
 
     enum Failure: LocalizedError, Equatable {
@@ -66,8 +68,8 @@ actor FastmailSource {
     private var session: Session?
     private var recent: [String: SearchItem] = [:]
     private var recentOrder: [String] = []
-    // An older query or header response can arrive after Quick Look has
-    // learned the message is gone. Scope exclusions to that refresh only.
+    // An earlier refresh may finish after a preview or search reports
+    // a missing message. Exclude that ID during this refresh only.
     private var missingDuringRefresh: Set<String>?
     private var busy = false
     private var revision = 0
@@ -289,10 +291,12 @@ actor FastmailSource {
         let rawAnchor = anchor.flatMap { Self.emailID(from: $0, namespace: account.namespace) }
         if anchor != nil && (rawAnchor == nil || text.count < 2) { throw CancellationError() }
         let cached = recent
-        return try await withSession(namespace: account.namespace) { current in
+        let page = try await withSession(namespace: account.namespace) { current in
             try await current.fetch(limit: Self.searchLimit, cached: cached, query: text,
                                     fullText: fullText, learned: learned, anchor: rawAnchor)
         }
+        discard(page.missingIDs)
+        return page
     }
 
     func preview(_ id: String, expectedNamespace: String) async throws -> String {
@@ -300,13 +304,19 @@ actor FastmailSource {
         do {
             return try await withSession(namespace: expectedNamespace) { try await $0.preview(email) }
         } catch Failure.missing {
-            missingDuringRefresh?.insert(id)
-            if recent.removeValue(forKey: id) != nil, let session {
-                recentOrder.removeAll { $0 == id }
-                cache(recentOrder.compactMap { recent[$0] }, for: session.credentials)
-            }
+            discard([id])
             throw Failure.missing
         }
+    }
+
+    private func discard(_ missing: Set<String>) {
+        guard !missing.isEmpty else { return }
+        missingDuringRefresh?.formUnion(missing)
+        let count = recent.count
+        for id in missing { recent[id] = nil }
+        guard count != recent.count, let session else { return }
+        recentOrder.removeAll(where: missing.contains)
+        cache(recentOrder.compactMap { recent[$0] }, for: session.credentials)
     }
 
     private func withSession<T: Sendable>(namespace: String,
@@ -432,7 +442,7 @@ actor FastmailSource {
         /// so the server evaluates query + header lookup in one round trip.
         func fetch(limit: Int, cached: [String: SearchItem], query: String? = nil,
                    fullText: Bool = false, learned: String? = nil, anchor: String? = nil) async throws -> Page {
-            var nextAnchor: String?
+            var anchors: [String] = []
             let namespace = prefix
             var ids: [String] = []
             var found = cached
@@ -463,7 +473,10 @@ actor FastmailSource {
                     try add(results[1], requested: ids, prefix: namespace, to: &found)
                     let pageSize = results[0]["limit"] as? Int ?? count
                     if ids.count == pageSize, let last = ids.last {
-                        nextAnchor = namespace + last
+                        // Keep the query order for paging. A learned hit
+                        // added below might not be in the server's result set.
+                        anchors = ids.map { namespace + $0 }.filter { found[$0] != nil }
+                        if anchors.isEmpty { anchors = [namespace + last] }
                     }
                 }
             }
@@ -475,7 +488,15 @@ actor FastmailSource {
                 let result = try await run([get("ids", chunk)])
                 try add(result[0], requested: chunk, prefix: namespace, to: &found)
             }
-            return Page(items: ids.compactMap { found[namespace + $0] }, nextAnchor: nextAnchor)
+            // Only discard IDs explicitly accounted for by Email/get's
+            // notFound list. Other recent messages may not match this query.
+            var page = Page(anchors: anchors)
+            for id in ids {
+                let key = namespace + id
+                if let item = found[key] { page.items.append(item) }
+                else { page.missingIDs.insert(key) }
+            }
+            return page
         }
 
         // Only an explicit Quick Look requests body values. No attachments,
