@@ -1202,17 +1202,8 @@ struct LauncherView: View {
 
     private func makeMetadataPreview(_ item: SearchItem, body: String? = nil) throws -> URL {
         let folder = try PreviewFiles.create()
-        // Bound the byte length as well as the number of characters.
-        // Long emoji titles can otherwise exceed the volume's name limit.
-        var filename = ""
-        for character in item.title.prefix(80) {
-            let part = character == "/" || character == ":" || character.isNewline || character == "\0"
-                ? " " : String(character)
-            guard filename.utf8.count + part.utf8.count <= 180 else { break }
-            filename += part
-        }
-        if filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { filename = "Preview" }
-        let url = folder.appendingPathComponent(body == nil ? filename + ".txt" : "Fastmail Message.txt")
+        let filename = body == nil ? PreviewFiles.metadataFilename(item.title) : "Fastmail Message.txt"
+        let url = folder.appendingPathComponent(filename)
         var lines = [item.title, item.detail]
         if let body { lines.append(body) }
         if body == nil, let link = item.url, ["http", "https"].contains(link.scheme ?? "") {

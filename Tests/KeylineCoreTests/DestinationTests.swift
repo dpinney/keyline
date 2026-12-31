@@ -15,6 +15,31 @@ final class DestinationTests: XCTestCase {
         DestinationCatalog(input: input, people: [person], canCompose: mail, canPlan: plans)
     }
 
+    func testPlanningUsesTheNextOccurrenceOfARepeatedTime() throws {
+        let formatter = ISO8601DateFormatter()
+        for (zone, time, firstUTC, secondUTC) in [
+            ("America/New_York", "1:30", "2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"),
+            ("Australia/Lord_Howe", "1:45", "2026-04-04T14:45:00Z", "2026-04-04T15:15:00Z")
+        ] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let first = try XCTUnwrap(formatter.date(from: firstUTC))
+            let second = try XCTUnwrap(formatter.date(from: secondUTC))
+            let today = "today at \(time) am"
+            let sunday = "Sun \(time)"
+            XCTAssertEqual(PlanTime.parse(today, now: first.addingTimeInterval(-60), calendar: calendar), first, zone)
+            for now in [first, second.addingTimeInterval(-60)] {
+                XCTAssertEqual(PlanTime.parse(today, now: now, calendar: calendar), second, zone)
+                XCTAssertEqual(PlanTime.parse(sunday, now: now, calendar: calendar), second, zone)
+            }
+            // Times before the repeated interval still expire normally.
+            XCTAssertNil(PlanTime.parse("today 00:45", now: first, calendar: calendar), zone)
+            XCTAssertNil(PlanTime.parse(today, now: second, calendar: calendar), zone)
+            XCTAssertEqual(PlanTime.parse(sunday, now: second, calendar: calendar),
+                           calendar.date(byAdding: .day, value: 7, to: second), zone)
+        }
+    }
+
     func testEverySourceOffersOpenAndQuickLookWithSearchAliases() {
         for source in SearchSource.allCases {
             let url = source == .mail ? URL(string: "https://app.fastmail.com/mail/Inbox/abc") : file.url

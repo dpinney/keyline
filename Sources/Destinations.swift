@@ -258,6 +258,18 @@ enum PlanTime {
         }
         guard let result = date(delta) else { return nil }
         if result > now { return result }
+
+        // A clock change can put the same wall time ahead of us again today.
+        // Use the actual offset change, including half-hour transitions.
+        if delta == 0, let end = calendar.dateInterval(of: .day, for: now)?.end {
+            let zone = calendar.timeZone
+            let laterOffset = zone.secondsFromGMT(for: end)
+            let shift = zone.secondsFromGMT(for: result) - laterOffset
+            let repeated = result.addingTimeInterval(TimeInterval(shift))
+            if repeated > now, repeated < end, zone.secondsFromGMT(for: repeated) == laterOffset {
+                return repeated
+            }
+        }
         return day == "today" ? nil : date(delta + 7)
     }
 }

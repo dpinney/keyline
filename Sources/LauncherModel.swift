@@ -116,13 +116,16 @@ final class LauncherModel: ObservableObject {
     }
 
     var manualOnlineSources: Set<SearchSource> {
-        guard isGlobalSearch, source == nil, !searchesFullText,
-              query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }
+        guard isGlobalSearch, source == nil, !searchesFullText else { return [] }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, text.utf8.count <= 512, SearchInput.allowsExplicitText(query) else { return [] }
+        // Offer the manual button when this particular query stays on device.
+        let automatic = lookupPlan
         var manual = Set<SearchSource>()
-        if account != nil, !driveOffline, localLaunchQuery || !automaticallySearches(.drive) {
+        if account != nil, !driveOffline, !automatic.drive {
             manual.insert(.drive)
         }
-        if connected(.mail), localLaunchQuery || !automaticallySearches(.fastmail) {
+        if connected(.mail), !automatic.fastmail {
             manual.insert(.mail)
         }
         return manual
@@ -201,6 +204,7 @@ final class LauncherModel: ObservableObject {
     private var driveCache: DriveCache? {
         didSet {
             guard driveCache?.snapshot.hasSameIndex(as: oldValue?.snapshot) != true else { return }
+            browseRevision += 1
             driveIndex?.cancel()
             driveBrowser = nil
             driveIndex = driveCache.map { value in
@@ -229,8 +233,8 @@ final class LauncherModel: ObservableObject {
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
     private var mergingIndexes: Task<SearchIndex, Never>?
-    private var refreshedAt: Date?
-    private var appleRefreshedAt: Date?
+    private var refreshedAt: ContinuousClock.Instant?
+    private var appleRefreshedAt: ContinuousClock.Instant?
 
     @Published private(set) var signingIn = false
     var googleConfigured: Bool { auth.client != nil }
@@ -277,12 +281,12 @@ final class LauncherModel: ObservableObject {
     }
 
     var browseTitle: String {
-        guard case .folders(let folder, _, _) = page else { return "Google Drive" }
+        guard case .folders(let folder, _, _, _) = page else { return "Google Drive" }
         return folder?.title ?? "Google Drive"
     }
 
     var browseAtRoot: Bool {
-        if case .folders(nil, _, _) = page { return true }
+        if case .folders(nil, _, _, _) = page { return true }
         return false
     }
 
@@ -558,7 +562,8 @@ final class LauncherModel: ObservableObject {
 
     func refreshDrive(force: Bool = false, immediate: Bool = false) async {
         guard account != nil, !driveBusy else { return }
-        guard immediate || force || driveOffline || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        if !immediate, !force, !driveOffline, let last = refreshedAt,
+           ContinuousClock.now - last < .seconds(300) { return }
         let retry = driveOffline
         driveBusy = true
         await syncDrive(forceFullScan: force)
@@ -723,13 +728,8 @@ final class LauncherModel: ObservableObject {
             restorePosition(at: history.startIndex)
             return
         }
-        guard isGlobalSearch, !navigationLoading, let browser = driveBrowser, canBrowseDrive else { return }
-        let revision = beginNavigationLoad(.folder)
-        navigationTask = Task {
-            let page = await Self.folderPage(nil, in: browser)
-            guard finishNavigationLoad(revision) else { return }
-            push(page)
-        }
+        guard isGlobalSearch, !navigationLoading, canBrowseDrive else { return }
+        loadFolder(nil)
     }
 
     func canSend(_ item: SearchItem) -> Bool {
@@ -844,11 +844,18 @@ final class LauncherModel: ObservableObject {
         return true
     }
 
-    private func restorePosition(at index: Int) {
+    private func restorePosition(at index: Int, refreshed: LauncherPage? = nil) {
         cancelNavigationLoad()
         let previous = history[index]
+        let destination = refreshed ?? previous.page
+        // Back remains immediate for the same catalog. A rescan can rename a
+        // folder or remove children from an older page in the history.
+        if case .folders(let folder, _, _, let revision) = destination, revision != browseRevision {
+            loadFolder(folder, restoring: index)
+            return
+        }
         history.removeSubrange(index...)
-        page = previous.page
+        page = destination
         searchText = previous.query
         updateSearch(restoring: previous.selectedID)
         refocus()
@@ -862,20 +869,39 @@ final class LauncherModel: ObservableObject {
     func enterFolder(_ item: SearchItem? = nil) -> Bool {
         guard let item = item ?? selected, canEnterFolder(item) else { return false }
         guard !navigationLoading else { return true }
-        guard let browser = driveBrowser else { return false }
-        let revision = beginNavigationLoad(.folder)
         chosenID = item.id
         selectedID = item.id
+        loadFolder(item)
+        return true
+    }
+
+    private func loadFolder(_ folder: SearchItem?, restoring index: Int? = nil) {
+        let navigation = beginNavigationLoad(.folder)
         navigationTask = Task {
-            let next = await Self.folderPage(item, in: browser)
-            guard finishNavigationLoad(revision) else { return }
-            guard driveBrowser?.containsFolder(id: item.id) == true else {
-                actionError = "This Google Drive folder is no longer available."
+            // A Drive refresh can finish while a large folder is being sorted.
+            // Retry that page from the new snapshot unless the user moved on.
+            while navigation == navigationRevision {
+                let revision = browseRevision
+                let browser: DriveBrowser?
+                if let driveBrowser { browser = driveBrowser }
+                else { browser = await driveIndex?.value.1 }
+                guard navigation == navigationRevision else { return }
+                guard revision == browseRevision else { continue }
+                guard let browser else { reset(); return }
+                let next = await Self.folderPage(folder, in: browser, revision: revision)
+                guard revision == browseRevision else { continue }
+                guard finishNavigationLoad(navigation) else { return }
+                if let next {
+                    if let index { restorePosition(at: index, refreshed: next) }
+                    else { push(next) }
+                } else if let index, index > 0 {
+                    restorePosition(at: index - 1)
+                } else {
+                    actionError = "This Google Drive folder is no longer available."
+                }
                 return
             }
-            push(next)
         }
-        return true
     }
 
     @discardableResult
@@ -1000,24 +1026,25 @@ final class LauncherModel: ObservableObject {
     }
 
     private func refreshBrowsePage() async {
-        guard !navigationLoading, case .folders(let folder, _, _) = page else { return }
-        guard let browser = driveBrowser, folder.map({ browser.containsFolder(id: $0.id) }) ?? true else {
-            reset()
-            return
-        }
-        let revision = navigationRevision
-        browseRevision += 1
-        let refresh = browseRevision
-        let refreshed = await Self.folderPage(folder, in: browser)
-        guard revision == navigationRevision, refresh == browseRevision, !navigationLoading else { return }
+        guard case .folders(let folder, _, _, let previous) = page, previous != browseRevision else { return }
+        guard let browser = driveBrowser else { reset(); return }
+        let revision = browseRevision
+        let refreshed = await Self.folderPage(folder, in: browser, revision: revision)
+        // Keep the parent up to date even if entering a child is cancelled or
+        // fails. Never write that parent over a page the user has moved to.
+        guard revision == browseRevision, case .folders(let current, _, _, let active) = page,
+              current?.id == folder?.id, active == previous else { return }
+        guard let refreshed else { reset(); return }
         page = refreshed
         rank(retaining: selectedID)
     }
 
-    private static func folderPage(_ folder: SearchItem?, in browser: DriveBrowser) async -> LauncherPage {
-        await Task.detached(priority: .userInitiated) {
-            let items = folder.map { browser.children(of: $0.id) } ?? browser.browseRoots()
-            return .folders(folder, items, SearchIndex(items: items))
+    private static func folderPage(_ folder: SearchItem?, in browser: DriveBrowser, revision: Int) async -> LauncherPage? {
+        await Task.detached(priority: .userInitiated) { () -> LauncherPage? in
+            let current = folder.flatMap { browser.currentFolder(id: $0.id) }
+            guard folder == nil || current != nil else { return nil }
+            let items = current.map { browser.children(of: $0.id) } ?? browser.browseRoots()
+            return .folders(current, items, SearchIndex(items: items), revision: revision)
         }.value
     }
 
@@ -1061,7 +1088,7 @@ final class LauncherModel: ObservableObject {
     private func refreshAppleSources() async {
         // Always respond to access changes. Store notifications cover edits
         // between foreground refreshes without a scan on every hotkey press.
-        let due = appleRefreshedAt.map { Date().timeIntervalSince($0) >= 60 } ?? true
+        let due = appleRefreshedAt.map { ContinuousClock.now - $0 >= .seconds(60) } ?? true
         let readEvents = due || calendarAccess != calendar.status
         let readPeople = due || contactsAllowed != contacts.canRead || contacts.refreshOnActivation
         let readTodos = due || remindersAllowed != (reminders.status == .fullAccess)
@@ -1152,7 +1179,7 @@ final class LauncherModel: ObservableObject {
                                      forceFullScan: forceFullScan, firstPage: reportFirstPage)
             }
             guard self.account?.id == account.id else { return }
-            refreshedAt = Date()
+            refreshedAt = .now
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
             let changed = !snapshot.hasSameIndex(as: driveCache?.snapshot)
             driveCache = cache
@@ -1394,7 +1421,7 @@ final class LauncherModel: ObservableObject {
                 ? fastmailStore.expandedResults(after: rows, retaining: chosenID) : rows
             let ordered = LauncherRanking.stabilize(displayed, keeping: previous, old: results, learned: target)
             if ordered != results { results = ordered }
-        case .folders(_, let contents, let browserIndex):
+        case .folders(_, let contents, let browserIndex, _):
             results = hasQuery ? browserIndex.search(query, usage: usage, limit: browserIndex.count) : contents
         case .send(let send, let commands, let sendIndex):
             var rows = hasQuery ? sendIndex.search(query, usage: usage, limit: 64, includeAliases: true) : commands
@@ -1435,7 +1462,7 @@ final class LauncherModel: ObservableObject {
 
 private enum LauncherPage: Sendable {
     case search
-    case folders(SearchItem?, [SearchItem], SearchIndex)
+    case folders(SearchItem?, [SearchItem], SearchIndex, revision: Int)
     case send(PendingSend, [SearchItem], SearchIndex)
 
     var send: PendingSend? {

@@ -80,6 +80,26 @@ final class FastmailSourceTests: XCTestCase {
         return try XCTUnwrap(rows[index][1] as? [String: Any])
     }
 
+    func testExplicitSearchKeepsJoinersInSubjectAndTextFilters() async throws {
+        let server = try MockHTTP([
+            session(), reply(query([])), reply(query(["M10"]), headers(["M10"])),
+            reply(query(["M11"]), headers(["M11"]))
+        ])
+        let service = source(server)
+        _ = try await service.connect(token: token)
+        let text = "کوه\u{200C}نورد 👩🏽‍💻"
+        _ = try await service.search(text, fullText: false)
+        _ = try await service.search(text, fullText: true)
+        for invalid in ["a\u{202E}b", "a\u{2029}b", "a\u{200D} b", "x\nz"] {
+            do { _ = try await service.search(invalid, fullText: true); XCTFail("Unexpected search") }
+            catch { XCTAssertEqual(error as? FastmailSource.Failure, .query) }
+        }
+        let sent = await server.sent
+        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(try args(sent[2])["filter"] as? [String: String], ["subject": text])
+        XCTAssertEqual(try args(sent[3])["filter"] as? [String: String], ["text": text])
+    }
+
     func testRefreshPreservesQueryOrderBatchesAndFetchesOnlyNewHeaders() async throws {
         let server = try MockHTTP([
             session(batch: 2), reply(query(["M1", "M2", "M3"])),
@@ -350,6 +370,92 @@ final class FastmailSourceTests: XCTestCase {
             } catch is CancellationError {
                 XCTAssertTrue(changeToken)
             }
+        }
+    }
+
+    func testSearchRemovesOnlyConfirmedMissingHeadersFromOfflineCache() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("header")
+        let store = MemoryStore()
+        let ids = ["M1", "M2", "M3"]
+        let server = try MockHTTP([
+            session(batch: 2), reply(query(ids)), reply(headers(["M1", "M2"])), reply(headers(["M3"])),
+            reply(query(["M2", "M3"]), headers(["M2"], absent: ["M3"])),
+            reply(query(["M1", "M2"]), headers([], absent: ["M1", "M2"]))
+        ])
+        let service = FastmailSource(store: store, cacheURL: cache) { try await server.send($0) }
+        let first = try await service.connect(token: token)
+        let page = try await service.page("Survey", fullText: false)
+        XCTAssertEqual(page.items.map(\.id), [first.namespace + "M2"])
+        XCTAssertEqual(page.missingIDs, [first.namespace + "M3"])
+        XCTAssertEqual(page.nextAnchor, first.namespace + "M2")
+        let offline = FastmailSource(store: store, cacheURL: cache) { _ in throw URLError(.notConnectedToInternet) }
+        let restored = try await offline.cachedSnapshot()
+        XCTAssertEqual(restored?.items.map(\.id), [first.namespace + "M1", first.namespace + "M2"])
+        let empty = try await service.page("Survey", fullText: true)
+        XCTAssertTrue(empty.items.isEmpty)
+        XCTAssertEqual(empty.missingIDs, [first.namespace + "M1", first.namespace + "M2"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+    }
+
+    func testMissingMessagesDuringRefreshStayOutOfResultsAndOfflineCache() async throws {
+        for (cached, preview) in [(true, true), (false, true), (true, false), (false, false)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let cache = root.appendingPathComponent("header")
+            let pending = PendingPreview()
+            let store = MemoryStore()
+            let missing = cached ? "M1" : "M3"
+            let absent = try preview
+                ? reply(headers([], absent: [missing]))
+                : reply(query([missing, "M2"]), headers(["M2"], absent: [missing]))
+            let newHeader = try reply(headers(["M3"]))
+            let server = try MockHTTP([
+                session(), reply(query(["M1", "M2"])), reply(headers(["M1", "M2"])),
+                session(), reply(query(["M3", "M1", "M2"])),
+                cached ? absent : newHeader, cached ? newHeader : absent,
+                session(), reply(query(["M3", "M1", "M2"])), reply(headers([missing]))
+            ])
+            let service = FastmailSource(store: store, cacheURL: cache) { request in
+                let response = try await server.send(request)
+                // Delay the query for a cached ID, or the get for a new ID.
+                if await server.sent.count == (cached ? 5 : 6) { await pending.pause() }
+                return response
+            }
+            let first = try await service.connect(token: token)
+            let refresh = Task { try await service.refresh() }
+            try await pending.waitForRequest()
+            if preview {
+                do {
+                    _ = try await service.preview(first.namespace + missing, expectedNamespace: first.namespace)
+                    XCTFail("Expected the preview to report a missing message")
+                } catch {
+                    XCTAssertEqual(error as? FastmailSource.Failure, .missing)
+                }
+            } else {
+                let page = try await service.page("Survey", fullText: false, expectedNamespace: first.namespace)
+                XCTAssertEqual(page.items.map(\.id), [first.namespace + "M2"])
+            }
+            await pending.resume()
+            let updated = try await refresh.value
+            let all = ["M3", "M1", "M2"]
+            let expected = all.filter { $0 != missing }.map { first.namespace + $0 }
+            XCTAssertEqual(updated?.items.map(\.id), expected)
+            let offline = FastmailSource(store: store, cacheURL: cache) { _ in
+                XCTFail("Offline restoration must not send a request")
+                throw URLError(.notConnectedToInternet)
+            }
+            let snapshot = try await offline.cachedSnapshot()
+            XCTAssertEqual(snapshot?.items.map(\.id), expected)
+
+            // A subsequent, independent refresh can verify access again.
+            let later = try await service.refresh()
+            XCTAssertEqual(later?.items.map(\.id), all.map { first.namespace + $0 })
+            let requests = await server.sent
+            XCTAssertEqual(requests.count, 10)
+            let last = try XCTUnwrap(requests.last)
+            XCTAssertEqual(try args(last)["ids"] as? [String], [missing])
         }
     }
 

@@ -86,6 +86,25 @@ final class DestinationHistoryTests: XCTestCase {
         XCTAssertEqual(Action.plan(.event).suggestedID(rowID: "send:event", originID: "a"), "send:event")
     }
 
+    func testResetAlsoClearsEarlierActionHistory() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = Data("prior history".utf8)
+        defaults.set(old, forKey: "tabHistory.v1")
+        defaults.set(true, forKey: "disableTabSuggestions")
+
+        XCTAssertTrue(DestinationHistory.load(from: defaults).isEmpty)
+        history(["send:write", "send:write"]).save(to: defaults)
+        XCTAssertEqual(defaults.data(forKey: "tabHistory.v1"), old)
+        XCTAssertNotNil(defaults.data(forKey: "tabHistory.v2"))
+
+        DestinationHistory().save(to: defaults)
+        XCTAssertNil(defaults.object(forKey: "tabHistory.v1"))
+        XCTAssertNil(defaults.object(forKey: "tabHistory.v2"))
+        XCTAssertTrue(defaults.bool(forKey: "disableTabSuggestions"))
+    }
+
     func testPersistenceResetAndDamagedHistory() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

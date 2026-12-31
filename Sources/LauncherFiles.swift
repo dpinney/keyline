@@ -12,6 +12,21 @@ enum PreviewFiles {
         return folder
     }
 
+    static func metadataFilename(_ title: String) -> String {
+        // Bound the byte length as well as the number of characters.
+        // Long emoji titles can otherwise exceed the volume's name limit.
+        var filename = ""
+        for character in title.prefix(80) {
+            // A separator can share a Character with a variation selector or combining mark.
+            let separator = character.unicodeScalars.contains { $0 == "/" || $0 == ":" || $0 == "\0" }
+            let part = separator || character.isNewline ? " " : String(character)
+            guard filename.utf8.count + part.utf8.count <= 180 else { break }
+            filename += part
+        }
+        if filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { filename = "Preview" }
+        return filename + ".txt"
+    }
+
     static func cleanInterrupted(before launch: Date, in root: URL = FileManager.default.temporaryDirectory) {
         let files = FileManager.default
         guard let names = try? files.contentsOfDirectory(atPath: root.path) else { return }
@@ -47,7 +62,7 @@ struct LauncherRequest: Equatable, Sendable {
               parts.path.isEmpty || parts.path == "/", parts.user == nil, parts.password == nil,
               parts.port == nil else { return nil }
         let raw = parts.queryItems?.first { $0.name == "q" }?.value ?? ""
-        guard raw.utf8.count <= 1024, !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        guard raw.utf8.count <= 1024, SearchInput.allowsExplicitText(raw)
         else { return nil }
         query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
