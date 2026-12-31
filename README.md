@@ -2,6 +2,16 @@
 
 Search Google Drive, Fastmail, Calendar, Contacts and Reminders from one field on Mac and iPhone. Start with the name, subject or initials. **Return** opens the selection, **Shift+Return** shows Quick Look and **Tab** lets you choose an action or a person. On iPhone, type as soon as Keyline opens, then tap a result, its eye or its action arrow.
 
+## Clipboard and keyboard
+
+Open the clipboard beside Settings. Search by content, title, type or source. Pin an item, put it on a named board, edit it, drag it out, copy plain text, combine a selection or queue items for reuse. Right-click or hold a web result in the launcher to save its link. No account is required.
+
+- **Mac** — Enable automatic capture in Clipboard Settings. Press **⌃⌥V** from another app to search, then **Return** to copy and return. Press **⌘V** in the destination. If the shortcut is taken, use **Clipboard → Quick Clips**. **⇧⌘V** opens full history in Keyline.
+- **iPhone and iPad** — Hold the app icon for Clipboard History, Search, Scan Document or New Text Item. Use Paste, **Save to Keyline** in the share sheet, or a Shortcut with **Get Clipboard → Save Text to Keyline**. A shared item appears when you next open Keyline. Scanning recognizes text on device.
+- **Keyboard** — In **Settings → General → Keyboard → Keyboards → Add New Keyboard**, choose **Keyline**. Leave Full Access off. In Keyline, open **Clipboard → Keyboard**. Type an alias in the keyboard and tap the result to insert it. Enable history sharing separately under Clipboard Settings. [Setup, import and privacy](KeyboardKit/README.md).
+- **Upgrading from Keyline Keyboard** — Install Keyline on the same phone first. Verify your existing snippets and pins in the new library before removing the standalone app. Both builds use the original protected catalog. A keyboard with the new name must be enabled separately.
+- **Sync** — Choose the same private folder on both devices in Clipboard Settings to sync pinned and board items. Leave this off to keep everything on the device. Do not use a public folder.
+
 ## Connect an account
 
 Open Settings on each device. Connect only what you use.
@@ -49,7 +59,7 @@ If a saved result or a file you selected with the arrow keys disappears during a
 
 ## Upgrading an existing installation
 
-There are five sources on both platforms. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. Folder grants, manual imports, Device Sync and the incoming share extension are retired. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
+There are five sources on both platforms. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. The old file index and account sync are retired. Clipboard sharing and pin sync operate separately from the search index. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
 
 The Mac updaters in 0.11 and 0.12 sign the first automatic upgrade with the previous sandbox permissions. The new app has no readers for those retired sources. To apply the smaller permission set right away, use the new direct installer over your existing direct installation. TestFlight uses its own signed permissions.
 
@@ -86,7 +96,7 @@ Unzip the iPhone installer on your Mac and open **Keyline iPhone Installer**. Th
 2. **Click Install on iPhone.** Choose a phone or team if prompted. If a team is missing, click **Open Xcode Project**, select the Keyline target and choose your team under **Signing & Capabilities**. Save, return to the installer and click **Try Again**. If your team cannot register the default bundle ID, choose an available one that also matches your Google OAuth client.
 3. **Refresh.** Reopen the same installer and click **Install on iPhone** again. For a new version, download the new installer. Keep the same team and bundle ID to update the existing app. The installer remembers these identifiers locally when it can read the profile. Xcode handles credentials. The installer shows the profile’s actual expiry when available. Apple’s [free Personal Team profiles](https://developer.apple.com/help/account/basics/about-your-developer-account/) expire after seven days. There is no background service.
 
-The installer includes the complete project. Both apps use only Apple frameworks and the Swift standard library. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned app in CI needs Apple signing before it can run on a phone.
+This version’s extensions need a team with App Groups support. If you sign a fork, replace the group identifier in the app, keyboard, share extension, and their entitlements with your own. The installer includes the complete project. Both apps use only Apple frameworks and the Swift standard library. For a source checkout, run `bash script/install_iphone.sh` from the repository. Use `--team ABCDE12345` or `--device IPHONE_UDID` if needed. The unsigned app in CI needs Apple signing before it can run on a phone.
 
 ## TestFlight on Mac and iPhone
 

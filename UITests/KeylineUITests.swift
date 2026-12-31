@@ -1,6 +1,40 @@
 import XCTest
 
 final class KeylineUITests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testClipboardRoundTrip() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        defer { app.terminate() }
+        let history = app.buttons["clipboard-history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 25))
+        history.tap()
+        let add = app.buttons["clipboard-new"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let editor = app.textViews["clipboard-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        let token = "42fixture" + String(UUID().uuidString.prefix(8)).lowercased()
+        editor.tap()
+        editor.typeText(token)
+        app.buttons["clipboard-save"].tap()
+        let copy = app.buttons["Copy " + token]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(history.waitForExistence(timeout: 25))
+        history.tap()
+        let field = app.textFields["clipboard-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(token)
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        capture("Keyline-iPhone-Clipboard")
+    }
+    #endif
+
     func testSearchReliability() throws {
         #if DEBUG
         let result = try SearchReliability.verify(size: 5_000)

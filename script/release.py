@@ -83,6 +83,10 @@ def command(*args):
 def publish(output, version, build, sha):
     repo = os.environ["GITHUB_REPOSITORY"]
     ref = os.environ["GITHUB_REF"]
+    # A TestFlight-only version must not trigger the direct Mac auto-updater.
+    if ref == "refs/heads/main" and Path(f"release-notes/{version}.internal").exists():
+        print(f"{version} is an internal build. Skipping public binaries and tags.")
+        return
     tag = f"v{version}"
     if ref.startswith("refs/tags/"):
         tag = ref.removeprefix("refs/tags/")

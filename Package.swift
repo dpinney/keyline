@@ -13,6 +13,7 @@ let package = Package(
                 "SharedSourceSettings.swift", "GoogleDriveSettings.swift", "FastmailSettings.swift",
                 "FastmailModel.swift", "KeylineApp.swift", "LauncherModel.swift", "LauncherView.swift",
                 "LauncherSearchField.swift", "LauncherSettings.swift", "MacHotKey.swift",
+                "ClipboardView.swift", "ClipboardAccess.swift", "ClipSync.swift", "QuickClips.swift",
                 "PlanEditor.swift", "PlatformHandoff.swift", "SimulatorSmoke.swift",
             ]
         ),

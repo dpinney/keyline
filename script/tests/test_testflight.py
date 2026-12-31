@@ -44,12 +44,33 @@ class TestFlightTests(unittest.TestCase):
     def write_inputs(self, **inputs):
         self.event.write_text(json.dumps({"inputs": inputs}))
 
-    def test_cloud_bundle_has_three_permission_descriptions_and_no_extensions(self):
+    def test_cloud_bundle_requires_quick_actions_and_only_expected_extensions(self):
         app = self.archive / "Products/Applications/Keyline.app"
         info = plistlib.loads((testflight.CONFIG / "Info.plist").read_bytes())
+        with self.assertRaises(SystemExit):
+            verify_cloud_bundle(app, info)
+        for name, (suffix, _) in testflight.EXTENSIONS.items():
+            path = app / "PlugIns" / (name + ".appex")
+            path.mkdir(parents=True)
+            folder = "KeyboardKit/Keyboard" if suffix == "Keyboard" else "Sharing"
+            ext = plistlib.loads((testflight.CONFIG.parent / folder / "Info.plist").read_bytes())
+            ext.update(CFBundleExecutable=name, CFBundleIdentifier="org.pinney.keyline." + suffix)
+            (path / "Info.plist").write_bytes(plistlib.dumps(ext))
+            (path / name).touch()
+            (path / "PrivacyInfo.xcprivacy").touch()
+            if suffix == "Keyboard":
+                (path / "fixtures.json").touch()
         verify_cloud_bundle(app, info)
+        keyboard = app / "PlugIns/KeylineKeyboard.appex/Info.plist"
+        original = keyboard.read_bytes()
+        ext = plistlib.loads(original)
+        ext["NSExtension"]["NSExtensionAttributes"]["RequestsOpenAccess"] = True
+        keyboard.write_bytes(plistlib.dumps(ext))
+        with self.assertRaisesRegex(SystemExit, "Full Access"):
+            verify_cloud_bundle(app, info)
+        keyboard.write_bytes(original)
         for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
-                    "NSRemindersFullAccessUsageDescription"):
+                    "NSRemindersFullAccessUsageDescription", "NSCameraUsageDescription"):
             with self.assertRaises(SystemExit):
                 verify_cloud_bundle(app, {k: v for k, v in info.items() if k != key})
         with self.assertRaises(SystemExit):
@@ -58,15 +79,17 @@ class TestFlightTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             verify_cloud_bundle(app, info)
 
-    def test_sandbox_cannot_read_local_libraries_or_ask_for_file_grants(self):
-        required = {"com.apple.security.app-sandbox", "com.apple.security.network.client",
+    def test_sandbox_has_selected_folder_only_and_no_library_exceptions(self):
+        required = {"com.apple.security.files.bookmarks.app-scope", "com.apple.security.files.user-selected.read-write",
+                    "com.apple.security.app-sandbox", "com.apple.security.network.client",
                     "com.apple.security.personal-information.calendars",
                     "com.apple.security.personal-information.addressbook"}
         for name in ("Keyline.macOS-Local", "Keyline.macOS", "Keyline.iOS"):
             entitlements = plistlib.loads((testflight.CONFIG / (name + ".entitlements")).read_bytes())
             groups = entitlements.pop("keychain-access-groups", [])
             self.assertEqual(len(groups), 0 if name.endswith("-Local") else 1)
-            self.assertEqual(entitlements, {} if name == "Keyline.iOS" else dict.fromkeys(required, True))
+            expected = {"com.apple.security.application-groups": ["group.org.pinney.KeylineKeyboard"]}
+            self.assertEqual(entitlements, expected if name == "Keyline.iOS" else dict.fromkeys(required, True))
 
     def test_export_compliance_requires_a_boolean_declaration(self):
         key = "ITSAppUsesNonExemptEncryption"
@@ -117,7 +140,13 @@ class TestFlightTests(unittest.TestCase):
         self.run_xcode.side_effect = simulate
         app = self.root / "Keyline.app"
         testflight.prepare_keychain_access(app, "A123456789", self.root)
-        groups = [plistlib.loads(value)["keychain-access-groups"] for value in signatures.values()]
+        self.assertEqual(list(signatures), [str(app / "PlugIns/KeylineKeyboard.appex"),
+                                            str(app / "PlugIns/KeylineShare.appex"), str(app)])
+        for data in signatures.values():
+            self.assertEqual(plistlib.loads(data)["com.apple.security.application-groups"],
+                             ["group.org.pinney.KeylineKeyboard"])
+        groups = [plistlib.loads(value)["keychain-access-groups"] for value in signatures.values()
+                  if "keychain-access-groups" in plistlib.loads(value)]
         self.assertEqual(groups, [["A123456789.org.pinney.keyline"]])
 
     @patch.object(testflight, "prepare_keychain_access")

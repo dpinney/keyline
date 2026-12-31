@@ -1,0 +1,9 @@
+[
+  {"id":"report","kind":"file","title":"Feeder Study.pdf","alias":"fs","value":"https://example.invalid/drive/feeder.pdf"},
+  {"id":"map","kind":"link","title":"Outage map","alias":"om","value":"https://example.invalid/outages"},
+  {"id":"reply","kind":"snippet","title":"Quick reply","alias":"qr","value":"Thanks — I’ll check and follow up."},
+  {"id":"note","kind":"snippet","title":"Café notes","alias":"cn","value":"Café ☕️\nSecond line."},
+  {"id":"book","kind":"file","title":"Feeder Costs 2027.xlsx","alias":"fc","value":"https://example.invalid/drive/costs?sheet=1&range=A1%3AB2"},
+  {"id":"guide","kind":"link","title":"Field guide","alias":"fg","value":"https://example.invalid/guide"},
+  {"id":"seed","kind":"clip","title":"Sample clip","alias":"sc","value":"Violet relay 47"}
+]
