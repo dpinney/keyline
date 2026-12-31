@@ -966,7 +966,7 @@ struct LauncherView: View {
             Button(source == .snippets ? "Open Snippet Library" : "Open Clipboard History") {
                 openClipboard(source == .snippets ? .keyboard : .history)
             }
-        } else if model.needsSourceSetup && !model.hasQuery {
+        } else if model.needsSourceSetup {
             welcome
         } else if let progress = searchProgress {
             ProgressView(progress).controlSize(.small)
