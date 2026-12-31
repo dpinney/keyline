@@ -80,6 +80,26 @@ final class FastmailSourceTests: XCTestCase {
         return try XCTUnwrap(rows[index][1] as? [String: Any])
     }
 
+    func testExplicitSearchKeepsJoinersInSubjectAndTextFilters() async throws {
+        let server = try MockHTTP([
+            session(), reply(query([])), reply(query(["M10"]), headers(["M10"])),
+            reply(query(["M11"]), headers(["M11"]))
+        ])
+        let service = source(server)
+        _ = try await service.connect(token: token)
+        let text = "کوه\u{200C}نورد 👩🏽‍💻"
+        _ = try await service.search(text, fullText: false)
+        _ = try await service.search(text, fullText: true)
+        for invalid in ["a\u{202E}b", "a\u{2029}b", "a\u{200D} b", "x\nz"] {
+            do { _ = try await service.search(invalid, fullText: true); XCTFail("Unexpected search") }
+            catch { XCTAssertEqual(error as? FastmailSource.Failure, .query) }
+        }
+        let sent = await server.sent
+        XCTAssertEqual(sent.count, 4)
+        XCTAssertEqual(try args(sent[2])["filter"] as? [String: String], ["subject": text])
+        XCTAssertEqual(try args(sent[3])["filter"] as? [String: String], ["text": text])
+    }
+
     func testRefreshPreservesQueryOrderBatchesAndFetchesOnlyNewHeaders() async throws {
         let server = try MockHTTP([
             session(batch: 2), reply(query(["M1", "M2", "M3"])),

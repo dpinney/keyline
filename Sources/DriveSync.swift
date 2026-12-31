@@ -183,7 +183,7 @@ actor DriveSync {
                 expectedPermissionID: String?, accessToken: String) async throws -> DriveTextMatches {
         try Task.checkCancellation()
         guard query.utf8.count <= 1_024,
-              !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+              SearchInput.allowsExplicitText(query)
         else { throw DriveSyncError.searchQueryTooLong }
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return DriveTextMatches(items: [], coverageIsPartial: false) }

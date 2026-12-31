@@ -47,7 +47,7 @@ struct LauncherRequest: Equatable, Sendable {
               parts.path.isEmpty || parts.path == "/", parts.user == nil, parts.password == nil,
               parts.port == nil else { return nil }
         let raw = parts.queryItems?.first { $0.name == "q" }?.value ?? ""
-        guard raw.utf8.count <= 1024, !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        guard raw.utf8.count <= 1024, SearchInput.allowsExplicitText(raw)
         else { return nil }
         query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }

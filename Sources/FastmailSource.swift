@@ -267,7 +267,7 @@ actor FastmailSource {
         try Task.checkCancellation()
         guard !denied else { throw Failure.unauthorized }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.utf8.count <= 512, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        guard text.utf8.count <= 512, SearchInput.allowsExplicitText(text)
         else { throw Failure.query }
         guard let account = try connectedAccount() else { return Page() }
         if let expectedNamespace, account.namespace != expectedNamespace { throw CancellationError() }

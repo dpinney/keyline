@@ -116,13 +116,16 @@ final class LauncherModel: ObservableObject {
     }
 
     var manualOnlineSources: Set<SearchSource> {
-        guard isGlobalSearch, source == nil, !searchesFullText,
-              query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else { return [] }
+        guard isGlobalSearch, source == nil, !searchesFullText else { return [] }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= 2, text.utf8.count <= 512, SearchInput.allowsExplicitText(query) else { return [] }
+        // Offer the manual button when this particular query stays on device.
+        let automatic = lookupPlan
         var manual = Set<SearchSource>()
-        if account != nil, !driveOffline, localLaunchQuery || !automaticallySearches(.drive) {
+        if account != nil, !driveOffline, !automatic.drive {
             manual.insert(.drive)
         }
-        if connected(.mail), localLaunchQuery || !automaticallySearches(.fastmail) {
+        if connected(.mail), !automatic.fastmail {
             manual.insert(.mail)
         }
         return manual

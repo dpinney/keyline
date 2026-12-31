@@ -3,6 +3,21 @@ import XCTest
 @testable import KeylineCore
 
 final class LauncherFilesTests: XCTestCase {
+    func testSearchLinksKeepJoiningCharactersInsideWordsAndEmoji() throws {
+        func request(_ query: String) throws -> LauncherRequest? {
+            var parts = try XCTUnwrap(URLComponents(string: "keyline://search"))
+            parts.queryItems = [URLQueryItem(name: "q", value: query)]
+            return LauncherRequest(url: try XCTUnwrap(parts.url))
+        }
+        for text in ["کوه\u{200C}نورد", "Team 👩🏽‍💻", "👨‍👩‍👦 Notes", "क्\u{200D}ष"] {
+            XCTAssertEqual(try request(text)?.query, text)
+        }
+        for text in ["a\u{202E}b", "a\u{200B}b", "a\u{2028}b", "a\u{0000}b", "\u{200C}",
+                     "a\u{200D}", "\u{200D}b", "a\u{200C} b", "a \u{200D}b", "a\u{200C}\u{200D}b"] {
+            XCTAssertNil(try request(text))
+        }
+    }
+
     func testInterruptedQuickLookCleanupOnlyRemovesOldPreviewFiles() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)

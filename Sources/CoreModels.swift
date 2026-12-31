@@ -80,6 +80,34 @@ struct OnlineSearchPermissions: Equatable {
     }
 }
 
+/// Local searches and explicit provider requests can include joiners inside a
+/// word or emoji. Saved permissions still exclude all controls and joiners.
+enum SearchInput {
+    private static func isJoiner(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "\u{200C}" || scalar == "\u{200D}"
+    }
+
+    static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        // Check Foundation's original set directly, including non-BMP scalars.
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) || isJoiner(scalar)
+    }
+
+    private static func isBoundary(_ scalar: Unicode.Scalar) -> Bool {
+        isControl(scalar) || scalar.properties.isWhitespace
+    }
+
+    static func allowsExplicitText(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars
+        for index in scalars.indices where isControl(scalars[index]) {
+            let next = scalars.index(after: index)
+            guard isJoiner(scalars[index]), index != scalars.startIndex, next != scalars.endIndex,
+                  !isBoundary(scalars[scalars.index(before: index)]),
+                  !isBoundary(scalars[next]) else { return false }
+        }
+        return true
+    }
+}
+
 /// Search the selected account or those explicitly enabled in All. A local
 /// match says nothing about newer files or other messages with that subject.
 struct OnlineLookup: Equatable {
@@ -89,7 +117,7 @@ struct OnlineLookup: Equatable {
     init(source: SearchSource?, fullText: Bool, query: String, automatic: Set<OnlineAccount> = []) {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let valid = text.count >= 2 && text.utf8.count <= 512 &&
-            !query.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            !query.unicodeScalars.contains(where: SearchInput.isControl)
         let all = source == nil
         let enabled = all && valid ? automatic : []
         drive = source == .drive || (all && fullText) || enabled.contains(.drive)
