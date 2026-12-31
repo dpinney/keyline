@@ -253,8 +253,9 @@ actor DriveSync {
         // An unchanged file missing from a listing will never appear in a
         // delta. Repair partial indexes and explicit refreshes by listing
         // again, retaining the old snapshot until all pages and replay finish.
+        // A clock correction can put a saved scan in the future. Repair it once.
         if !forceFullScan, let current, !current.isProvisional, !current.coverageIsPartial,
-           Date().timeIntervalSince(current.lastFullIndex) < fullIndexInterval {
+           (0..<fullIndexInterval).contains(Date().timeIntervalSince(current.lastFullIndex)) {
             do {
                 let delta = try await applyChanges(after: current.cursor, to: current.files, accessToken)
                 if !delta.driveMembershipMayHaveChanged {

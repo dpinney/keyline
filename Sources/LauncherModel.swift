@@ -229,8 +229,8 @@ final class LauncherModel: ObservableObject {
     private var usage: SearchUsage { ranking.usage }
     private var buildRevision = 0
     private var mergingIndexes: Task<SearchIndex, Never>?
-    private var refreshedAt: Date?
-    private var appleRefreshedAt: Date?
+    private var refreshedAt: ContinuousClock.Instant?
+    private var appleRefreshedAt: ContinuousClock.Instant?
 
     @Published private(set) var signingIn = false
     var googleConfigured: Bool { auth.client != nil }
@@ -558,7 +558,8 @@ final class LauncherModel: ObservableObject {
 
     func refreshDrive(force: Bool = false, immediate: Bool = false) async {
         guard account != nil, !driveBusy else { return }
-        guard immediate || force || driveOffline || refreshedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        if !immediate, !force, !driveOffline, let last = refreshedAt,
+           ContinuousClock.now - last < .seconds(300) { return }
         let retry = driveOffline
         driveBusy = true
         await syncDrive(forceFullScan: force)
@@ -1061,7 +1062,7 @@ final class LauncherModel: ObservableObject {
     private func refreshAppleSources() async {
         // Always respond to access changes. Store notifications cover edits
         // between foreground refreshes without a scan on every hotkey press.
-        let due = appleRefreshedAt.map { Date().timeIntervalSince($0) >= 60 } ?? true
+        let due = appleRefreshedAt.map { ContinuousClock.now - $0 >= .seconds(60) } ?? true
         let readEvents = due || calendarAccess != calendar.status
         let readPeople = due || contactsAllowed != contacts.canRead || contacts.refreshOnActivation
         let readTodos = due || remindersAllowed != (reminders.status == .fullAccess)
@@ -1152,7 +1153,7 @@ final class LauncherModel: ObservableObject {
                                      forceFullScan: forceFullScan, firstPage: reportFirstPage)
             }
             guard self.account?.id == account.id else { return }
-            refreshedAt = Date()
+            refreshedAt = .now
             let cache = DriveCache(owner: account.id, snapshot: snapshot)
             let changed = !snapshot.hasSameIndex(as: driveCache?.snapshot)
             driveCache = cache
