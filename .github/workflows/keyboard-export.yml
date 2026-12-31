@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       testflight:
-        description: "Upload the tested Keyline 1.1.0 (34) iPhone archive to internal TestFlight"
+        description: "Register the two Keyline extensions and upload verified 1.1.0 (34) to internal TestFlight"
         type: boolean
         default: false
 permissions:
@@ -23,6 +23,7 @@ jobs:
           sparse-checkout: script
       - name: Check the exact bundle registrations and existing TestFlight state
         env:
+          UPLOAD: ${{ inputs.testflight }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
@@ -35,21 +36,61 @@ jobs:
                   print("Keyline", platform, version, build, processing, state)
                   if platform == "IOS" and not expired and processing != "INVALID":
                       raise SystemExit("iPhone upload already present")
-          for suffix in ("", ".Keyboard", ".Share"):
-              bid = "org.pinney.keyline" + suffix
+          import http.client, json, os, re
+          from store_preflight import token
+          def create(path, data):
+              if path not in ("/v1/bundleIds", "/v1/bundleIdCapabilities"):
+                  raise SystemExit("Unexpected endpoint")
+              connection = http.client.HTTPSConnection("api.appstoreconnect.apple.com", timeout=35)
               try:
-                  reply = api("/v1/bundleIds?" + urlencode({"filter[identifier]":bid,"include":"bundleIdCapabilities"}))
-              except SystemExit as error:
-                  print("Registration read unavailable", error)
-                  break
-              registered = any(x["attributes"]["identifier"] == bid for x in reply["data"])
-              groups = any(x["attributes"].get("capabilityType") == "APP_GROUPS" for x in reply.get("included", []))
-              print(bid, "registered", registered, "app groups", groups)
+                  connection.request("POST", path, json.dumps({"data":data}), {
+                      "Authorization":"Bearer " + token("POST " + path),
+                      "Content-Type":"application/json"})
+                  response = connection.getresponse()
+                  result = json.loads(response.read())
+                  if response.status != 201:
+                      for err in result.get("errors", []):
+                          code = err.get("code", "")
+                          print("Apple", response.status, code if re.fullmatch("[A-Za-z0-9_.-]+", code) else "")
+                      raise SystemExit("Apple registration failed")
+                  return result["data"]
+              finally:
+                  connection.close()
+          def status(bid):
+              result = api("/v1/bundleIds?" + urlencode({"filter[identifier]":bid,"include":"bundleIdCapabilities"}))
+              if result.get("links",{}).get("next") or len(result["data"]) > 1:
+                  raise SystemExit("Ambiguous Apple registration")
+              item = next(iter(result["data"]), None)
+              if item and (item["type"] != "bundleIds" or item["attributes"]["identifier"] != bid):
+                  raise SystemExit("Unexpected bundle identity")
+              enabled = any(x["attributes"].get("capabilityType") == "APP_GROUPS" for x in result.get("included", []))
+              print(bid, "registered", bool(item), "app groups", enabled)
+              return item, enabled
+          status("org.pinney.KeylineKeyboard")
+          for suffix, name in [("", "Keyline"), (".Keyboard","Keyline Input Keyboard"), (".Share","Keyline Share Extension")]:
+              bid = "org.pinney.keyline" + suffix
+              item, enabled = status(bid)
+              if not suffix:
+                  if not item or not enabled:
+                      raise SystemExit("Check host app registration")
+                  continue
+              if os.environ["UPLOAD"] != "true" or enabled:
+                  continue
+              if not item:
+                  item = create("/v1/bundleIds", {"type":"bundleIds","attributes":{
+                      "identifier":bid,"platform":"IOS","name":name}})
+                  if item["attributes"]["identifier"] != bid:
+                      raise SystemExit("Unexpected Apple identifier")
+              create("/v1/bundleIdCapabilities", {"type":"bundleIdCapabilities",
+                  "attributes":{"capabilityType":"APP_GROUPS"},
+                  "relationships":{"bundleId":{"data":{"type":"bundleIds","id":item["id"]}}}})
+              if not status(bid)[1]:
+                  raise SystemExit("Missing App Groups capability")
           PYCODE
   sign:
     needs: check
     if: inputs.testflight
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: testflight
     timeout-minutes: 18
     env:
@@ -102,3 +143,19 @@ jobs:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
         run: python3 -B script/testflight.py "$RUNNER_TEMP/Keyline-iPhone.xcarchive" --upload
+      - name: Summarize failed Xcode provisioning without exposing credentials
+        if: failure()
+        run: |
+          python3 -I - <<'PYCODE'
+          import os, re, tempfile
+          from pathlib import Path
+          for folder in Path(tempfile.gettempdir()).glob("Keyline_*.xcdistributionlogs"):
+              for log in folder.glob("*.log"):
+                  tokens = set()
+                  for line in log.read_text(errors="replace").splitlines():
+                      if not re.search(r'401|403|409|authentication failed|provisioning failed|Error Domain=', line, re.I):
+                          continue
+                      tokens.update(re.findall(r'(?:[a-zA-Z.]+ErrorDomain Code=-?[0-9]+|HTTP [0-9]{3}|(?:[a-zA-Z]+[.]apple[.]com)/(?:services-account|api|v1)[/a-zA-Z]{1,50})', line))
+                  if tokens:
+                      print(log.name, sorted(tokens)[:12])
+          PYCODE
