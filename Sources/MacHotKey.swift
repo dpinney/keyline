@@ -47,9 +47,23 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     private var hotKey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var hotKeyIsDown = false
+    private var clipHotKey: EventHotKeyRef?
+    private let quickClips = QuickClipsPanel()
+    @Published private(set) var quickClipShortcutAvailable = false
+    func showClips() {
+        quickClips.toggle { [weak self] in
+            self?.show()
+            ClipboardAccess.shared.open(.history)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         registerShortcut()
+        if eventHandler != nil {
+            let id = EventHotKeyID(signature: keylineHotKeySignature, id: UInt32.max)
+            quickClipShortcutAvailable = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(controlKey | optionKey),
+                id, GetApplicationEventTarget(), 0, &clipHotKey) == noErr
+        }
         startUpdates()
     }
 
@@ -213,6 +227,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
 
     func applicationWillTerminate(_ notification: Notification) {
         if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let clipHotKey { UnregisterEventHotKey(clipHotKey) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
 
@@ -356,6 +371,10 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     }
 
     private func handleHotKey(kind: UInt32, modifiers: UInt32) {
+        if modifiers == .max {
+            if kind == UInt32(kEventHotKeyPressed) { showClips() }
+            return
+        }
         guard activeShortcut?.modifiers == modifiers else { return }
         if kind == UInt32(kEventHotKeyReleased) {
             hotKeyIsDown = false

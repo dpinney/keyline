@@ -4,6 +4,130 @@
 	classes = {};
 	objectVersion = 60;
 	objects = {
+		D58B366B370482DFCDC8DB3F /* KeyboardKit/Shared/Shared.entitlements */ = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "KeyboardKit/Shared/Shared.entitlements"; sourceTree = SOURCE_ROOT; };
+		C5555DE98793DF6F02BA0DE6 /* Sources/ClipStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipStore.swift"; sourceTree = SOURCE_ROOT; };
+		3CAC105609EBF1152DBBE1FB /* Sources/ClipStore.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C5555DE98793DF6F02BA0DE6; };
+		7239B7A3C37D86220541E4F2 /* Sources/ClipboardView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipboardView.swift"; sourceTree = SOURCE_ROOT; };
+		42D508FB51C4CED9E591BC5E /* Sources/ClipboardView.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 7239B7A3C37D86220541E4F2; };
+		1F1178FD5E91ACAAF34CC5E2 /* Sources/ClipboardAccess.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipboardAccess.swift"; sourceTree = SOURCE_ROOT; };
+		DD56E43344995C6C86D7141C /* Sources/ClipboardAccess.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 1F1178FD5E91ACAAF34CC5E2; };
+		61E199222349DFCC820535B0 /* Sources/ClipSync.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipSync.swift"; sourceTree = SOURCE_ROOT; };
+		16035B179026A5F0F3031F14 /* Sources/ClipSync.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 61E199222349DFCC820535B0; };
+		C1E9C12F73822EB25066B0AA /* Sources/QuickClips.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/QuickClips.swift"; sourceTree = SOURCE_ROOT; };
+		85914F1C71315D101FBB63E0 /* Sources/QuickClips.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C1E9C12F73822EB25066B0AA; };
+		2B3124EEA9BB09448615919E /* KeyboardKit/Shared/Engine.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/Engine.swift"; sourceTree = SOURCE_ROOT; };
+		8B81C10EE77D86C1DDC2597C /* KeyboardKit/Shared/Engine.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 2B3124EEA9BB09448615919E; platformFilter = ios; };
+		08075244F869F293947D81CA /* KeyboardKit/Shared/Catalog.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/Catalog.swift"; sourceTree = SOURCE_ROOT; };
+		851986B155931D22DBEFA9DE /* KeyboardKit/Shared/Catalog.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 08075244F869F293947D81CA; platformFilter = ios; };
+		C8B76BE4984878C7DA85F625 /* KeyboardKit/App/KeyboardLibraryView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/App/KeyboardLibraryView.swift"; sourceTree = SOURCE_ROOT; };
+		BBEF815F5142D1D5162BF229 /* KeyboardKit/App/KeyboardLibraryView.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C8B76BE4984878C7DA85F625; platformFilter = ios; };
+		587BA1C6F809F5D068C1374C /* Sharing/Inbox.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sharing/Inbox.swift"; sourceTree = SOURCE_ROOT; };
+		05F03E9435718C8C015E950A /* Sharing/Inbox.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 587BA1C6F809F5D068C1374C; platformFilter = ios; };
+		6962A48C9749C098B3E41B4A /* KeyboardKit/Shared/fixtures.json */ = { isa = PBXFileReference; lastKnownFileType = text.json; path = "KeyboardKit/Shared/fixtures.json"; sourceTree = SOURCE_ROOT; };
+		BB9C5D9CC690CDAD17D55F78 /* KeyboardKit/Shared/fixtures.json in Keyline */ = { isa = PBXBuildFile; fileRef = 6962A48C9749C098B3E41B4A; platformFilter = ios; };
+		C66A5F123E07455D81C13E13 /* KeyboardKit/Keyboard/Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "KeyboardKit/Keyboard/Info.plist"; sourceTree = SOURCE_ROOT; };
+		6B9041F7697C867D190A77A0 /* KeylineKeyboard.appex */ = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeylineKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		3D746498114512A68DE0D485 /* KeylineKeyboard in Embed App Extensions */ = { isa = PBXBuildFile; fileRef = 6B9041F7697C867D190A77A0; platformFilter = ios; settings = { ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0A4561661733FA70A6A818D /* KeyboardKit/Shared/Engine.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 2B3124EEA9BB09448615919E; };
+		A45A0E0151EE20FAC3B6EDBF /* KeyboardKit/Shared/Catalog.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 08075244F869F293947D81CA; };
+		3907DA6454B028B837BC625F /* KeyboardKit/Shared/Panel.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/Panel.swift"; sourceTree = SOURCE_ROOT; };
+		F6003ACAD4CCEB8B57B7B4C7 /* KeyboardKit/Shared/Panel.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 3907DA6454B028B837BC625F; };
+		F70B41F2B0D8431F444121C7 /* KeyboardKit/Keyboard/KeyboardViewController.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Keyboard/KeyboardViewController.swift"; sourceTree = SOURCE_ROOT; };
+		14ED44862491913688CC266C /* KeyboardKit/Keyboard/KeyboardViewController.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = F70B41F2B0D8431F444121C7; };
+		1C526DBF648FF3D69E36BDDE /* KeylineKeyboard Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F0A4561661733FA70A6A818D, A45A0E0151EE20FAC3B6EDBF, F6003ACAD4CCEB8B57B7B4C7, 14ED44862491913688CC266C,); runOnlyForDeploymentPostprocessing = 0; };
+		B9F9CB8B1D9A7CFE2E16C5FD /* KeylineKeyboard Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		81B365C429ED0DE1494FBA99 /* KeyboardKit/Shared/fixtures.json in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 6962A48C9749C098B3E41B4A; };
+		F80DB2D1F536670C3F6C4866 /* KeyboardKit/Shared/PrivacyInfo.xcprivacy */ = { isa = PBXFileReference; lastKnownFileType = text.xml; path = "KeyboardKit/Shared/PrivacyInfo.xcprivacy"; sourceTree = SOURCE_ROOT; };
+		7ECC84580B4EB053F45D4248 /* KeyboardKit/Shared/PrivacyInfo.xcprivacy in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = F80DB2D1F536670C3F6C4866; };
+		233A4B86AA4F39E170E1AD65 /* KeylineKeyboard Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (81B365C429ED0DE1494FBA99, 7ECC84580B4EB053F45D4248,); runOnlyForDeploymentPostprocessing = 0; };
+		0F3092CF0675BDA840E5AAF6 /* KeylineKeyboard Debug */ = { isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B; buildSettings = {
+			APPLICATION_EXTENSION_API_ONLY = YES;
+			CODE_SIGN_ENTITLEMENTS = KeyboardKit/Shared/Shared.entitlements;
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = KeyboardKit/Keyboard/Info.plist;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Keyboard";
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SDKROOT = iphoneos;
+			SKIP_INSTALL = YES;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; name = Debug; };
+		33F2A97A5F8460255AF9E3FE /* KeylineKeyboard Release */ = { isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B; buildSettings = {
+			APPLICATION_EXTENSION_API_ONLY = YES;
+			CODE_SIGN_ENTITLEMENTS = KeyboardKit/Shared/Shared.entitlements;
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = KeyboardKit/Keyboard/Info.plist;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Keyboard";
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SDKROOT = iphoneos;
+			SKIP_INSTALL = YES;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; name = Release; };
+		3E6ED39363D307D2A1D11300 /* KeylineKeyboard configurations */ = { isa = XCConfigurationList; buildConfigurations = (0F3092CF0675BDA840E5AAF6, 33F2A97A5F8460255AF9E3FE,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		AC7ED84F7A636E1F04FCA4AF /* KeylineKeyboard */ = { isa = PBXNativeTarget; buildConfigurationList = 3E6ED39363D307D2A1D11300; buildPhases = (1C526DBF648FF3D69E36BDDE, B9F9CB8B1D9A7CFE2E16C5FD, 233A4B86AA4F39E170E1AD65,); buildRules = (); dependencies = (); name = KeylineKeyboard; productName = KeylineKeyboard; productReference = 6B9041F7697C867D190A77A0; productType = "com.apple.product-type.app-extension"; };
+		77314C94AD1DA5D0B0B9E07C /* KeylineKeyboard proxy */ = { isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB; proxyType = 1; remoteGlobalIDString = AC7ED84F7A636E1F04FCA4AF; remoteInfo = KeylineKeyboard; };
+		C0C085735FF5F0E38EE21668 /* KeylineKeyboard dependency */ = { isa = PBXTargetDependency; target = AC7ED84F7A636E1F04FCA4AF; targetProxy = 77314C94AD1DA5D0B0B9E07C; platformFilter = ios; };
+		C5073AD96AA26DED3EA7FBD9 /* Sharing/Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Sharing/Info.plist"; sourceTree = SOURCE_ROOT; };
+		79261778D855FD264EA9CBE0 /* KeylineShare.appex */ = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeylineShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2F820F2A38CC56B59307B931 /* KeylineShare in Embed App Extensions */ = { isa = PBXBuildFile; fileRef = 79261778D855FD264EA9CBE0; platformFilter = ios; settings = { ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		489D8CB412CD2CD25DBD1E4A /* Sharing/Inbox.swift in KeylineShare */ = { isa = PBXBuildFile; fileRef = 587BA1C6F809F5D068C1374C; };
+		F6170FE7CBC348789A3F8FEF /* Sharing/ShareController.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sharing/ShareController.swift"; sourceTree = SOURCE_ROOT; };
+		3DA2E5FAA7AA040E3C4C19C7 /* Sharing/ShareController.swift in KeylineShare */ = { isa = PBXBuildFile; fileRef = F6170FE7CBC348789A3F8FEF; };
+		EF586C272DAFEF2718069C91 /* KeylineShare Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (489D8CB412CD2CD25DBD1E4A, 3DA2E5FAA7AA040E3C4C19C7,); runOnlyForDeploymentPostprocessing = 0; };
+		C3042A53410DAE842859EE7B /* KeylineShare Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		3003C9405CE140B8729F5F30 /* KeyboardKit/Shared/PrivacyInfo.xcprivacy in KeylineShare */ = { isa = PBXBuildFile; fileRef = F80DB2D1F536670C3F6C4866; };
+		553A3CDBC0CB94BC616A12BD /* KeylineShare Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (3003C9405CE140B8729F5F30,); runOnlyForDeploymentPostprocessing = 0; };
+		C1A24C21346002E895D93916 /* KeylineShare Debug */ = { isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B; buildSettings = {
+			APPLICATION_EXTENSION_API_ONLY = YES;
+			CODE_SIGN_ENTITLEMENTS = KeyboardKit/Shared/Shared.entitlements;
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = Sharing/Info.plist;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SDKROOT = iphoneos;
+			SKIP_INSTALL = YES;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; name = Debug; };
+		97761D67A6ABE68C238E02BF /* KeylineShare Release */ = { isa = XCBuildConfiguration; baseConfigurationReference = C8AE3AA7ABD92FC6F80CCB8B; buildSettings = {
+			APPLICATION_EXTENSION_API_ONLY = YES;
+			CODE_SIGN_ENTITLEMENTS = KeyboardKit/Shared/Shared.entitlements;
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = NO;
+			INFOPLIST_FILE = Sharing/Info.plist;
+			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+			PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).Share";
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			SDKROOT = iphoneos;
+			SKIP_INSTALL = YES;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			SWIFT_VERSION = 5.0;
+			TARGETED_DEVICE_FAMILY = "1,2";
+		}; name = Release; };
+		2557E4CE67312DD7619024F9 /* KeylineShare configurations */ = { isa = XCConfigurationList; buildConfigurations = (C1A24C21346002E895D93916, 97761D67A6ABE68C238E02BF,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		46FDC2C7066887E8AF87D194 /* KeylineShare */ = { isa = PBXNativeTarget; buildConfigurationList = 2557E4CE67312DD7619024F9; buildPhases = (EF586C272DAFEF2718069C91, C3042A53410DAE842859EE7B, 553A3CDBC0CB94BC616A12BD,); buildRules = (); dependencies = (); name = KeylineShare; productName = KeylineShare; productReference = 79261778D855FD264EA9CBE0; productType = "com.apple.product-type.app-extension"; };
+		BCDEF66B7C32063E2AAB4254 /* KeylineShare proxy */ = { isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB; proxyType = 1; remoteGlobalIDString = 46FDC2C7066887E8AF87D194; remoteInfo = KeylineShare; };
+		4D8DBE9C6EB5C6F3F35A80B7 /* KeylineShare dependency */ = { isa = PBXTargetDependency; target = 46FDC2C7066887E8AF87D194; targetProxy = BCDEF66B7C32063E2AAB4254; platformFilter = ios; };
+		BE489A7AE058B482CE15F25D /* Embed App Extensions */ = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (3D746498114512A68DE0D485, 2F820F2A38CC56B59307B931,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		A7B1FBD3D3C2835161CDD078 /* Clipboard and extensions */ = { isa = PBXGroup; children = (D58B366B370482DFCDC8DB3F, C5555DE98793DF6F02BA0DE6, 7239B7A3C37D86220541E4F2, 1F1178FD5E91ACAAF34CC5E2, 61E199222349DFCC820535B0, C1E9C12F73822EB25066B0AA, 2B3124EEA9BB09448615919E, 08075244F869F293947D81CA, C8B76BE4984878C7DA85F625, 587BA1C6F809F5D068C1374C, 6962A48C9749C098B3E41B4A, C66A5F123E07455D81C13E13, 3907DA6454B028B837BC625F, F70B41F2B0D8431F444121C7, F80DB2D1F536670C3F6C4866, C5073AD96AA26DED3EA7FBD9, F6170FE7CBC348789A3F8FEF,); name = "Clipboard and extensions"; sourceTree = "<group>"; };
 		AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
 			path = UITests/KeylineUITests.swift; sourceTree = "<group>";
@@ -340,12 +464,15 @@
 		47B331779BE968B4A381EB77 /* Products */ = {
 			isa = PBXGroup; children = (
 			    8B11219311B9AE4A79753C8F /* Keyline.app */,
+			    6B9041F7697C867D190A77A0,
+			    79261778D855FD264EA9CBE0,
 			    AFE00BC0E694F4BCF5040303 /* KeylineUITests.xctest */,
 			); name = Products; sourceTree = "<group>";
 		};
 		4F28EB15EC036DDEF7F85D7D /* Main Group */ = {
 			isa = PBXGroup; children = (
 			    7A2FBC2C936CD794338F3F7D /* Sources */,
+			    A7B1FBD3D3C2835161CDD078,
 			    AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */,
 			    AFE00BC0E694F4BCF5040321 /* SearchReliability.swift */,
 			    112EEFA065273C133590EA39 /* Configuration */,
@@ -355,6 +482,15 @@
 		34BE96574FA9A86AED8120FE /* PBXSourcesBuildPhase */ = {
 			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 			    3FCC83049A17F69EA7209ABB /* AppleSources.swift in build */,
+			    3CAC105609EBF1152DBBE1FB,
+			    42D508FB51C4CED9E591BC5E,
+			    DD56E43344995C6C86D7141C,
+			    16035B179026A5F0F3031F14,
+			    85914F1C71315D101FBB63E0,
+			    8B81C10EE77D86C1DDC2597C,
+			    851986B155931D22DBEFA9DE,
+			    BBEF815F5142D1D5162BF229,
+			    05F03E9435718C8C015E950A,
 			    2520DE6341CDED0A680AFE02 /* LauncherFiles.swift in build */,
 			    C667C37B30D9F4FE06B39BC0 /* SimulatorSmoke.swift in build */,
 			    936CCF095F41D09970C94AB1 /* GoogleClient.swift in build */,
@@ -388,6 +524,7 @@
 		939A4ABB3870083A75FCBB4A /* PBXResourcesBuildPhase */ = {
 			isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
 			    C6BE94D61AD8283F26D7B41E /* Assets.xcassets in build */,
+			    BB9C5D9CC690CDAD17D55F78,
 			    022FC1795BE88C0DBBCB6D5A /* PrivacyInfo.xcprivacy in build */,
 			); runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -402,9 +539,10 @@
 			    34BE96574FA9A86AED8120FE /* PBXSourcesBuildPhase */,
 			    F9DA45997977D1A523DBC9C1 /* PBXFrameworksBuildPhase */,
 			    939A4ABB3870083A75FCBB4A /* PBXResourcesBuildPhase */,
+			    BE489A7AE058B482CE15F25D,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (C0C085735FF5F0E38EE21668, 4D8DBE9C6EB5C6F3F35A80B7,);
 			name = Keyline;
 			productName = Keyline;
 			productReference = 8B11219311B9AE4A79753C8F /* Keyline.app */;
@@ -428,6 +566,8 @@
 			projectRoot = "";
 			targets = (
 			    05A7BE811559F86FFBDFD323 /* Keyline */,
+			    AC7ED84F7A636E1F04FCA4AF,
+			    46FDC2C7066887E8AF87D194,
 			    AFE00BC0E694F4BCF5040311 /* KeylineUITests */,
 			);
 		};
@@ -436,6 +576,8 @@
 			buildSettings = {
 			    "CLANG_ENABLE_MODULES" = "YES";
 			    "SDKROOT" = "auto";
+			    "MARKETING_VERSION" = "1.1.0";
+			    "CURRENT_PROJECT_VERSION" = "34";
 			    "ENABLE_TESTABILITY" = "YES";
 			    "SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG";
 			    "SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
@@ -447,6 +589,8 @@
 			buildSettings = {
 			    "CLANG_ENABLE_MODULES" = "YES";
 			    "SDKROOT" = "auto";
+			    "MARKETING_VERSION" = "1.1.0";
+			    "CURRENT_PROJECT_VERSION" = "34";
 			    "SWIFT_COMPILATION_MODE" = "wholemodule";
 			    "SWIFT_OPTIMIZATION_LEVEL" = "-O";
 			};
@@ -469,7 +613,6 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "33";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -479,7 +622,6 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.13.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";
@@ -497,7 +639,6 @@
 			    "CODE_SIGN_STYLE" = "Automatic";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "$(KEYLINE_MAC_ENTITLEMENTS)";
 			    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = "$(KEYLINE_IOS_ENTITLEMENTS)";
-			    "CURRENT_PROJECT_VERSION" = "33";
 			    "GENERATE_INFOPLIST_FILE" = "YES";
 			    "INFOPLIST_FILE" = "Configuration/Info.plist";
 			    "INFOPLIST_KEY_LSApplicationCategoryType[sdk=macosx*]" = "public.app-category.utilities";
@@ -507,7 +648,6 @@
 			    "IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
 			    "MACOSX_DEPLOYMENT_TARGET" = "14.0";
 			    "LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks @executable_path/../Frameworks";
-			    "MARKETING_VERSION" = "0.13.0";
 			    "PRODUCT_NAME" = "Keyline";
 			    "STRING_CATALOG_GENERATE_SYMBOLS" = "YES";
 			    "SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator macosx";

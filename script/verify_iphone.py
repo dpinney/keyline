@@ -24,13 +24,37 @@ def verify_export_compliance(info):
         sys.exit("Review the export compliance declaration before uploading Keyline.")
 
 
+EXTENSIONS = {
+    "KeylineKeyboard": ("Keyboard", "com.apple.keyboard-service"),
+    "KeylineShare": ("Share", "com.apple.share-services"),
+}
+
+
 def verify_cloud_bundle(app, info):
-    if any((app / "PlugIns").glob("*.appex")):
-        sys.exit("Unexpected extension in the iPhone app.")
+    plugins = app / "PlugIns"
+    if {p.stem for p in plugins.glob("*.appex")} != set(EXTENSIONS):
+        sys.exit("Expected only the Keyline keyboard and share extensions.")
+    for name, (suffix, point) in EXTENSIONS.items():
+        bundle = plugins / (name + ".appex")
+        extension = plistlib.loads((bundle / "Info.plist").read_bytes())
+        settings = extension.get("NSExtension", {})
+        if (extension.get("CFBundleIdentifier") != "org.pinney.keyline." + suffix or
+                settings.get("NSExtensionPointIdentifier") != point or
+                extension.get("CFBundleExecutable") != name or not (bundle / name).is_file() or
+                not (bundle / "PrivacyInfo.xcprivacy").is_file() or
+                any(extension.get(k) != info[k] for k in ("CFBundleShortVersionString", "CFBundleVersion"))):
+            sys.exit(f"Unexpected {name} identity, version or resources.")
+        if suffix == "Keyboard" and (settings.get("NSExtensionAttributes", {}).get("RequestsOpenAccess") is not False
+                                     or not (bundle / "fixtures.json").is_file()):
+            sys.exit("The keyboard must work without Full Access.")
+    shortcuts = info.get("UIApplicationShortcutItems", [])
+    if {s.get("UIApplicationShortcutItemType") for s in shortcuts} != {
+            "org.pinney.keyline." + action for action in ("history", "search", "scan", "newText")}:
+        sys.exit("Missing Home Screen quick actions.")
     if "NSAppDataUsageDescription" in info or "KeylineICloudLearningEnabled" in info:
         sys.exit("Unexpected local data or sync capability in the iPhone app.")
     for key in ("NSCalendarsFullAccessUsageDescription", "NSContactsUsageDescription",
-                "NSRemindersFullAccessUsageDescription"):
+                "NSRemindersFullAccessUsageDescription", "NSCameraUsageDescription"):
         if not info.get(key):
             sys.exit(f"Missing Apple account permission description for {key}.")
 
@@ -56,6 +80,9 @@ def verify(app):
         sys.exit("Missing privacy reason for Keyline's own defaults.")
 
     metadata = json.loads((app / "Metadata.appintents/extract.actionsdata").read_bytes())
+    for identifier in ("OpenKeylineHistory", "SaveKeylineText"):
+        if not metadata["actions"].get(identifier, {}).get("isDiscoverable"):
+            sys.exit("Missing clipboard shortcut " + identifier)
     action = metadata["actions"].get("SearchKeyline", {})
     if not action.get("isDiscoverable") or not action.get("openAppWhenRun"):
         sys.exit("The search intent must be discoverable and open Keyline.")

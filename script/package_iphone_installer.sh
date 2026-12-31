@@ -20,7 +20,7 @@ git archive --format=tar HEAD -- \
     Keyline.xcodeproj/project.pbxproj Keyline.xcodeproj/xcshareddata/xcschemes \
     Configuration/Assets.xcassets Configuration/Defaults.xcconfig Configuration/Info.plist \
     Configuration/PrivacyInfo.xcprivacy 'Configuration/*.entitlements' \
-    'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
+    KeyboardKit/Shared KeyboardKit/Keyboard KeyboardKit/App Sharing 'Sources/*.swift' 'UITests/*.swift' script/install_iphone.sh | tar -xf - -C "$project"
 
 # Ask Xcode for the exact target version without
 # requiring a signing account, iPhone simulator, or a Mac build of Keyline.

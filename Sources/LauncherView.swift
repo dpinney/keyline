@@ -23,6 +23,7 @@ struct LauncherView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var recordCard: RecordCard?
     #endif
+    @ObservedObject private var clipboard = ClipboardAccess.shared
     @State private var settingsRequest: SettingsRequest?
     @State private var previewURL: URL?
     @State private var temporaryPreviewFolder: URL?
@@ -137,7 +138,7 @@ struct LauncherView: View {
             #if os(iOS)
             // An app handoff or an interactive keyboard dismissal can leave
             // the existing field on screen without a first responder.
-            guard settingsRequest == nil, previewURL == nil, recordCard == nil,
+            guard clipboard.route == nil, settingsRequest == nil, previewURL == nil, recordCard == nil,
                   abbreviationItem == nil, model.planDraft == nil,
                   model.actionError == nil else { return }
             model.refocus()
@@ -173,7 +174,11 @@ struct LauncherView: View {
         .onChange(of: model.fastmail.message) { _, _ in
             if let id = previewMessageID, !model.canResolveFastmail(id) { previewURL = nil }
         }
+        .sheet(item: $clipboard.route, onDismiss: model.refocus) { route in
+            ClipboardView(route: route).tint(accent)
+        }
         .onChange(of: model.launchRequest) { _, _ in
+            clipboard.route = nil
             settingsRequest = nil
             abbreviationItem = nil
             previewURL = nil
@@ -307,6 +312,14 @@ struct LauncherView: View {
         }
     }
 
+    private func openClipboard(_ route: ClipboardRoute) {
+        cancelPending()
+        #if os(iOS)
+        dismiss()
+        #endif
+        clipboard.open(route)
+    }
+
     @ViewBuilder
     private var headerControls: some View {
         if model.navigationLoading || model.driveBusy || activeOperation != nil {
@@ -329,6 +342,27 @@ struct LauncherView: View {
             .help("Browse Google Drive")
             #if os(iOS)
             .keyboardShortcut("b", modifiers: .command)
+            #endif
+        }
+        Button { openClipboard(.history) } label: {
+            Image(systemName: "clipboard")
+                .font(.system(size: 17))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(accent)
+        .accessibilityLabel("Clipboard History")
+        .accessibilityIdentifier("clipboard-history")
+        .help("Clipboard History")
+        #if os(iOS)
+        .keyboardShortcut("v", modifiers: [.command, .shift])
+        #endif
+        .contextMenu {
+            Button("Search Clipboard", systemImage: "magnifyingglass") { openClipboard(.search) }
+            Button("New Text Item", systemImage: "plus") { openClipboard(.newText) }
+            #if os(iOS)
+            Button("Scan Document", systemImage: "doc.viewfinder") { openClipboard(.scan) }
+            Button("Keyboard Library", systemImage: "keyboard") { openClipboard(.keyboard) }
             #endif
         }
         Button {
@@ -432,6 +466,10 @@ struct LauncherView: View {
                         }
                     }
                     launcherActions
+                    Button("Clipboard History", systemImage: "clipboard") { openClipboard(.history) }
+                    #if os(iOS)
+                    Button("Keyboard Library", systemImage: "keyboard") { openClipboard(.keyboard) }
+                    #endif
                     Button("Sources and settings", systemImage: "gearshape") { settings() }
                         .keyboardShortcut(",", modifiers: .command)
                 } label: {
@@ -738,6 +776,25 @@ struct LauncherView: View {
                 if canSend {
                     Button("Open", systemImage: "arrow.up.right.square") { open(item) }
                     Button("Quick Look", systemImage: "eye") { _ = preview(item) }
+                }
+                if let url = item.url, url.scheme?.lowercased() == "https",
+                   url.user == nil, url.password == nil, model.canUse(item) {
+                    Button("Save Link to Clipboard History", systemImage: "clipboard") {
+                        if ClipStore.shared.addText(url.absoluteString, title: String(item.title.prefix(60))) {
+                            openClipboard(.history)
+                        } else { model.actionError = ClipStore.shared.errorMessage }
+                    }
+                    #if os(iOS)
+                    Button("Save Link to Keyboard", systemImage: "keyboard") {
+                        Task {
+                            do {
+                                try await KeyboardBridge.saveLink(url: url, title: String(item.title.prefix(60)),
+                                                                  isFile: item.source == .drive)
+                                openClipboard(.keyboard)
+                            } catch { model.actionError = "Couldn’t save this link. Check its length and the keyboard library." }
+                        }
+                    }
+                    #endif
                 }
                 if canEnter {
                     Button("Browse folder", systemImage: "folder") { _ = model.enterFolder(item) }

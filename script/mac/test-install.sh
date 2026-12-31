@@ -127,7 +127,7 @@ bash "$installer/Contents/Resources/sign.sh" install "$root/manual" \
     "$(plutil -extract KeylineSHA256 raw -o - "$installer/Contents/Info.plist")" \
     "$next" "$old" "$test_keychain" "$state" "$target"
 # A 0.12 updater pins its installed policy for one more upgrade. A new
-# installer and all subsequent updates must have the reduced sandbox.
+# installer and all subsequent updates must have only user-selected file access.
 python3 - "$root/stage/entitlements.plist" "$root/manual/entitlements.plist" "$resources/Keyline.entitlements" <<'POLICY'
 import plistlib, sys
 from pathlib import Path
@@ -138,11 +138,10 @@ if old != pinned or new != config:
 if any(old.get(key) != value for key, value in new.items()):
     sys.exit("A new permission was requested during installation.")
 removed = set(old) - set(new)
-expected = {"com.apple.security.files.bookmarks.app-scope", "com.apple.security.files.user-selected.read-write",
-            "com.apple.security.temporary-exception.files.home-relative-path.read-only"}
+expected = {"com.apple.security.temporary-exception.files.home-relative-path.read-only"}
 if removed and removed != expected:
     sys.exit("Unexpected sandbox change.")
-print("Verified installer removes the old file and library entitlements.")
+print("Verified installer removes legacy library access.")
 POLICY
 cmp "$root/manual/signature" "$root/identity"
 cmp "$state/identity" "$root/identity"

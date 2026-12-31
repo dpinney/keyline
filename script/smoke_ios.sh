@@ -16,7 +16,7 @@ run_tests() {
     local phase="${2:-$config}" action=test
     local log="$work/$phase.log" result="$work/$phase.xcresult"
     local screens="$output/$profile/$phase"
-    local tests=(testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testAccountSetupAndRelaunch)
+    local tests=(testClipboardRoundTrip testSearchReliability testSearchLinkReturnsToTitleSearch testCalendarFilterBeforePermission testAccountSetupAndRelaunch)
     local options=()
     if [[ "$phase" == Planning ]]; then
         action=test-without-building

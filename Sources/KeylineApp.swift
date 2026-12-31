@@ -14,6 +14,9 @@ struct KeylineApp: App {
     init() { SimulatorFocus.appStarted() }
     #endif
 
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(KeylineApplicationDelegate.self) private var delegate
+    #endif
     @StateObject private var model = LauncherModel()
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
@@ -37,6 +40,22 @@ struct KeylineApp: App {
                 if !launcher.usesTestFlight {
                     Button("Check for Updates…") { launcher.checkForUpdate() }
                         .disabled(launcher.checkingUpdate)
+                }
+            }
+            CommandMenu("Clipboard") {
+                Button("Clipboard History") {
+                    launcher.show()
+                    ClipboardAccess.shared.open(.history)
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                Button("New Text Item") {
+                    launcher.show()
+                    ClipboardAccess.shared.open(.newText)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+                Button("Quick Clips") { launcher.showClips() }
+                if launcher.quickClipShortcutAvailable {
+                    Text("Global shortcut   ⌃⌥V")
                 }
             }
             CommandMenu("Search") {
@@ -92,6 +111,10 @@ private struct LauncherLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task {
+                Task { @MainActor in
+                    await Task.yield()
+                    ClipboardAccess.shared.activate()
+                }
                 await model.start()
                 #if os(macOS)
                 let environment = ProcessInfo.processInfo.environment
@@ -130,13 +153,17 @@ private struct LauncherLifecycle: ViewModifier {
                 }
             }
             .onOpenURL { url in
-                if let request = LauncherRequest(url: url) {
+                if url.scheme == "keyline", url.host == "clipboard" {
+                    show()
+                    ClipboardAccess.shared.open(.history)
+                } else if let request = LauncherRequest(url: url) {
                     model.launchSearch(request.query)
                     show()
                 }
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
+                ClipboardAccess.shared.activate()
                 Task { await model.foregrounded() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
@@ -175,6 +202,9 @@ struct KeylineShortcuts: AppShortcutsProvider {
                     phrases: ["Open \(.applicationName) search", "Search with \(.applicationName)"],
                     shortTitle: "Open Keyline Search",
                     systemImageName: "magnifyingglass")
+        AppShortcut(intent: OpenKeylineHistory(),
+                    phrases: ["Open clipboard history in \(.applicationName)"],
+                    shortTitle: "Clipboard History", systemImageName: "clock.arrow.circlepath")
     }
 }
 #endif

@@ -55,5 +55,42 @@
 	<string>Find people in your contact accounts and choose recipients for email drafts.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Search unfinished reminders in your accounts and add reminders you choose to create.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan documents into your clipboard history and recognize text on this device.</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.pinney.keyline.history</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Clipboard History</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>clock.arrow.circlepath</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.pinney.keyline.search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>magnifyingglass</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.pinney.keyline.scan</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Scan Document</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>doc.viewfinder</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.pinney.keyline.newText</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Text Item</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>plus</string>
+		</dict>
+	</array>
 </dict>
 </plist>

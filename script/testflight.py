@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 
-from verify_iphone import verify
+from verify_iphone import verify, EXTENSIONS
 
 CONFIG = Path(__file__).resolve().parents[1] / "Configuration"
 
@@ -97,21 +97,29 @@ def prepare_keychain_access(app, team, directory):
     """
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise SystemExit("Invalid team for Keychain groups.")
-    host = f"{team}.org.pinney.keyline"
-    entitlements = {
-        "application-identifier": host,
-        "com.apple.developer.team-identifier": team,
-        "keychain-access-groups": [host],
-    }
-    path = directory / (app.name + ".plist")
-    path.write_bytes(plistlib.dumps(entitlements))
-    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
-                    "--entitlements", str(path), str(app)], check=True)
-    output = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", ":-", str(app)],
-                            check=True, stdout=subprocess.PIPE)
-    if plistlib.loads(output.stdout) != entitlements:
-        raise SystemExit("Unexpected Keychain permissions in the iPhone archive.")
-    print("Verified Keyline’s app-only Keychain group.")
+    def sign(bundle, identifier, is_app=False):
+        identity = f"{team}.{identifier}"
+        entitlements = {
+            "application-identifier": identity,
+            "com.apple.developer.team-identifier": team,
+            "com.apple.security.application-groups": ["group.org.pinney.KeylineKeyboard"],
+        }
+        if is_app:
+            entitlements["keychain-access-groups"] = [identity]
+        path = directory / (bundle.name + ".plist")
+        path.write_bytes(plistlib.dumps(entitlements))
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
+                        "--entitlements", str(path), str(bundle)], check=True)
+        saved = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(bundle)],
+                               check=True, stdout=subprocess.PIPE)
+        if plistlib.loads(saved.stdout) != entitlements:
+            raise SystemExit("Unexpected permissions in " + bundle.name)
+
+    # Sign from the inside out. Neither extension receives the host Keychain group.
+    for name, (suffix, _) in EXTENSIONS.items():
+        sign(app / "PlugIns" / (name + ".appex"), "org.pinney.keyline." + suffix)
+    sign(app, "org.pinney.keyline", is_app=True)
+    print("Verified the shared catalog group and isolated account Keychain.")
 
 
 def prepare_mac_access(app, team, directory):
