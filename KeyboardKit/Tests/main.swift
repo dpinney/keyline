@@ -344,6 +344,72 @@ for (width, height): (CGFloat, CGFloat) in [(312,316), (367,316), (382,304), (42
     }
 }
 
+// The extension receives an independent protected snapshot. Reading and
+// advancing the queue must never mutate it or the user's snippet library.
+do {
+    let first = UUID(), second = UUID(), third = UUID()
+    let rows = [(first, "Café", Date.distantFuture), (second, "Café", t.addingTimeInterval(20)),
+                (third, "Next\n", Date.distantFuture)]
+    let q = KeyboardPasteQueue(rows, now: t)
+    let reordered = KeyboardPasteQueue([rows[2], rows[0]], previous: q, now: t.addingTimeInterval(2))
+    check(reordered.entries.map(\.token) == [q.entries[2].token, q.entries[0].token], "reorder preserves queue progress")
+    check(reordered.entries.allSatisfy { $0.expires == t.addingTimeInterval(600) }, "editing does not renew queue")
+    let requeued = KeyboardPasteQueue(rows, previous: reordered, now: t.addingTimeInterval(3))
+    check(requeued.entries[1].token != q.entries[1].token, "requeuing creates fresh token")
+    let shorter = KeyboardPasteQueue([(first, rows[0].1, t.addingTimeInterval(8))], previous: q, now: t)
+    check(shorter.entries[0].expires == t.addingTimeInterval(8), "shorter app retention takes effect")
+    let unchanged = KeyboardPasteQueue(rows, previous: q, now: t.addingTimeInterval(700))
+    check(unchanged.entries.allSatisfy { $0.expires <= t.addingTimeInterval(600) }, "expired rows stay expired")
+
+    let replaced = KeyboardPasteQueue([(first, "Cafe\u{301}", Date.distantFuture)], previous: q, now: t)
+    check(replaced.entries[0].token != q.entries[0].token, "exact bytes identify a replacement")
+    try q.publish(by: location, now: t)
+    let data = try KeyboardPasteQueue.snapshot(by: location)
+    let read = try KeyboardPasteQueue.decode(data)
+    check(read == q.entries, "queue order and expiry round trip")
+    var cursor = KeyboardQueueCursor()
+    let tokens = read.map(\.token)
+    check(cursor.take(tokens[1], in: read, now: t) == nil, "reject skipped queue member")
+    check(cursor.take(tokens[0], in: read, now: t) == "Café", "insert first")
+    check(cursor.take(tokens[0], in: read, now: t) == nil, "reject stale duplicate tap")
+    check(cursor.take(tokens[1], in: read, now: t) == "Café", "same text, distinct queued clip")
+    check(cursor.take(tokens[2], in: read, now: t) == "Next\n", "insert final verbatim")
+    check(cursor.next(in: read, now: t) == nil, "stop at end")
+    let afterTap = try KeyboardPasteQueue.snapshot(by: location)
+    check(afterTap == data, "keyboard uses no shared writes")
+    check(cursor.next(in: replaced.entries, now: t)?.id == first, "replacement restarts only changed item")
+    cursor = KeyboardQueueCursor()
+    check(cursor.take(tokens[0], in: read, now: t) != nil, "restart explicitly")
+    check(cursor.take(tokens[1], in: read, now: t.addingTimeInterval(20)) == nil, "item expiration rechecked on tap")
+    check(cursor.next(in: read, now: t.addingTimeInterval(20))?.token == tokens[2], "advance past expired row")
+    check(cursor.next(in: read, now: t.addingTimeInterval(600)) == nil, "queue access expires")
+    try q.publish(by: location, now: t.addingTimeInterval(600))
+    let afterExpiration = try KeyboardPasteQueue.snapshot(by: location)
+    check(afterExpiration == nil, "empty snapshot is removed")
+    try q.publish(by: location, now: t)
+    try KeyboardPasteQueue().publish(by: location, now: t)
+    try KeyboardPasteQueue().publish(by: location, now: t)
+    let revoked = try KeyboardPasteQueue.snapshot(by: location)
+    check(revoked == nil, "revocation is idempotent")
+    let preserved = try Catalog.snapshot(at: location)
+    check(preserved == afterClear, "revocation leaves library alone")
+    let duplicates = try PropertyListEncoder().encode([read[0], read[0]])
+    check((try? KeyboardPasteQueue.decode(duplicates)) == nil, "reject duplicate queue ID")
+    check((try? KeyboardPasteQueue.decode(Data([1, 2]))) == nil, "reject corrupt snapshot")
+    let invalid = KeyboardPasteQueue([(first, "a\0b", .distantFuture), (second, " ", .distantFuture),
+                                     (third, "3", t)], now: t)
+    check(invalid.entries.isEmpty, "invalid and expired rows excluded")
+    let many = (0...100).map { index in
+        (UUID(), String(repeating: "a", count: 2043) + String(format: "%03d", index) + "é", Date.distantFuture)
+    }
+    let bounded = KeyboardPasteQueue(many, now: t)
+    check(bounded.entries.count == 100, "bound queue size")
+    try bounded.publish(by: location, now: t)
+    let full = try KeyboardPasteQueue.decode(KeyboardPasteQueue.snapshot(by: location))
+    check(full == bounded.entries, "maximum non-ASCII queue round trip")
+    try KeyboardPasteQueue().publish(by: location, now: t)
+}
+
 let records = (0..<5000).map {
     Item(id: "\($0)", kind: .file, title: "North Feeder Study \($0).pdf", alias: "", value: "https://example.invalid/\($0)")
 }

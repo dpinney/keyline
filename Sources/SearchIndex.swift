@@ -213,6 +213,45 @@ struct SearchUsage: Codable, Equatable, Sendable {
     }
 }
 
+// Only user-assigned aliases and favorite IDs can leave the launcher.
+// Never export learned searches, document names, open counts or recents.
+extension SearchUsage {
+    var sharedAssignments: [String: String] {
+        preferences.compactMapValues { $0.explicit ? $0.itemID : nil }
+    }
+
+    var sharedFavorites: Set<String> {
+        Set((stars ?? [:]).compactMap { $0.value.enabled ? $0.key : nil })
+    }
+
+    static func validSharedAssignment(_ key: String, id: String) -> Bool {
+        let pair = key.hasPrefix(Self.fullTextKeyPrefix) ? key.dropFirst(Self.fullTextKeyPrefix.count) : key[...]
+        guard key.utf8.count <= 1_024, id.utf8.count <= 4_096, SearchInput.allowsExplicitText(id),
+              let colon = pair.firstIndex(of: ":") else { return false }
+        let scope = String(pair[..<colon])
+        let abbreviation = String(pair[pair.index(after: colon)...])
+        guard !abbreviation.isEmpty, abbreviation == SearchText.words(abbreviation).joined() else { return false }
+        return scope.isEmpty ? SearchSource.recognizes(id) : SearchSource(rawValue: scope)?.owns(id) == true
+    }
+
+    mutating func applyShared(assignments: [String: String], favorites: Set<String>) {
+        let previous = sharedAssignments
+        for key in previous.keys where assignments[key] == nil { preferences[key] = nil }
+        for (key, id) in assignments.sorted(by: { $0.key < $1.key })
+            where previous[key] != id && Self.validSharedAssignment(key, id: id) {
+            let stamp = nextStamp()
+            preferences[key] = Preference(itemID: id, stamp: stamp, deviceID: deviceID, explicit: true)
+        }
+        let oldFavorites = sharedFavorites
+        for id in oldFavorites.subtracting(favorites) { stars?[id] = nil }
+        for id in favorites.subtracting(oldFavorites).sorted() where SearchSource.recognizes(id) {
+            if stars == nil { stars = [:] }
+            let stamp = nextStamp()
+            stars?[id] = Star(enabled: true, stamp: stamp, device: deviceID)
+        }
+    }
+}
+
 struct SearchIndex: Sendable {
     // Provider and combined indexes share immutable entries. Sorting or
     // refreshing a source only moves references.
@@ -334,7 +373,7 @@ struct SearchIndex: Sendable {
     // Offsets are sorted and unique even when several words start with the same letter.
     private let wordStarts: [UInt64: [Int]]
 
-    fileprivate static let defaultLimit = 32
+    static let defaultLimit = 32
 
     var count: Int { entries.count }
     func item(withID id: String) -> SearchItem? {
@@ -513,6 +552,9 @@ struct SearchIndex: Sendable {
                 match = (.preference, 0)
             } else if index == globalOffset || (index >= entries.count && entry.item.id == globalID) {
                 match = (.globalPreference, 0)
+            } else if entry.item.source == .snippets, let alias = entry.item.keywords?.first,
+                      alias.caseInsensitiveCompare(trimmed) == .orderedSame {
+                match = (.exact, 2)
             } else if !literal.isEmpty, entry.item.title.contains(literal) {
                 match = (entry.item.title == literal ? .exact : .strong, 0)
             } else if !compact.isEmpty, entry.titleMask & queryMask == queryMask,

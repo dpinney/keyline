@@ -150,6 +150,9 @@ struct SendChoice: Sendable {
         case .calendar:
             detail = "View event"
             preview = "Preview event details"
+        case .clipboard, .snippets:
+            detail = "Copy item"
+            preview = "Preview item"
         case .reminders:
             detail = "View reminder"
             preview = "Preview reminder details"

@@ -1,6 +1,7 @@
 import Foundation
 import EventKit
 import SwiftUI
+import Combine
 
 @MainActor
 final class LauncherModel: ObservableObject {
@@ -95,6 +96,7 @@ final class LauncherModel: ObservableObject {
         case .calendar: calendarAccess == .fullAccess
         case .contacts: contactsAllowed
         case .reminders: remindersAllowed
+        case .clipboard, .snippets: true
         }
     }
 
@@ -106,13 +108,13 @@ final class LauncherModel: ObservableObject {
         case .calendar: return calendar.missingAccount
         case .contacts: return contacts.missingAccount
         case .reminders: return reminders.missingAccount
-        case .drive, .mail: return false
+        case .drive, .mail, .clipboard, .snippets: return false
         }
     }
 
     var needsSourceSetup: Bool {
         !initialLoad && !driveBusy && !fastmail.busy &&
-            !SearchSource.allCases.contains { connected($0) && !missingAccount($0) }
+            !SearchSource.accounts.contains { connected($0) && !missingAccount($0) }
     }
 
     var manualOnlineSources: Set<SearchSource> {
@@ -225,6 +227,99 @@ final class LauncherModel: ObservableObject {
     private var contactItems: [SearchItem] = []
     private var reminderItems: [SearchItem] = []
     private var ranking = LauncherRanking()
+    private var learningReadable = false
+    var syncUsage: SearchUsage? { initialLoad || !learningReadable ? nil : ranking.usage }
+
+    func applySyncUsage(_ usage: SearchUsage) throws {
+        try storage.write(usage, name: "learning.json")
+        objectWillChange.send()
+        ranking.usage = usage
+        rank(retaining: selectedID)
+    }
+
+    private var libraryObservers: Set<AnyCancellable> = []
+    private var clipIndex = LibrarySearch()
+    private var snippetIndex = LibrarySearch()
+    private var snippetTask: Task<Void, Never>?
+    private var bodyTask: Task<Void, Never>?
+    private var libraryBodies: [SearchItem] = []
+
+    private func observeLibrary() {
+        ClipStore.shared.$clips.sink { [weak self] clips in
+            guard let self else { return }
+            // @Published sends the new snapshot before the store itself changes.
+            clipIndex = LibrarySearch(clips.map(LibrarySearch.Entry.init(clip:)))
+            refreshLibraryMatches()
+            if isGlobalSearch && !showingHome { rank(retaining: chosenID) }
+        }.store(in: &libraryObservers)
+        NotificationCenter.default.publisher(for: .keylineSnippetsChanged).sink { [weak self] _ in
+            self?.reloadSnippets()
+        }.store(in: &libraryObservers)
+        reloadSnippets()
+    }
+
+    private func reloadSnippets() {
+        snippetTask?.cancel()
+        snippetTask = Task { [weak self] in
+            let items = (try? await KeyboardBridge.syncItems()) ?? []
+            guard !Task.isCancelled else { return }
+            let index = await Task.detached(priority: .userInitiated) {
+                LibrarySearch(items.compactMap { item in
+                    guard let body = try? item.validatedBody() else { return nil }
+                    return LibrarySearch.Entry(id: item.id, title: item.title, alias: item.alias, icon: item.kind.symbol,
+                                               body: body, value: item.value, pinned: item.isPinned)
+                })
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            snippetIndex = index
+            refreshLibraryMatches()
+            if isGlobalSearch && !showingHome { rank(retaining: chosenID) }
+        }
+    }
+
+    private func refreshLibraryMatches() {
+        bodyTask?.cancel()
+        libraryBodies = []
+        guard isGlobalSearch, hasQuery, source == nil || source?.isLibrary == true,
+              !clipIndex.isEmpty || !snippetIndex.isEmpty else { return }
+        let text = query, scope = source
+        let clips = clipIndex, snippets = snippetIndex
+        let worker = Task.detached(priority: .userInitiated) {
+            try? await Task.sleep(for: .milliseconds(75))
+            guard !Task.isCancelled else { return [SearchItem]() }
+            let a = scope == .snippets ? [] : clips.contents(text)
+            let b = scope == .clipboard ? [] : snippets.contents(text)
+            return a + b
+        }
+        bodyTask = Task { [weak self] in
+            let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, !matches.isEmpty, let self, isGlobalSearch, query == text, source == scope else { return }
+            libraryBodies = matches
+            rank(retaining: chosenID)
+        }
+    }
+
+    private func libraryMatches() -> [SearchItem] {
+        guard !showingHome, source == nil || source?.isLibrary == true else { return [] }
+        let clips = source == .snippets ? [] : clipIndex.titles(query)
+        let snippets = source == .clipboard ? [] : snippetIndex.titles(query)
+        return snippets + clips + libraryBodies
+    }
+
+    func libraryEntry(_ item: SearchItem) -> LibrarySearch.Entry? {
+        if item.source == .snippets { return snippetIndex.entry(for: item) }
+        guard item.source == .clipboard, let entry = clipIndex.entry(for: item), let clip = entry.clip,
+              clip.expiration(days: ClipStore.shared.retentionDays) > Date() else { return nil }
+        return entry
+    }
+
+    func copyLibraryItem(_ item: SearchItem) -> Bool {
+        guard let entry = libraryEntry(item) else { return false }
+        let store = ClipStore.shared
+        let copied = entry.clip.map { store.copy($0) } ?? store.copyText(entry.value)
+        if copied { actionStatus = "Copied" }
+        return copied
+    }
     private var lookupMatches: [SearchItem] = []
     // Keep the user's choice independent of the currently available rows.
     // A provider refresh can temporarily leave it outside the index.
@@ -304,6 +399,7 @@ final class LauncherModel: ObservableObject {
         clearVisibleSuggestions()
         suggestsDestinations = enabled
         UserDefaults.standard.set(!enabled, forKey: "disableTabSuggestions")
+        ClipSync.shared.changed()
     }
 
     func resetDestinationHistory() {
@@ -372,9 +468,13 @@ final class LauncherModel: ObservableObject {
         guard startup == .idle else { return }
         startup = .loadingSettings
         Task.detached(priority: .utility) { [launch = Date()] in PreviewFiles.cleanInterrupted(before: launch) }
-        ranking.usage = await Task.detached(priority: .userInitiated) { [storage] in
-            (try? storage.read(SearchUsage.self, name: "learning.json")) ?? SearchUsage()
+        observeLibrary()
+        let saved: SearchUsage? = await Task.detached(priority: .userInitiated) { [storage] in
+            do { return try storage.read(SearchUsage.self, name: "learning.json") }
+            catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return SearchUsage() }
+            catch { return nil }
         }.value
+        if let saved { ranking.usage = saved; learningReadable = true }
         startup = .loadingSources
         if hasQuery { rank() }
         // Make each source searchable as it becomes available. Neither
@@ -383,6 +483,7 @@ final class LauncherModel: ObservableObject {
         async let mailReady: Void = refreshFastmail()
         await refreshAppleSources()
         startup = .running
+        ClipSync.shared.attach(self)
         await driveReady
         await mailReady
     }
@@ -446,7 +547,7 @@ final class LauncherModel: ObservableObject {
     func isRecent(_ item: SearchItem) -> Bool { usage.isRecent(item.id) }
 
     func toggleFavorite(_ item: SearchItem) {
-        guard isGlobalSearch, results.contains(where: { $0.id == item.id }) else { return }
+        guard isGlobalSearch, !item.source.isLibrary, results.contains(where: { $0.id == item.id }) else { return }
         // A star can change even when the only result stays in place.
         objectWillChange.send()
         ranking.usage.setFavorite(!isFavorite(item), for: item)
@@ -455,7 +556,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func prefer(_ item: SearchItem, abbreviation: String? = nil) {
-        guard isGlobalSearch, results.contains(where: { $0.id == item.id }) else { return }
+        guard isGlobalSearch, !item.source.isLibrary, results.contains(where: { $0.id == item.id }) else { return }
         let key = (abbreviation ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         ranking.usage.setPreferred(item, for: key, source: source, fullText: searchesFullText)
         guard usage.preferredID(for: key, source: source, fullText: searchesFullText) == item.id else {
@@ -481,6 +582,7 @@ final class LauncherModel: ObservableObject {
     }
 
     func recordOpen(_ item: SearchItem, query: String, source: SearchSource?, fullText: Bool) {
+        guard !item.source.isLibrary else { return }
         objectWillChange.send()
         corrections.observe(item, query: query, source: source, fullText: fullText, usage: &ranking.usage)
         ranking.usage.recordOpen(item, query: query, source: source, fullText: fullText)
@@ -551,6 +653,7 @@ final class LauncherModel: ObservableObject {
         case .calendar: await reloadCalendar()
         case .contacts: await reloadContacts(reportErrors: true)
         case .reminders: await reloadReminders()
+        case .clipboard, .snippets: reloadSnippets(); ClipStore.shared.refresh()
         case .drive, .mail: break
         case nil:
             appleRefreshedAt = nil
@@ -591,6 +694,7 @@ final class LauncherModel: ObservableObject {
         case .calendar: return event(item)?.title == item.title
         case .contacts: return contact(item)?.name == item.title
         case .reminders: return reminder(item)?.title == item.title
+        case .clipboard, .snippets: return libraryEntry(item) != nil
         }
     }
 
@@ -1227,6 +1331,7 @@ final class LauncherModel: ObservableObject {
         if loadingPage { cancelNavigationLoad() }
         chosenID = selection
         if actionStatus != nil { actionStatus = nil }
+        refreshLibraryMatches()
         cancelFastmailSearch()
         scheduleDriveSearch()
         scheduleFastmailSearch()
@@ -1411,8 +1516,13 @@ final class LauncherModel: ObservableObject {
                 if home != results { results = home }
                 break
             }
+            let library = libraryMatches()
+            if !hasQuery, source?.isLibrary == true {
+                if results != library { results = library }
+                break
+            }
             let live = fastmailStore.matches + lookupMatches
-            let titleMatches = searchesFullText ? [] : live
+            let titleMatches = (searchesFullText ? [] : live) + library
             let contents = searchesFullText ? live : []
             let rows = ranking.search(query, source: source, fullText: searchesFullText,
                                       contentMatches: contents, indexedTitleMatches: titleMatches,
@@ -1454,6 +1564,8 @@ final class LauncherModel: ObservableObject {
     private func persistLearning() {
         do {
             try storage.write(usage, name: "learning.json")
+            learningReadable = true
+            ClipSync.shared.changed()
         } catch {
             actionError = "Keyline could not save your search preferences."
         }

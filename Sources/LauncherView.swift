@@ -24,6 +24,7 @@ struct LauncherView: View {
     @State private var recordCard: RecordCard?
     #endif
     @ObservedObject private var clipboard = ClipboardAccess.shared
+    @State private var actionSubject: ActionSubject?
     @State private var settingsRequest: SettingsRequest?
     @State private var previewURL: URL?
     @State private var temporaryPreviewFolder: URL?
@@ -112,7 +113,22 @@ struct LauncherView: View {
                     ProgressView("Finding destinations…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { resultList }
-                controls
+                HStack(spacing: 4) {
+                    if model.sendTitle == nil, let selected = model.selected, !model.preparingDestinations {
+                        Button {
+                            showActions(selected)
+                        } label: {
+                            Image(systemName: "wand.and.stars").frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .keyboardShortcut("k", modifiers: .command)
+                        .accessibilityLabel("Run action")
+                        .accessibilityIdentifier("launcher-run-action")
+                        .help("Run action (⌘K)")
+                        .buttonStyle(.plain).foregroundStyle(accent)
+                    }
+                    controls
+                }
             } else {
                 Spacer(minLength: 0)
             }
@@ -174,10 +190,12 @@ struct LauncherView: View {
         .onChange(of: model.fastmail.message) { _, _ in
             if let id = previewMessageID, !model.canResolveFastmail(id) { previewURL = nil }
         }
+        .sheet(item: $actionSubject, onDismiss: model.refocus) { ActionPalette(subject: $0) }
         .sheet(item: $clipboard.route, onDismiss: model.refocus) { route in
             ClipboardView(route: route).tint(accent)
         }
         .onChange(of: model.launchRequest) { _, _ in
+            actionSubject = nil
             clipboard.route = nil
             settingsRequest = nil
             abbreviationItem = nil
@@ -250,7 +268,8 @@ struct LauncherView: View {
 
     private func settings(_ source: SearchSource? = nil) {
         cancelPending()
-        settingsRequest = SettingsRequest(section: source ?? model.source)
+        let section = source ?? model.source
+        settingsRequest = SettingsRequest(section: section?.isLibrary == true ? nil : section)
     }
 
     private var searchTools: some View {
@@ -360,9 +379,9 @@ struct LauncherView: View {
         .contextMenu {
             Button("Search Clipboard", systemImage: "magnifyingglass") { openClipboard(.search) }
             Button("New Text Item", systemImage: "plus") { openClipboard(.newText) }
+            Button("Snippet Library", systemImage: "text.book.closed") { openClipboard(.keyboard) }
             #if os(iOS)
             Button("Scan Document", systemImage: "doc.viewfinder") { openClipboard(.scan) }
-            Button("Keyboard Library", systemImage: "keyboard") { openClipboard(.keyboard) }
             #endif
         }
         Button {
@@ -665,6 +684,8 @@ struct LauncherView: View {
         case .mail: .indigo
         case .contacts: accent
         case .calendar: .red
+        case .clipboard: accent
+        case .snippets: .indigo
         case .reminders: colorScheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.12)
         }
     }
@@ -751,7 +772,7 @@ struct LauncherView: View {
             if canSend {
                 Button {
                     cancelPending()
-                    _ = model.beginSend(item)
+                    beginActions(item)
                 } label: {
                     Image(systemName: "arrow.turn.up.right")
                         .font(.system(size: 14, weight: .medium))
@@ -774,7 +795,8 @@ struct LauncherView: View {
         .contextMenu {
             if model.sendTitle == nil {
                 if canSend {
-                    Button("Open", systemImage: "arrow.up.right.square") { open(item) }
+                    Button("Run Action…", systemImage: "wand.and.stars") { showActions(item) }
+                    Button(item.source.isLibrary ? "Copy" : "Open", systemImage: "arrow.up.right.square") { open(item) }
                     Button("Quick Look", systemImage: "eye") { _ = preview(item) }
                 }
                 if let url = item.url, url.scheme?.lowercased() == "https",
@@ -784,8 +806,7 @@ struct LauncherView: View {
                             openClipboard(.history)
                         } else { model.actionError = ClipStore.shared.errorMessage }
                     }
-                    #if os(iOS)
-                    Button("Save Link to Keyboard", systemImage: "keyboard") {
+                    Button("Save Link as Snippet", systemImage: "text.book.closed") {
                         Task {
                             do {
                                 try await KeyboardBridge.saveLink(url: url, title: String(item.title.prefix(60)),
@@ -794,13 +815,12 @@ struct LauncherView: View {
                             } catch { model.actionError = "Couldn’t save this link. Check its length and the keyboard library." }
                         }
                     }
-                    #endif
                 }
                 if canEnter {
                     Button("Browse folder", systemImage: "folder") { _ = model.enterFolder(item) }
                 }
             }
-            if model.isGlobalSearch {
+            if model.isGlobalSearch && !item.source.isLibrary {
                 Button(favorite ? "Remove from Favorites" : "Add to Favorites",
                        systemImage: favorite ? "star.slash" : "star") {
                     cancelPending()
@@ -825,7 +845,7 @@ struct LauncherView: View {
             if canSend {
                 Button("Actions", systemImage: "arrow.turn.up.right") {
                     cancelPending()
-                    _ = model.beginSend(item)
+                    beginActions(item)
                 }
             }
         }
@@ -901,7 +921,7 @@ struct LauncherView: View {
                 .font(.headline)
                 .padding(.bottom, 4)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(SearchSource.allCases, id: \.self) { source in
+            ForEach(SearchSource.accounts, id: \.self) { source in
                 setupButton(source)
             }
         }
@@ -941,7 +961,12 @@ struct LauncherView: View {
         } else if let source = model.source, searchProgress == nil,
                   !model.connected(source) || model.missingAccount(source) {
             setupButton(source)
-        } else if model.needsSourceSetup {
+        } else if let source = model.source, source.isLibrary {
+            emptyNote(model.hasQuery ? "No matches" : "No saved items")
+            Button(source == .snippets ? "Open Snippet Library" : "Open Clipboard History") {
+                openClipboard(source == .snippets ? .keyboard : .history)
+            }
+        } else if model.needsSourceSetup && !model.hasQuery {
             welcome
         } else if let progress = searchProgress {
             ProgressView(progress).controlSize(.small)
@@ -1064,7 +1089,7 @@ struct LauncherView: View {
             } else if model.browsing {
                 Text("← back  ·  → browse  ·  ⇧↵ Quick Look  ·  ↵ open").foregroundStyle(.secondary)
             } else if hotKeyLabel != nil, let selected = model.selected {
-                let action = "↵ open"
+                let action = selected.source.isLibrary ? "↵ copy" : "↵ open"
                 let send = model.canSend(selected) ? "  ·  ⇥ actions" : ""
                 Text("⇧↵ Quick Look  ·  \(action)\(send)").foregroundStyle(.secondary)
             }
@@ -1138,11 +1163,30 @@ struct LauncherView: View {
         case .preview: return preview(item)
         case .send:
             cancelPending()
-            return model.sendTitle == nil ? model.beginSend(item) : model.advanceDestination(item)
+            return model.sendTitle == nil ? beginActions(item) : model.advanceDestination(item)
         case .browse:
             cancelPending()
             if model.hasNextStep(item) { return model.advanceDestination(item) }
             return model.enterFolder(item)
+        }
+    }
+
+    @discardableResult
+    private func beginActions(_ item: SearchItem) -> Bool {
+        if item.source.isLibrary { showActions(item); return true }
+        return model.beginSend(item)
+    }
+
+    private func showActions(_ item: SearchItem) {
+        guard model.sendTitle == nil, model.canUse(item) else {
+            model.actionError = "This item is no longer available."
+            return
+        }
+        cancelPending()
+        if let entry = model.libraryEntry(item) {
+            actionSubject = ActionSubject(item: item, text: entry.text.isEmpty ? item.title : entry.text)
+        } else {
+            actionSubject = ActionSubject(item: item)
         }
     }
 
@@ -1170,6 +1214,10 @@ struct LauncherView: View {
     }
 
     private func openResult(_ item: SearchItem) {
+        if item.source.isLibrary {
+            if !model.copyLibraryItem(item) { model.actionError = "This item changed. Select it again." }
+            return
+        }
         let context = searchContext
         let learningQuery = model.isGlobalSearch ? context.query : ""
         let operation = UUID()
@@ -1203,6 +1251,7 @@ struct LauncherView: View {
 
     private func openInDefaultApp(_ item: SearchItem, context: SearchContext) async throws {
         switch item.source {
+        case .clipboard, .snippets: throw RecordHandoff.Failure.unavailable
         case .calendar, .contacts, .reminders:
             let record = try await RecordHandoff.resolve(item, model: model)
             try Task.checkCancellation()
@@ -1226,6 +1275,7 @@ struct LauncherView: View {
 
     @discardableResult
     private func preview(_ item: SearchItem) -> Bool {
+        if item.source.isLibrary { showActions(item); return true }
         guard activeOperation == nil, !model.navigationLoading, model.sendTitle == nil, previewURL == nil else { return false }
         guard model.canUse(item) else { return false }
         cancelPending()

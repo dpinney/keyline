@@ -145,11 +145,7 @@ struct ClipboardView: View {
                 case .newText: ClipEditor(clip: nil, saved: resetFilters)
                 case .settings: ClipPreferences()
                 case .keyboard:
-                    #if os(iOS)
                     KeyboardLibraryView()
-                    #else
-                    EmptyView()
-                    #endif
                 case .preview(let id): ClipPreview(id: id)
                 case .edit(let clip): ClipEditor(clip: clip)
                 }
@@ -178,9 +174,7 @@ struct ClipboardView: View {
                     startScan()
                     #endif
                 case .keyboard:
-                    #if os(iOS)
                     shown = .keyboard
-                    #endif
                 case .history:
                     #if os(macOS)
                     searching = true
@@ -283,8 +277,8 @@ struct ClipboardView: View {
                     Button("Select Items", systemImage: "checkmark.circle") { selecting = true }
                         .disabled(store.clips.isEmpty)
                     Button("Clipboard Settings", systemImage: "gearshape") { shown = .settings }
+                    Button("Snippet Library", systemImage: "text.book.closed") { shown = .keyboard }
                     #if os(iOS)
-                    Button("Keyboard Library", systemImage: "keyboard") { shown = .keyboard }
                     Button("Scan Document", systemImage: "doc.viewfinder", action: startScan)
                     #endif
                 } label: {
@@ -504,6 +498,7 @@ struct ClipboardView: View {
             }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
             Spacer()
+            Button("Snippets", systemImage: "text.book.closed") { shown = .keyboard }
             if store.monitoring {
                 Button("Pause Capture", systemImage: "pause.circle") { store.monitoring = false }
             } else {
@@ -522,6 +517,10 @@ struct ClipboardView: View {
                 if store.copyNext() { announce("Copied next item") }
             }
             Spacer()
+            Button {
+                if store.copyNext(plain: true) { announce("Copied as plain text") }
+            } label: { Label("Copy Next Plain", systemImage: "textformat").labelStyle(.iconOnly) }
+            .help("Copy next as plain text")
             Button("Clear Queue") { store.clearQueue() }
         }
         .font(.callout).padding(.horizontal, 16).frame(minHeight: 42)
@@ -724,6 +723,8 @@ private struct ClipPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var editing: HistoryClip?
+    @State private var actionSubject: ActionSubject?
+    @State private var findings: [ClipIntelligence.Finding] = []
     @State private var newBoardFor: UUID?
     @State private var deleting = false
     @State private var notice: String?
@@ -746,12 +747,10 @@ private struct ClipPreview: View {
                                 if let editInParent { editInParent(clip) } else { editing = clip }
                             }
                             ClipOrganizeActions(clip: clip, newBoardFor: $newBoardFor)
-                            #if os(iOS)
-                            if !clip.text.isEmpty, clip.kind != .file {
-                                Button("Save Keyboard Snippet", systemImage: "keyboard") { saveSnippet(clip) }
-                                    .disabled(clip.text.utf8.count > 2048)
+                            if !clip.actionableText.isEmpty, clip.kind != .file {
+                                Button("Save Snippet", systemImage: "text.book.closed") { saveSnippet(clip) }
+                                    .disabled(clip.actionableText.utf8.count > 2048)
                             }
-                            #endif
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
                         } label: {
                             Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
@@ -769,6 +768,7 @@ private struct ClipPreview: View {
                                 Text(verbatim: clip.text).textSelection(.enabled).lineSpacing(3)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            intelligence(clip)
                             Divider()
                             Group {
                                 if let board = clip.board { Label(board, systemImage: "rectangle.stack") }
@@ -792,6 +792,7 @@ private struct ClipPreview: View {
                     .padding(16)
                 }
                 .sheet(item: $editing) { snapshot in ClipEditor(clip: snapshot) }
+                .sheet(item: $actionSubject) { ActionPalette(subject: $0) }
                 .confirmationDialog("Delete this item?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete Item", role: .destructive) {
                         if store.delete(clip) {
@@ -842,16 +843,63 @@ private struct ClipPreview: View {
         }
     }
 
-    #if os(iOS)
+    @ViewBuilder
+    private func intelligence(_ clip: HistoryClip) -> some View {
+        if clip.kind == .image && store.recognizesImages && clip.recognizedText == nil {
+            if store.recognitionFailures.contains(clip.id) {
+                Text("Couldn’t recognize or save the text. The image is still available.").font(.callout)
+                Button("Retry Text Recognition") { store.retryRecognition(clip.id) }
+            } else {
+                ProgressView("Recognizing text…").controlSize(.small)
+            }
+        }
+        if let text = clip.recognizedText, !text.isEmpty, text != clip.text {
+            Divider()
+            HStack {
+                Label("Text in image", systemImage: "text.viewfinder").font(.headline)
+                Spacer()
+                Button("Copy Text") { if store.copyText(text) { notice = "Copied text" } }
+            }
+            Text(verbatim: text).textSelection(.enabled)
+        }
+        if clip.kind != .file, !clip.actionableText.isEmpty {
+            Button("Actions", systemImage: "wand.and.stars") {
+                actionSubject = ActionSubject(text: clip.actionableText, title: clip.title)
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .buttonStyle(.bordered)
+            .task(id: clip.actionableText) {
+                findings = []
+                let text = clip.actionableText
+                let detected = await Task.detached(priority: .utility) { ClipIntelligence.findings(in: text) }.value
+                if !Task.isCancelled { findings = detected }
+            }
+            ForEach(findings, id: \.self) { match in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(match.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: match.value).lineLimit(3).textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button {
+                        if store.copyText(match.value) { notice = "Copied " + match.kind.rawValue.lowercased() }
+                    } label: { Label("Copy " + match.kind.rawValue, systemImage: "doc.on.doc").labelStyle(.iconOnly) }
+                    Button {
+                        actionSubject = ActionSubject(text: match.value)
+                    } label: { Label("Actions for " + match.kind.rawValue, systemImage: "wand.and.stars").labelStyle(.iconOnly) }
+                }
+            }
+        }
+    }
+
     private func saveSnippet(_ clip: HistoryClip) {
         Task {
             do {
-                try await KeyboardBridge.saveSnippet(text: clip.text, title: clip.title)
-                notice = "Saved to Keyboard Library"
+                try await KeyboardBridge.saveSnippet(text: clip.actionableText, title: String(clip.title.prefix(60)))
+                notice = "Saved to Snippet Library"
             } catch { notice = "Couldn’t save the snippet. Check its length and available storage." }
         }
     }
-    #endif
 }
 
 private struct ClipEditor: View {
@@ -957,7 +1005,13 @@ private struct ClipPreferences: View {
                 } header: { Text("Storage") } footer: {
                     Text("At 500 items or 64 MB, the oldest items are removed first. Pins and pinboard items are kept until you remove them.")
                 }
-                Section("Sync Pinned Items") { ClipSyncSettings() }
+                Section {
+                    Toggle("Recognize text in images", isOn: $store.recognizesImages)
+                } footer: {
+                    Text("Keyline reads saved images on this device. Turning this off stops new recognition. Existing text stays with its image.")
+                }
+                PastePreferences(store: store)
+                Section("Sync Across Devices") { ClipSyncSettings() }
                 Section {
                     Button("Clear Recent Items", role: .destructive) { includingPins = false; clearing = true }
                         .disabled(!store.clips.contains { !$0.protected })

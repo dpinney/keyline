@@ -38,16 +38,22 @@ struct HistoryClip: Identifiable, Codable, Equatable, Sendable {
     var source: String?
     var pinned = false
     var board: String?
+    var recognizedText: String?
+
+    var actionableText: String {
+        guard let recognizedText, !recognizedText.isEmpty, recognizedText != text else { return text }
+        return text.isEmpty ? recognizedText : text + "\n" + recognizedText
+    }
 
     var title: String {
         if !name.isEmpty { return name }
         if kind == .file, let url = URL(string: text) { return url.lastPathComponent }
-        let firstLine = text.prefix(120).split(whereSeparator: \.isNewline).first
+        let firstLine = (text.isEmpty ? recognizedText ?? "" : text).prefix(120).split(whereSeparator: \.isNewline).first
         return firstLine.map(String.init) ?? (kind == .image ? "Image" : "Text")
     }
 
     var protected: Bool { pinned || board != nil }
-    var byteCount: Int { text.utf8.count + (imageData?.count ?? 0) + (rtf?.count ?? 0) }
+    var byteCount: Int { text.utf8.count + (recognizedText?.utf8.count ?? 0) + (imageData?.count ?? 0) + (rtf?.count ?? 0) }
 
     func expiration(days: Int) -> Date {
         protected || days <= 0 ? .distantFuture : created.addingTimeInterval(Double(days) * 86_400)
@@ -59,14 +65,15 @@ struct HistoryClip: Identifiable, Codable, Equatable, Sendable {
     }
 
     func matches(_ terms: [String]) -> Bool {
-        let fields = [text, title, source ?? "", board ?? "", kind == .richText ? "rich text" : kind.rawValue]
+        let fields = [text, recognizedText ?? "", title, source ?? "", board ?? "", kind == .richText ? "rich text" : kind.rawValue]
         return terms.allSatisfy { term in
             fields.contains { $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil }
         }
     }
 
     var valid: Bool {
-        guard text.utf8.count <= 1_000_000, name.utf8.count <= 256, (board?.utf8.count ?? 0) <= 80,
+        guard (recognizedText == nil || kind == .image), (recognizedText?.utf8.count ?? 0) <= 128_000,
+              text.utf8.count <= 1_000_000, name.utf8.count <= 256, (board?.utf8.count ?? 0) <= 80,
               (source?.utf8.count ?? 0) <= 1_024, (imageData?.count ?? 0) <= 8_000_000,
               (rtf?.count ?? 0) <= 8_000_000, (imageData != nil) == (kind == .image),
               (rtf != nil) == (kind == .richText), kind == .image || !text.isEmpty else { return false }
@@ -104,6 +111,7 @@ enum ClipboardRules {
             incoming.pinned = previous.pinned
             incoming.board = previous.board
             if incoming.name.isEmpty { incoming.name = previous.name }
+            incoming.recognizedText = clip.recognizedText ?? previous.recognizedText
             incoming.source = clip.source ?? previous.source
         }
         copy.insert(incoming, at: 0)
@@ -272,6 +280,14 @@ final class ClipStore: ObservableObject {
     private var disk: ClipboardDisk?
     var storageAvailable: Bool { disk != nil }
     private var expiryTimer: Timer?
+    private var recognition: Task<Void, Never>?
+    @Published private(set) var recognitionFailures = Set<UUID>()
+    @Published var recognizesImages: Bool {
+        didSet {
+            defaults.set(recognizesImages, forKey: "clipboard.ocr")
+            if recognizesImages { recognitionFailures.removeAll(); scheduleRecognition() }
+        }
+    }
     #if os(macOS)
     private var monitor: Timer?
     private var changeCount = 0
@@ -283,6 +299,7 @@ final class ClipStore: ObservableObject {
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("Keyline/Clipboard", isDirectory: true)
         self.defaults = defaults
+        recognizesImages = defaults.object(forKey: "clipboard.ocr") as? Bool ?? true
         monitoring = defaults.bool(forKey: "clipboard.monitoring")
         retentionDays = defaults.object(forKey: "clipboard.days") as? Int ?? 30
         excludedApps = defaults.string(forKey: "clipboard.exclusions") ?? ""
@@ -294,10 +311,41 @@ final class ClipStore: ObservableObject {
         guard expiryTimer == nil else { return }
         #if os(macOS)
         configureMonitor()
+        #elseif !SWIFT_PACKAGE
+        KeyboardQueueBridge.shared.start(store: self)
         #endif
         expiryTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.prune() }
         }
+        scheduleRecognition()
+    }
+
+    // Run one Vision request at a time. Recheck identity after the await and
+    // merge into the latest record so edits, deletes and pin changes win.
+    private func scheduleRecognition() {
+        guard expiryTimer != nil, recognizesImages, recognition == nil,
+              let next = clips.first(where: { $0.kind == .image && $0.recognizedText == nil &&
+                  !recognitionFailures.contains($0.id) && $0.expiration(days: retentionDays) > Date() }),
+              let image = next.imageData else { return }
+        let id = next.id
+        recognition = Task { [weak self] in
+            let result = await Task.detached(priority: .utility) { try? ClipIntelligence.recognize(image) }.value
+            guard let self else { return }
+            defer { recognition = nil; scheduleRecognition() }
+            guard recognizesImages, let i = clips.firstIndex(where: { $0.id == id && $0.imageData == image }),
+                  clips[i].recognizedText == nil else { return }
+            var updated = clips
+            updated[i].recognizedText = result
+            // Search metadata should never cause another saved item to be evicted.
+            if result == nil || ClipboardRules.bounded(updated)?.count != clips.count || !commit(updated) {
+                recognitionFailures.insert(id)
+            }
+        }
+    }
+
+    func retryRecognition(_ id: UUID) {
+        recognitionFailures.remove(id)
+        scheduleRecognition()
     }
 
     func refresh() {
@@ -313,6 +361,7 @@ final class ClipStore: ObservableObject {
             }
         }
         prune()
+        scheduleRecognition()
         updateKeyboard()
     }
 
@@ -358,6 +407,8 @@ final class ClipStore: ObservableObject {
         clips = bounded
         let ids = Set(clips.map(\.id))
         queue.removeAll { !ids.contains($0) }
+        if !recognitionFailures.isEmpty { recognitionFailures.formIntersection(ids) }
+        scheduleRecognition()
         updateKeyboard()
         return true
     }
@@ -380,7 +431,8 @@ final class ClipStore: ObservableObject {
 
     @discardableResult
     func addImage(_ data: Data, text: String = "") -> Bool {
-        add(HistoryClip(text: text, kind: .image, imageData: data))
+        // Scanned pages already carry their reviewed text as a caption.
+        add(HistoryClip(text: text, kind: .image, imageData: data, recognizedText: text.isEmpty ? nil : ""))
     }
 
     private static func imageType(_ data: Data) -> String? {
@@ -411,12 +463,15 @@ final class ClipStore: ObservableObject {
     }
 
     @discardableResult
-    func applySync(_ items: [HistoryClip], removingPins: Set<UUID>) -> Bool {
+    func applySync(_ items: [HistoryClip], removingPins: Set<UUID>,
+                   removingHistory: Set<UUID> = [], includeHistory: Bool = false) -> Bool {
         guard items.count <= 500, Set(items.map(\.id)).count == items.count,
-              items.allSatisfy({ $0.protected && !removingPins.contains($0.id) && acceptable($0) }) else {
+              (includeHistory || removingHistory.isEmpty),
+              items.allSatisfy({ ($0.protected || includeHistory) && $0.kind != .file &&
+                  !removingPins.contains($0.id) && !removingHistory.contains($0.id) && acceptable($0) }) else {
             return fail("The shared collection contains a duplicate, invalid, or unpinned clip.")
         }
-        var next = clips
+        var next = clips.filter { !removingHistory.contains($0.id) || $0.kind == .file }
         for index in next.indices where removingPins.contains(next[index].id) {
             next[index].pinned = false
             next[index].board = nil
@@ -486,9 +541,9 @@ final class ClipStore: ObservableObject {
     func clearQueue() { queue.removeAll() }
 
     @discardableResult
-    func copyNext() -> Bool {
+    func copyNext(plain: Bool = false) -> Bool {
         prune()
-        guard let id = queue.first, let next = clips.first(where: { $0.id == id }), copy(next) else { return false }
+        guard let id = queue.first, let next = clips.first(where: { $0.id == id }), copy(next, plain: plain) else { return false }
         queue.removeFirst()
         return true
     }
@@ -510,6 +565,12 @@ final class ClipStore: ObservableObject {
         guard isCurrent(clip) else { return fail("This item changed. Select it again.") }
         guard !plain || !clip.text.isEmpty else { return fail("This item has no plain text.") }
         return write(clip, plain: plain)
+    }
+
+    @discardableResult
+    func copyText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        return write(HistoryClip(text: text, kind: .text), plain: true)
     }
 
     private func write(_ clip: HistoryClip, plain: Bool) -> Bool {

@@ -32,6 +32,29 @@ final class KeylineUITests: XCTestCase {
         field.typeText(token)
         XCTAssertTrue(copy.waitForExistence(timeout: 10))
         capture("Keyline-iPhone-Clipboard")
+
+        // Repeat the same search outside history, then run a local action.
+        app.terminate()
+        app.launch()
+        let launcher = app.textFields.firstMatch
+        XCTAssertTrue(launcher.waitForExistence(timeout: 25))
+        launcher.tap()
+        launcher.typeText(token)
+        let run = app.buttons["launcher-run-action"]
+        XCTAssertTrue(run.waitForExistence(timeout: 12))
+        run.tap()
+        let action = app.textFields["action-query"]
+        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        action.tap()
+        action.typeText("upper")
+        let upper = app.buttons["action-upper"]
+        XCTAssertTrue(upper.waitForExistence(timeout: 10))
+        upper.tap()
+        let preview = app.staticTexts["action-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertEqual(preview.label, token.uppercased())
+        XCTAssertTrue(app.buttons["action-result-copy"].exists)
+        capture("Keyline-iPhone-Run-Action")
     }
     #endif
 

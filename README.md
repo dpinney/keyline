@@ -1,16 +1,26 @@
 # Keyline
 
-Search Google Drive, Fastmail, Calendar, Contacts and Reminders from one field on Mac and iPhone. Start with the name, subject or initials. **Return** opens the selection, **Shift+Return** shows Quick Look and **Tab** lets you choose an action or a person. On iPhone, type as soon as Keyline opens, then tap a result, its eye or its action arrow.
+Search clipboard history, snippets, Google Drive, Fastmail, Calendar, Contacts and Reminders from one field on Mac and iPhone. Type a snippet alias, part of a clip or a file name. **Return** copies a clip or snippet and opens an account result. Choose **Clipboard** or **Snippets** for a strictly local search. The empty All view keeps clip contents out of sight.
+
+## Run an action
+
+Select a result and tap the wand or press **⌘K**. Type a verb like **summarize**, **uppercase**, **schedule tomorrow at 9**, **email**, **append** or **translate**. The same menu is available in a clip’s preview. Use **Manage actions** to save a text template or a named Shortcut on this device.
+
+- Actions use the selected text, or the title and available public link for an account result. A summary extracts sentences from that input. Keyline doesn’t download the underlying document to summarize it.
+- Review drafts, file changes and Shortcut inputs before confirming. Append supports existing UTF-8 text and Markdown files up to 8 MB including the addition. System translation is available from iOS 17.4 and macOS 14.4. Earlier versions offer a Shortcut named Translate.
+- **Shift+Return** opens Quick Look for account items. **Tab** lets you choose an action or a person. For clips and snippets both keys open the action menu.
 
 ## Clipboard and keyboard
 
 Open the clipboard beside Settings. Search by content, title, type or source. Pin an item, put it on a named board, edit it, drag it out, copy plain text, combine a selection or queue items for reuse. Right-click or hold a web result in the launcher to save its link. No account is required.
 
-- **Mac** — Enable automatic capture in Clipboard Settings. Press **⌃⌥V** from another app to search, then **Return** to copy and return. Press **⌘V** in the destination. If the shortcut is taken, use **Clipboard → Quick Clips**. **⇧⌘V** opens full history in Keyline.
+Saved screenshots and images are searchable after on-device text recognition. Open a clip to copy its text, a detected date, phone number, street address or likely tracking number. **Clean link** offers a copy without common advertising parameters. The original stays intact. Review the proposed URL before sharing it.
+
+- **Mac** — Enable automatic capture in Clipboard Settings. Press **⌃⌥V** from another app to search, then **Return** to copy and return. Press **⌘V** in the destination or enable **Paste directly from Quick Clips** and allow Accessibility access. **⇧Return** requests plain text. **⌥Return** takes the next queued clip. Enable **⌃⌥⇧V** for a global queue shortcut. If Keyline cannot confirm the target and permission, paste manually. If the shortcut is taken, use **Clipboard → Quick Clips**. **⇧⌘V** opens full history in Keyline.
 - **iPhone and iPad** — Hold the app icon for Clipboard History, Search, Scan Document or New Text Item. Use Paste, **Save to Keyline** in the share sheet, or a Shortcut with **Get Clipboard → Save Text to Keyline**. A shared item appears when you next open Keyline. Scanning recognizes text on device.
-- **Keyboard** — In **Settings → General → Keyboard → Keyboards → Add New Keyboard**, choose **Keyline**. Leave Full Access off. In Keyline, open **Clipboard → Keyboard**. Type an alias in the keyboard and tap the result to insert it. Enable history sharing separately under Clipboard Settings. [Setup, import and privacy](KeyboardKit/README.md).
+- **Keyboard** — In **Settings → General → Keyboard → Keyboards → Add New Keyboard**, choose **Keyline**. Leave Full Access off. In Keyline, open **Clipboard → Keyboard**. Type an alias in the keyboard and tap the result to insert it. Enable history and queue sharing separately under Clipboard Settings. **Paste Next** inserts eligible queued text for ten minutes. The keyboard has its own position, which resets if iOS restarts it. [Setup, import and privacy](KeyboardKit/README.md).
 - **Upgrading from Keyline Keyboard** — Install Keyline on the same phone first. Verify your existing snippets and pins in the new library before removing the standalone app. Both builds use the original protected catalog. A keyboard with the new name must be enabled separately.
-- **Sync** — Choose the same private folder on both devices in Clipboard Settings to sync pinned and board items. Leave this off to keep everything on the device. Do not use a public folder.
+- **Sync** — Choose the same private folder on both devices in **Clipboard Settings → Sync Across Devices**. Pins and boards sync when connected. Opt into recent history, saved snippets and links, or launcher settings separately on each device. Synced launcher choices include assigned abbreviations, favorites and the destination suggestion setting. Sign-ins, capture options and learned searches stay local. **Sync Now** retries changes after reconnecting. Folder delivery can take time. History deletion and expiry can propagate across devices. Configure retention on each device before enabling history sync.
 
 ## Connect an account
 
@@ -59,7 +69,7 @@ If a saved result or a file you selected with the arrow keys disappears during a
 
 ## Upgrading an existing installation
 
-There are five sources on both platforms. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. The old file index and account sync are retired. Clipboard sharing and pin sync operate separately from the search index. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
+Both platforms search five account sources and two local collections. Keyline no longer reads local files, Spotlight, Apple Mail, iCloud Mail, Safari, apps or shortcut lists. The old file index and account sync are retired. Separate local indexes let you search a new clip without rebuilding the account indexes. Saved shortcuts to removed sources stop appearing. You can still share an account result from Keyline. Your original files, messages and Apple records stay where they are.
 
 The Mac updaters in 0.11 and 0.12 sign the first automatic upgrade with the previous sandbox permissions. The new app has no readers for those retired sources. To apply the smaller permission set right away, use the new direct installer over your existing direct installation. TestFlight uses its own signed permissions.
 

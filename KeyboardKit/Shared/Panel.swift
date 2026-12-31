@@ -194,10 +194,10 @@ private final class ResultCell: UITableViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    func bind(_ item: Item) {
+    func bind(_ item: Item, queue: Bool) {
         identity = item.id
         var config = defaultContentConfiguration()
-        config.image = UIImage(systemName: item.isPinned ? "pin.fill" : item.kind.symbol)
+        config.image = UIImage(systemName: queue ? "list.number" : item.isPinned ? "pin.fill" : item.kind.symbol)
         config.imageProperties.tintColor = item.isPinned ? .systemOrange : .keylineTint
         config.imageProperties.reservedLayoutSize = CGSize(width: 20, height: 20)
         config.directionalLayoutMargins = .init(top: 2, leading: 10, bottom: 2, trailing: 10)
@@ -212,7 +212,8 @@ private final class ResultCell: UITableViewCell {
         contentConfiguration = config
         accessibilityLabel = [item.isPinned ? "Pinned" : "", item.kind.rawValue, item.title, item.alias, item.value]
             .filter { !$0.isEmpty }.joined(separator: ", ")
-        accessibilityHint = "Insert at cursor"
+        if queue { accessibilityLabel = item.title + ", " + item.preview }
+        accessibilityHint = queue && item.value.isEmpty ? "Restart without inserting" : "Insert at cursor"
         accessibilityTraits = .button
         accessoryView = item.isSession ? remove : nil
         remove.accessibilityLabel = "Delete session clip, \(item.preview)"
@@ -293,7 +294,13 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
     private struct Snapshot: Equatable {
         let catalog: Data?
         let history: Data?
+        let queue: Data?
     }
+    // A keyboard can be recreated between text fields. Share only random,
+    // memory-only progress tokens across instances in the same process.
+    private static var cursor = KeyboardQueueCursor()
+    private var ordered: [KeyboardPasteQueue.Entry] = []
+    private var queueRow: Item?
     private var snapshotData: Snapshot?
     private var unavailable = false
     private var samples = true
@@ -462,17 +469,26 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
     private func perform(_ job: KeyboardRequests.Request) {
         let previous = snapshotData
         let fallback = unavailable
+        let checkingQueue = queueRow != nil && {
+            if case .insert(_, 0, _) = job.action { return true }
+            return false
+        }()
         let defaults = self.defaults
         reader.async { [weak self] in
             let response: Response
             do {
-                if job.action != .load && fallback {
+                if checkingQueue {
+                    // A queue tap only needs the bounded queue snapshot.
+                    let current = try KeyboardPasteQueue.snapshot(by: Catalog.storeURL())
+                    response = current != nil && current == previous?.queue ? .current : .stale
+                } else if job.action != .load && fallback {
                     // Bundled samples and memory-only selections have no shared snapshot.
                     response = .current
                 } else {
                     let url = try Catalog.storeURL()
                     let data = Snapshot(catalog: try Catalog.snapshot(at: url),
-                                        history: try? KeyboardHistory.snapshot(by: url))
+                                        history: try? KeyboardHistory.snapshot(by: url),
+                                        queue: try? KeyboardPasteQueue.snapshot(by: url))
                     if data == previous && !fallback {
                         response = .current
                     } else if job.action == .load {
@@ -496,10 +512,21 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
         case .apply: break
         }
 
-        if case let .insert(_, _, id) = job.action {
+        if case let .insert(_, row, id) = job.action {
             // A tap authorizes this exact live row in this exact document only.
             guard window != nil, !loading, job.matches(document: documentID?(), items: items) else { return }
             guard case .current = response else { reload(); return }
+            if row == 0, let queueRow, queueRow.id == id {
+                if queueRow.value.isEmpty {
+                    Self.cursor = KeyboardQueueCursor()
+                    redraw()
+                    announce("Queue restarted")
+                } else if let token = UUID(uuidString: id), insert != nil,
+                          let text = Self.cursor.take(token, in: ordered) {
+                    commit(text)
+                } else { redraw() }
+                return
+            }
             if let text = engine.take(id, kind: kind, limit: resultLimit) { commit(text) }
             else { redraw() }
             return
@@ -511,10 +538,12 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
             engine.replace(with: replacement)
             self.samples = samples
             snapshotData = data
+            ordered = (try? KeyboardPasteQueue.decode(data.queue)) ?? []
             unavailable = false
         case .unavailable, .stale:
             try? engine.refresh(Catalog(), defaults: defaults)
             snapshotData = nil
+            ordered = []
             unavailable = true
             samples = true
         }
@@ -581,6 +610,21 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
         choosing = false
         if loading { engine.purge(Date()) }
         items = loading ? [] : engine.results(kind: kind, limit: resultLimit)
+        queueRow = nil
+        let now = Date()
+        ordered.removeAll { $0.expires <= now }
+        if !loading, !ordered.isEmpty, engine.query.isEmpty, kind == nil {
+            if let next = Self.cursor.next(in: ordered, now: now),
+               let index = ordered.firstIndex(where: { $0.token == next.token }) {
+                queueRow = Item(id: next.token.uuidString, kind: .history,
+                                title: "Paste Next · \(index + 1) of \(ordered.count)", alias: "", value: next.text)
+            } else {
+                // Keep a second tap from inserting an unrelated snippet.
+                queueRow = Item(id: "queue-restart", kind: .history, title: "Queue complete · Restart",
+                                alias: "", value: "")
+            }
+            if let queueRow { items.insert(queueRow, at: 0) }
+        }
         message?.invalidate()
         showQuery()
         count.text = loading ? "" : "\(items.count)"
@@ -599,7 +643,8 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
         table.contentOffset = .zero
         setNeedsLayout()
         expiry?.invalidate()
-        if let deadline = engine.nextExpiry {
+        let nextQueueExpiry = ordered.map(\.expires).min()
+        if let deadline = [engine.nextExpiry, nextQueueExpiry].compactMap({ $0 }).min() {
             let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
                 Task { @MainActor in self?.redraw() }
             }
@@ -612,7 +657,7 @@ final class Panel: UIView, UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "item", for: indexPath) as! ResultCell
-        cell.bind(items[indexPath.row])
+        cell.bind(items[indexPath.row], queue: queueRow != nil && indexPath.row == 0)
         cell.onDelete = { [weak self] id in
             self?.engine.delete(id)
             self?.redraw()

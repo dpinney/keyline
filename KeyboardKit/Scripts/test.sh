@@ -5,7 +5,7 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 export CLANG_MODULE_CACHE_PATH="$d/modules"
 swiftc --version
-swiftc -O Shared/Engine.swift Shared/Catalog.swift Shared/Panel.swift Tests/main.swift -o "$d/check"
+swiftc -O Shared/Engine.swift Shared/Catalog.swift Shared/PasteQueue.swift Shared/Panel.swift Tests/main.swift -o "$d/check"
 "$d/check"
 swiftc -parse Shared/*.swift App/*.swift
 swiftc -parse Shared/*.swift Keyboard/*.swift

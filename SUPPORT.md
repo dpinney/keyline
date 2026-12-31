@@ -1,6 +1,12 @@
 # Keyline support
 
-Keyline searches titles across Google Drive, Fastmail, Calendar, Contacts and Reminders. You can use the sources independently. You do not need a separate Keyline account.
+Keyline searches clipboard history, snippets and titles across Google Drive, Fastmail, Calendar, Contacts and Reminders. You can use the sources independently. You do not need a separate Keyline account.
+
+## Clipboard and actions
+
+Save a clip or snippet from Clipboard History. Search by alias, title or text. Tap the wand or press Command-K to run an action. If a new screenshot has no search result, check **Recognize text in images** and open the image to retry. If direct paste on Mac is unavailable, use Command-V. On iPhone enable Keyline in system Keyboard settings, then turn on history or queue sharing in the app.
+
+For sync, open Clipboard Settings on both devices, choose the same private folder and enable the same categories. Check that the folder is downloaded and writable. Use Sync Now. Disconnecting leaves copies in the folder.
 
 ## Getting started
 

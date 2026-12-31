@@ -53,6 +53,10 @@ struct KeylineApp: App {
                     ClipboardAccess.shared.open(.newText)
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                Button("Snippet Library") {
+                    launcher.show()
+                    ClipboardAccess.shared.open(.keyboard)
+                }
                 Button("Quick Clips") { launcher.showClips() }
                 if launcher.quickClipShortcutAvailable {
                     Text("Global shortcut   ⌃⌥V")
@@ -72,12 +76,12 @@ struct KeylineApp: App {
                     if let item = model.selected { model.prefer(item) }
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(model.selected == nil || !model.hasQuery || !model.isGlobalSearch)
+                .disabled(model.selected?.source.isLibrary != false || !model.hasQuery || !model.isGlobalSearch)
                 Button(model.selected.map { model.isFavorite($0) } == true ? "Remove from Favorites" : "Add to Favorites") {
                     if let item = model.selected { model.toggleFavorite(item) }
                 }
                 .keyboardShortcut("d", modifiers: .command)
-                .disabled(model.selected == nil || !model.isGlobalSearch)
+                .disabled(model.selected?.source.isLibrary != false || !model.isGlobalSearch)
                 Button("Refresh Sources") { Task { await model.refreshSources() } }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(model.sendTitle != nil)
@@ -119,7 +123,7 @@ private struct LauncherLifecycle: ViewModifier {
                 #if os(macOS)
                 let environment = ProcessInfo.processInfo.environment
                 if environment["GITHUB_ACTIONS"] == "true", environment["KEYLINE_VERIFY_CLOUD"] == "1" {
-                    guard model.ready, SearchSource.allCases == [.drive, .mail, .calendar, .contacts, .reminders]
+                    guard model.ready, SearchSource.accounts == [.drive, .mail, .calendar, .contacts, .reminders]
                     else { return }
                     #if DEBUG
                     do {

@@ -117,6 +117,10 @@ struct Catalog: Codable, Equatable {
         if let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.org.pinney.KeylineKeyboard") {
             return root.appendingPathComponent("Catalog", isDirectory: true).appendingPathComponent("index.json")
         }
+        #elseif os(macOS)
+        if let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            return root.appendingPathComponent("Keyline/Catalog/index.json")
+        }
         #endif
         throw Engine.Problem.invalidCatalog
     }
@@ -152,10 +156,16 @@ struct Catalog: Codable, Equatable {
     static func writeProtected(_ bytes: Data, to url: URL) throws {
         var directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try directory.setResourceValues(flags)
+        #endif
+        #if os(macOS)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try bytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        #elseif os(iOS)
         try bytes.write(to: url, options: [.atomic, .completeFileProtection])
         #else
         try bytes.write(to: url, options: .atomic)

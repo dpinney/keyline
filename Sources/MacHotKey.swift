@@ -48,10 +48,13 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     private var eventHandler: EventHandlerRef?
     private var hotKeyIsDown = false
     private var clipHotKey: EventHotKeyRef?
+    private var nextHotKey: EventHotKeyRef?
+    private var nextIsDown = false
+    private var nextObserver: AnyCancellable?
     private let quickClips = QuickClipsPanel()
     @Published private(set) var quickClipShortcutAvailable = false
-    func showClips() {
-        quickClips.toggle { [weak self] in
+    func showClips(target: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
+        quickClips.toggle(target: target) { [weak self] in
             self?.show()
             ClipboardAccess.shared.open(.history)
         }
@@ -64,7 +67,20 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             quickClipShortcutAvailable = RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(controlKey | optionKey),
                 id, GetApplicationEventTarget(), 0, &clipHotKey) == noErr
         }
+        nextObserver = MacPasteSettings.shared.$shortcut.sink { [weak self] enabled in
+            self?.setNextShortcut(enabled)
+        }
         startUpdates()
+    }
+
+    private func setNextShortcut(_ enabled: Bool) {
+        if let nextHotKey { UnregisterEventHotKey(nextHotKey) }
+        nextHotKey = nil
+        nextIsDown = false
+        let id = EventHotKeyID(signature: keylineHotKeySignature, id: UInt32.max - 1)
+        MacPasteSettings.shared.registered = enabled && eventHandler != nil &&
+            RegisterEventHotKey(UInt32(kVK_ANSI_V), UInt32(controlKey | optionKey | shiftKey),
+                                id, GetApplicationEventTarget(), 0, &nextHotKey) == noErr
     }
 
     // Launch Services gives the updater its own process. The launcher keeps
@@ -228,6 +244,7 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
     func applicationWillTerminate(_ notification: Notification) {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let clipHotKey { UnregisterEventHotKey(clipHotKey) }
+        if let nextHotKey { UnregisterEventHotKey(nextHotKey) }
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
 
@@ -360,8 +377,10 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
             let kind = GetEventKind(event)
             let modifiers = id.id
             let launcher = Unmanaged<MacLauncherDelegate>.fromOpaque(context).takeUnretainedValue()
+            let destination = modifiers >= .max - 1 && kind == UInt32(kEventHotKeyPressed)
+                ? NSWorkspace.shared.frontmostApplication : nil
             DispatchQueue.main.async { [weak launcher] in
-                launcher?.handleHotKey(kind: kind, modifiers: modifiers)
+                launcher?.handleHotKey(kind: kind, modifiers: modifiers, destination: destination)
             }
             return noErr
         }
@@ -370,9 +389,17 @@ final class MacLauncherDelegate: NSObject, NSApplicationDelegate, ObservableObje
         ) == noErr
     }
 
-    private func handleHotKey(kind: UInt32, modifiers: UInt32) {
+    private func handleHotKey(kind: UInt32, modifiers: UInt32, destination: NSRunningApplication?) {
+        if modifiers == .max - 1 {
+            guard nextHotKey != nil else { return }
+            if kind == UInt32(kEventHotKeyReleased) { nextIsDown = false; return }
+            guard !nextIsDown else { return }
+            nextIsDown = true
+            quickClips.takeNext(target: destination)
+            return
+        }
         if modifiers == .max {
-            if kind == UInt32(kEventHotKeyPressed) { showClips() }
+            if kind == UInt32(kEventHotKeyPressed) { showClips(target: destination) }
             return
         }
         guard activeShortcut?.modifiers == modifiers else { return }

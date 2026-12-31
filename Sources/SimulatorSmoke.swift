@@ -114,7 +114,7 @@ enum CloudSmoke {
             if case .source(let source) = pane { return source }
             return nil
         }
-        guard sources == SearchSource.allCases, sources.count == 5, !model.needsSourceSetup else { throw Failure.scope }
+        guard sources == SearchSource.accounts, sources.count == 5, !model.needsSourceSetup else { throw Failure.scope }
 
         model.launchSearch()
         let timing = try await model.measureEdits(["j", "ju", "jun", "juni", "junip", "junipe", "juniper"])

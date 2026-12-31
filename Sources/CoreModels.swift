@@ -9,7 +9,10 @@ extension URL {
 
 enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
     // Preserve the stored Drive and Fastmail scopes across upgrades.
-    case drive, mail, calendar, contacts, reminders
+    case drive, mail, calendar, contacts, reminders, clipboard, snippets
+
+    static let accounts: [Self] = [.drive, .mail, .calendar, .contacts, .reminders]
+    var isLibrary: Bool { self == .clipboard || self == .snippets }
 
     var title: String {
         switch self {
@@ -18,6 +21,8 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .calendar: "Calendar"
         case .contacts: "Contacts"
         case .reminders: "Reminders"
+        case .clipboard: "Clipboard"
+        case .snippets: "Snippets"
         }
     }
 
@@ -28,6 +33,8 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .calendar: "calendar"
         case .contacts: "person.crop.circle"
         case .reminders: "checklist"
+        case .clipboard: "list.clipboard"
+        case .snippets: "text.book.closed"
         }
     }
 
@@ -38,6 +45,8 @@ enum SearchSource: String, Codable, CaseIterable, Hashable, Sendable {
         case .calendar: "calendar:"
         case .contacts: "contact:"
         case .reminders: "reminder:"
+        case .clipboard: "clipboard:"
+        case .snippets: "snippet:"
         }
     }
 

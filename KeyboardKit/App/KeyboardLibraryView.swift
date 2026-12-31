@@ -1,7 +1,11 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import SwiftUI
 import Combine
 import UniformTypeIdentifiers
+
+extension Notification.Name {
+    static let keylineSnippetsChanged = Notification.Name("Keyline.snippetsChanged")
+}
 
 // The editor and clipboard use one writer for index.json. Always reload before
 // an edit, preserving libraries made by the former standalone app.
@@ -9,7 +13,17 @@ private actor KeyboardWriter {
     static let shared = KeyboardWriter()
 
     func read(edit: ((inout Catalog) throws -> Void)? = nil) throws -> LibrarySnapshot {
-        try LibrarySnapshot.read(edit: edit)
+        let snapshot = try LibrarySnapshot.read(edit: edit)
+        if edit != nil {
+            Task { @MainActor in NotificationCenter.default.post(name: .keylineSnippetsChanged, object: nil) }
+        }
+        return snapshot
+    }
+
+    func permanentItems() throws -> [Item] {
+        let items = try Catalog.decode(Catalog.snapshot(at: Catalog.storeURL())).entries
+        for item in items { _ = try item.validatedBody() }
+        return items
     }
 
     func publish(_ texts: [String], expires: [Date], titles: [String]) throws {
@@ -18,6 +32,23 @@ private actor KeyboardWriter {
 }
 
 enum KeyboardBridge {
+    // Samples and temporary clips are never replicated. A concurrent local edit
+    // must be merged on a fresh snapshot rather than replaced by a stale pull.
+    static func syncItems() async throws -> [Item] {
+        try await KeyboardWriter.shared.permanentItems()
+    }
+
+    static func replaceItems(_ items: [Item], ifUnchanged baseline: [Item]) async throws {
+        guard items != baseline else { return }
+        _ = try await KeyboardWriter.shared.read { catalog in
+            guard catalog.entries == baseline else { throw Catalog.EditError.missing }
+            guard Set(items.map(\.id)).count == items.count, items.allSatisfy({
+                $0.kind != .clip && $0.kind != .history && !$0.id.hasPrefix("saved-") && !$0.id.hasPrefix("history-")
+            }) else { throw Catalog.EditError.invalid }
+            catalog.entries = items
+        }
+    }
+
     static func saveSnippet(text: String, title: String, alias: String = "") async throws {
         guard Engine.validText(text) else { throw Engine.Problem.invalidClip }
         try await save(text: text, kind: .snippet, title: title, alias: alias)
@@ -160,7 +191,7 @@ private final class LibraryState: ObservableObject {
             } catch {
                 library = Catalog()
                 index = nil
-                notice = "Couldn’t read the local library. Unlock your phone and retry. No items were replaced."
+                notice = "Couldn’t read the local library. Unlock your device and retry. No items were replaced."
             }
             busy = false
         }
@@ -219,8 +250,15 @@ struct KeyboardLibraryView: View {
         .alert("Keyline Keyboard", isPresented: Binding(get: { state.notice != nil }, set: { if !$0 { state.notice = nil } })) {
             Button("OK") { state.notice = nil }
         } message: { Text(state.notice ?? "") }
-        .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() } }
+        .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
+        #if os(macOS)
+        .frame(minWidth: 500, minHeight: 440)
+        .formStyle(.grouped)
+        #endif
         .onAppear { state.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .keylineSnippetsChanged)) { _ in
+            state.load()
+        }
         .onChange(of: phase) { _, value in
             if value == .active, !state.picking, !state.exporting, state.editor == nil { state.load() }
             if value == .background { state.preview = ""; state.draft = ""; state.search = "" }
@@ -247,7 +285,7 @@ private struct LibraryList: View {
                                     Image(systemName: "keyboard").font(.title)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text("Set up Keyline").font(.headline)
-                                        Text("Try a reply in the practice field.").font(.subheadline).foregroundStyle(.secondary)
+                                        Text("Add an alias for instant lookup.").font(.subheadline).foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.caption.bold())
@@ -262,16 +300,22 @@ private struct LibraryList: View {
                 }
             }
             .navigationTitle("Keyboard library")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
+            #if os(iOS)
             .searchable(text: $state.search, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Title, alias, text or URL")
+            #else
+            .searchable(text: $state.search, prompt: "Title, alias, text or URL")
+            #endif
             .onChange(of: state.search) { _, text in
                 if text.count > 64 { state.search = String(text.prefix(64)) }
             }
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { KeyboardDoneButton() }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button { state.picking = true } label: { Label("Import JSON from Files", systemImage: "square.and.arrow.down") }
                         Button { state.tab = 2 } label: { Label("Setup and formats", systemImage: "questionmark.circle") }
@@ -282,7 +326,7 @@ private struct LibraryList: View {
                     } label: { Label("Library options", systemImage: "ellipsis.circle") }
                     .disabled(!state.ready)
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     if state.busy { ProgressView() }
                     else {
                         Button { state.editor = Editor() } label: { Label("Add item", systemImage: "plus") }
@@ -388,7 +432,10 @@ private struct ItemForm: View {
                     }.pickerStyle(.segmented)
                     TextField("Title", text: $draft.title).accessibilityLabel("Title")
                     TextField("Short alias (optional)", text: $draft.alias)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
                         .accessibilityLabel("Short alias, optional")
                     Toggle(isOn: $draft.pinned) { Label("Pin near the top", systemImage: "pin") }
                 } footer: {
@@ -396,9 +443,14 @@ private struct ItemForm: View {
                 }
                 Section {
                     TextField(draft.kind == .snippet ? "Text to insert" : "https://example.com/", text: $draft.value, axis: .vertical)
+                        #if os(iOS)
                         .keyboardType(draft.kind == .snippet ? .default : .URL)
+                        #endif
                         .lineLimit(3...10)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
                         .privacySensitive()
                 } header: {
                     Text(draft.kind == .snippet ? "Snippet" : "HTTPS address")
@@ -417,7 +469,9 @@ private struct ItemForm: View {
             }
             .disabled(state.busy)
             .navigationTitle(draft.replacing ? "Edit item" : "New item")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .interactiveDismissDisabled(state.busy)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { state.editor = nil }.disabled(state.busy) }
@@ -433,7 +487,7 @@ private struct ItemForm: View {
                 }
             }
         }
-        .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() } }
+        .overlay { if phase != .active { Rectangle().fill(.background).ignoresSafeArea() } }
     }
 }
 
@@ -492,7 +546,9 @@ private struct ClipsView: View {
                 }.disabled(!state.ready)
             }
             .navigationTitle("Clips")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar { ToolbarItem(placement: .cancellationAction) { KeyboardDoneButton() } }
             .scrollDismissesKeyboard(.interactively)
             .confirmationDialog("Delete all saved clips?", isPresented: $state.confirmingClips, titleVisibility: .visible) {
@@ -507,6 +563,12 @@ private struct SetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(macOS)
+                Section("Using snippets") {
+                    Text("Give each snippet a short alias. Type it in Keyline’s search field, then press Return to copy. Use Command-K for actions.")
+                    Text("Open Clipboard History to organize your clips and build a paste queue.")
+                }
+                #else
                 Section {
                     Label("Open Settings → General → Keyboard → Keyboards.", systemImage: "1.circle")
                     Label("Tap Add New Keyboard, then choose Keyline.", systemImage: "2.circle")
@@ -523,32 +585,39 @@ private struct SetupView: View {
                     Text(state.samples ? "Type qr in Keyline. Tap Quick reply to insert the sample here. Switch back with the globe." :
                             "Type an alias or part of a title in Keyline. Tap a result to insert it here. Switch back with the globe.")
                 }
+                #endif
                 Section("Using Keyline") {
+                    #if os(iOS)
                     DisclosureGroup("Search and edit a draft") {
                         Text("Results scroll. Tap the filter icon for files, links, snippets or clips. Tap 123 for digits and punctuation. Hold backspace to erase only your search. The arrows move the host cursor. Date inserts today as YYYY-MM-DD.")
                     }
                     DisclosureGroup("Use clipboard history") {
                         Text("Turn on keyboard sharing in Clipboard History. Tap the filter on the keyboard, then History. Keyline includes up to 100 recent text items, each up to 2,048 bytes. Images and longer text stay in the app.")
                     }
+                    #endif
                     DisclosureGroup("Use a Drive link") {
                         Text("In Drive, copy a file’s sharing link. Tap + in Library, choose File, set a title and paste the link. In Mail, Messages or Slack, use the alias to insert it. Check recipient access in Drive.")
                     }
                     DisclosureGroup("Import a JSON library") {
-                        Text("Open Library → More (…) → Import JSON from Files. Review the count before replacing your items. Editing the original file won’t update the phone copy.")
+                        Text("Open Library → More (…) → Import JSON from Files. Review the count before replacing your items. Editing the original file won’t update the imported copy.")
                         Text(#"{"qr":"Thanks for checking."}"#).font(.caption.monospaced()).textSelection(.enabled)
                         Text(#"[{"title":"Guide","alias":"gd","url":"https://example.invalid/guide"}]"#).font(.caption.monospaced()).textSelection(.enabled)
                         Text("Use up to 5,000 items and 4 MB. Files and links require HTTPS.")
                     }
+                    #if os(iOS)
                     DisclosureGroup("Moving from Keyline Keyboard") {
                         Text("Keep the old app installed until you see your snippets and pins here. Keyline uses the same library on this device. Choose Export snippets and links in the Library menu to save a copy. Then switch to the keyboard supplied by Keyline.")
                     }
                     DisclosureGroup("Troubleshoot") {
                         Text("Some apps block custom keyboards. Password and certain phone fields use the system keyboard. If you see Samples only, unlock your phone, open Keyline, then switch keyboards again.")
                     }
+                    #endif
                 }
             }
             .navigationTitle("Set up")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar { ToolbarItem(placement: .cancellationAction) { KeyboardDoneButton() } }
             .scrollDismissesKeyboard(.interactively)
         }

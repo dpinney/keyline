@@ -7,9 +7,10 @@ import EventKit
 #endif
 
 final class SettingsCatalogTests: XCTestCase {
-    func testSearchAndSetupShareExactlyFiveSources() {
+    func testSevenSearchSourcesOnlyFiveRequireSetup() {
         let expected: [SearchSource] = [.drive, .mail, .calendar, .contacts, .reminders]
-        XCTAssertEqual(SearchSource.allCases, expected)
+        XCTAssertEqual(SearchSource.accounts, expected)
+        XCTAssertEqual(SearchSource.allCases, expected + [.clipboard, .snippets])
         XCTAssertEqual(expected.map(\.title), ["Google Drive", "Fastmail", "Calendar", "Contacts", "Reminders"])
         XCTAssertEqual(SettingsGroup.accounts.panes, [.source(.drive), .source(.mail)])
         XCTAssertEqual(SettingsGroup.apple.panes, [.source(.calendar), .source(.contacts), .source(.reminders)])

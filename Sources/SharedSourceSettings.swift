@@ -28,6 +28,7 @@ extension LauncherModel {
             guard connected(source) else { return "Allow access" }
             if missingAccount(source) { return "No synced address books" }
             return contactsCount == 1 ? "1 contact" : "\(contactsCount.formatted()) contacts"
+        case .clipboard, .snippets: return "On this device"
         case .reminders:
             guard connected(source) else { return "Allow access" }
             if missingAccount(source) { return "No synced lists" }

@@ -5,6 +5,23 @@
 	objectVersion = 60;
 	objects = {
 		D58B366B370482DFCDC8DB3F /* KeyboardKit/Shared/Shared.entitlements */ = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "KeyboardKit/Shared/Shared.entitlements"; sourceTree = SOURCE_ROOT; };
+		3788240A5FAC48DF92953680 /* Sources/ClipIntelligence.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipIntelligence.swift"; sourceTree = SOURCE_ROOT; };
+		10BF7E796FB6404785490CDE /* Sources/ClipIntelligence.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 3788240A5FAC48DF92953680; };
+		10DB1417F3C6414C9CAB4865 /* Sources/LibrarySearch.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/LibrarySearch.swift"; sourceTree = SOURCE_ROOT; };
+		8881C8BCCCC9488EAEA3A8B4 /* Sources/LibrarySearch.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 10DB1417F3C6414C9CAB4865; };
+		E986DF2193E947BC8E01DC88 /* Sources/PastePreferences.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/PastePreferences.swift"; sourceTree = SOURCE_ROOT; };
+		79405440B22E430C9D012E6D /* Sources/PastePreferences.swift in Keyline */ = { isa = PBXBuildFile; fileRef = E986DF2193E947BC8E01DC88; };
+		0EF5D616D7D74751BBE2B5AF /* Sources/PastePolicy.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/PastePolicy.swift"; sourceTree = SOURCE_ROOT; };
+		7C48EE0ACE3B45B8BB313CBA /* Sources/PastePolicy.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 0EF5D616D7D74751BBE2B5AF; };
+		4D4FB2397C884F2DAE9D6761 /* Sources/ActionEngine.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ActionEngine.swift"; sourceTree = SOURCE_ROOT; };
+		E2C7970E0B35470584AA152A /* Sources/ActionEngine.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 4D4FB2397C884F2DAE9D6761; };
+		1193555965BF4E52A5FC05B8 /* Sources/ActionPalette.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ActionPalette.swift"; sourceTree = SOURCE_ROOT; };
+		74F2E00CCA1D4C5AAB3D436C /* Sources/ActionPalette.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 1193555965BF4E52A5FC05B8; };
+		A6371A83B65B45F790331FAF /* Sources/SyncEngine.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/SyncEngine.swift"; sourceTree = SOURCE_ROOT; };
+		5F361CFE9CCE4D0DAF25B1F9 /* Sources/SyncEngine.swift in Keyline */ = { isa = PBXBuildFile; fileRef = A6371A83B65B45F790331FAF; };
+		F7FDFA6AB9EA4A8EB8F0A5DB /* KeyboardKit/Shared/PasteQueue.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/PasteQueue.swift"; sourceTree = SOURCE_ROOT; };
+		31487982502F469480DED3CF /* KeyboardKit/Shared/PasteQueue.swift in Keyline */ = { isa = PBXBuildFile; fileRef = F7FDFA6AB9EA4A8EB8F0A5DB; platformFilter = ios; };
+		3A438E3941044CE5A22F4307 /* KeyboardKit/Shared/PasteQueue.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = F7FDFA6AB9EA4A8EB8F0A5DB; };
 		C5555DE98793DF6F02BA0DE6 /* Sources/ClipStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipStore.swift"; sourceTree = SOURCE_ROOT; };
 		3CAC105609EBF1152DBBE1FB /* Sources/ClipStore.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C5555DE98793DF6F02BA0DE6; };
 		7239B7A3C37D86220541E4F2 /* Sources/ClipboardView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/ClipboardView.swift"; sourceTree = SOURCE_ROOT; };
@@ -16,15 +33,15 @@
 		C1E9C12F73822EB25066B0AA /* Sources/QuickClips.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/QuickClips.swift"; sourceTree = SOURCE_ROOT; };
 		85914F1C71315D101FBB63E0 /* Sources/QuickClips.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C1E9C12F73822EB25066B0AA; };
 		2B3124EEA9BB09448615919E /* KeyboardKit/Shared/Engine.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/Engine.swift"; sourceTree = SOURCE_ROOT; };
-		8B81C10EE77D86C1DDC2597C /* KeyboardKit/Shared/Engine.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 2B3124EEA9BB09448615919E; platformFilter = ios; };
+		8B81C10EE77D86C1DDC2597C /* KeyboardKit/Shared/Engine.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 2B3124EEA9BB09448615919E; };
 		08075244F869F293947D81CA /* KeyboardKit/Shared/Catalog.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Shared/Catalog.swift"; sourceTree = SOURCE_ROOT; };
-		851986B155931D22DBEFA9DE /* KeyboardKit/Shared/Catalog.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 08075244F869F293947D81CA; platformFilter = ios; };
+		851986B155931D22DBEFA9DE /* KeyboardKit/Shared/Catalog.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 08075244F869F293947D81CA; };
 		C8B76BE4984878C7DA85F625 /* KeyboardKit/App/KeyboardLibraryView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/App/KeyboardLibraryView.swift"; sourceTree = SOURCE_ROOT; };
-		BBEF815F5142D1D5162BF229 /* KeyboardKit/App/KeyboardLibraryView.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C8B76BE4984878C7DA85F625; platformFilter = ios; };
+		BBEF815F5142D1D5162BF229 /* KeyboardKit/App/KeyboardLibraryView.swift in Keyline */ = { isa = PBXBuildFile; fileRef = C8B76BE4984878C7DA85F625; };
 		587BA1C6F809F5D068C1374C /* Sharing/Inbox.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sharing/Inbox.swift"; sourceTree = SOURCE_ROOT; };
 		05F03E9435718C8C015E950A /* Sharing/Inbox.swift in Keyline */ = { isa = PBXBuildFile; fileRef = 587BA1C6F809F5D068C1374C; platformFilter = ios; };
 		6962A48C9749C098B3E41B4A /* KeyboardKit/Shared/fixtures.json */ = { isa = PBXFileReference; lastKnownFileType = text.json; path = "KeyboardKit/Shared/fixtures.json"; sourceTree = SOURCE_ROOT; };
-		BB9C5D9CC690CDAD17D55F78 /* KeyboardKit/Shared/fixtures.json in Keyline */ = { isa = PBXBuildFile; fileRef = 6962A48C9749C098B3E41B4A; platformFilter = ios; };
+		BB9C5D9CC690CDAD17D55F78 /* KeyboardKit/Shared/fixtures.json in Keyline */ = { isa = PBXBuildFile; fileRef = 6962A48C9749C098B3E41B4A; };
 		C66A5F123E07455D81C13E13 /* KeyboardKit/Keyboard/Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "KeyboardKit/Keyboard/Info.plist"; sourceTree = SOURCE_ROOT; };
 		6B9041F7697C867D190A77A0 /* KeylineKeyboard.appex */ = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeylineKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3D746498114512A68DE0D485 /* KeylineKeyboard in Embed App Extensions */ = { isa = PBXBuildFile; fileRef = 6B9041F7697C867D190A77A0; platformFilter = ios; settings = { ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -34,7 +51,7 @@
 		F6003ACAD4CCEB8B57B7B4C7 /* KeyboardKit/Shared/Panel.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 3907DA6454B028B837BC625F; };
 		F70B41F2B0D8431F444121C7 /* KeyboardKit/Keyboard/KeyboardViewController.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardKit/Keyboard/KeyboardViewController.swift"; sourceTree = SOURCE_ROOT; };
 		14ED44862491913688CC266C /* KeyboardKit/Keyboard/KeyboardViewController.swift in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = F70B41F2B0D8431F444121C7; };
-		1C526DBF648FF3D69E36BDDE /* KeylineKeyboard Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F0A4561661733FA70A6A818D, A45A0E0151EE20FAC3B6EDBF, F6003ACAD4CCEB8B57B7B4C7, 14ED44862491913688CC266C,); runOnlyForDeploymentPostprocessing = 0; };
+		1C526DBF648FF3D69E36BDDE /* KeylineKeyboard Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F0A4561661733FA70A6A818D, 3A438E3941044CE5A22F4307, A45A0E0151EE20FAC3B6EDBF, F6003ACAD4CCEB8B57B7B4C7, 14ED44862491913688CC266C,); runOnlyForDeploymentPostprocessing = 0; };
 		B9F9CB8B1D9A7CFE2E16C5FD /* KeylineKeyboard Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		81B365C429ED0DE1494FBA99 /* KeyboardKit/Shared/fixtures.json in KeylineKeyboard */ = { isa = PBXBuildFile; fileRef = 6962A48C9749C098B3E41B4A; };
 		F80DB2D1F536670C3F6C4866 /* KeyboardKit/Shared/PrivacyInfo.xcprivacy */ = { isa = PBXFileReference; lastKnownFileType = text.xml; path = "KeyboardKit/Shared/PrivacyInfo.xcprivacy"; sourceTree = SOURCE_ROOT; };
@@ -127,7 +144,7 @@
 		BCDEF66B7C32063E2AAB4254 /* KeylineShare proxy */ = { isa = PBXContainerItemProxy; containerPortal = E0AEAF720C5A1BBA91A024BB; proxyType = 1; remoteGlobalIDString = 46FDC2C7066887E8AF87D194; remoteInfo = KeylineShare; };
 		4D8DBE9C6EB5C6F3F35A80B7 /* KeylineShare dependency */ = { isa = PBXTargetDependency; target = 46FDC2C7066887E8AF87D194; targetProxy = BCDEF66B7C32063E2AAB4254; platformFilter = ios; };
 		BE489A7AE058B482CE15F25D /* Embed App Extensions */ = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (3D746498114512A68DE0D485, 2F820F2A38CC56B59307B931,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
-		A7B1FBD3D3C2835161CDD078 /* Clipboard and extensions */ = { isa = PBXGroup; children = (D58B366B370482DFCDC8DB3F, C5555DE98793DF6F02BA0DE6, 7239B7A3C37D86220541E4F2, 1F1178FD5E91ACAAF34CC5E2, 61E199222349DFCC820535B0, C1E9C12F73822EB25066B0AA, 2B3124EEA9BB09448615919E, 08075244F869F293947D81CA, C8B76BE4984878C7DA85F625, 587BA1C6F809F5D068C1374C, 6962A48C9749C098B3E41B4A, C66A5F123E07455D81C13E13, 3907DA6454B028B837BC625F, F70B41F2B0D8431F444121C7, F80DB2D1F536670C3F6C4866, C5073AD96AA26DED3EA7FBD9, F6170FE7CBC348789A3F8FEF,); name = "Clipboard and extensions"; sourceTree = "<group>"; };
+		A7B1FBD3D3C2835161CDD078 /* Clipboard and extensions */ = { isa = PBXGroup; children = (D58B366B370482DFCDC8DB3F, C5555DE98793DF6F02BA0DE6, F7FDFA6AB9EA4A8EB8F0A5DB, A6371A83B65B45F790331FAF, 1193555965BF4E52A5FC05B8, 4D4FB2397C884F2DAE9D6761, 0EF5D616D7D74751BBE2B5AF, E986DF2193E947BC8E01DC88, 10DB1417F3C6414C9CAB4865, 3788240A5FAC48DF92953680, 7239B7A3C37D86220541E4F2, 1F1178FD5E91ACAAF34CC5E2, 61E199222349DFCC820535B0, C1E9C12F73822EB25066B0AA, 2B3124EEA9BB09448615919E, 08075244F869F293947D81CA, C8B76BE4984878C7DA85F625, 587BA1C6F809F5D068C1374C, 6962A48C9749C098B3E41B4A, C66A5F123E07455D81C13E13, 3907DA6454B028B837BC625F, F70B41F2B0D8431F444121C7, F80DB2D1F536670C3F6C4866, C5073AD96AA26DED3EA7FBD9, F6170FE7CBC348789A3F8FEF,); name = "Clipboard and extensions"; sourceTree = "<group>"; };
 		AFE00BC0E694F4BCF5040301 /* KeylineUITests.swift */ = {
 			isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
 			path = UITests/KeylineUITests.swift; sourceTree = "<group>";
@@ -483,6 +500,14 @@
 			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 			    3FCC83049A17F69EA7209ABB /* AppleSources.swift in build */,
 			    3CAC105609EBF1152DBBE1FB,
+			    31487982502F469480DED3CF,
+			    5F361CFE9CCE4D0DAF25B1F9,
+			    74F2E00CCA1D4C5AAB3D436C,
+			    E2C7970E0B35470584AA152A,
+			    7C48EE0ACE3B45B8BB313CBA,
+			    79405440B22E430C9D012E6D,
+			    8881C8BCCCC9488EAEA3A8B4,
+			    10BF7E796FB6404785490CDE,
 			    42D508FB51C4CED9E591BC5E,
 			    DD56E43344995C6C86D7141C,
 			    16035B179026A5F0F3031F14,
@@ -576,8 +601,8 @@
 			buildSettings = {
 			    "CLANG_ENABLE_MODULES" = "YES";
 			    "SDKROOT" = "auto";
-			    "MARKETING_VERSION" = "1.1.0";
-			    "CURRENT_PROJECT_VERSION" = "34";
+			    "MARKETING_VERSION" = "1.2.0";
+			    "CURRENT_PROJECT_VERSION" = "35";
 			    "ENABLE_TESTABILITY" = "YES";
 			    "SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG";
 			    "SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
@@ -589,8 +614,8 @@
 			buildSettings = {
 			    "CLANG_ENABLE_MODULES" = "YES";
 			    "SDKROOT" = "auto";
-			    "MARKETING_VERSION" = "1.1.0";
-			    "CURRENT_PROJECT_VERSION" = "34";
+			    "MARKETING_VERSION" = "1.2.0";
+			    "CURRENT_PROJECT_VERSION" = "35";
 			    "SWIFT_COMPILATION_MODE" = "wholemodule";
 			    "SWIFT_OPTIMIZATION_LEVEL" = "-O";
 			};
