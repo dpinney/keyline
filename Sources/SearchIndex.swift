@@ -224,7 +224,7 @@ struct SearchIndex: Sendable {
         let titleMask: UInt64
         let keywords: [[UInt32]]?
         let extensionLength: UInt8
-        let symbols: UInt16
+        let symbols: UInt32
 
         init(_ item: SearchItem) {
             self.item = item
@@ -311,8 +311,8 @@ struct SearchIndex: Sendable {
         let source: SearchSource
         let keywords: Bool
         let first: UInt8
-        let symbols: UInt16
         let singleExtra: UInt8
+        let symbols: UInt32
 
         init(_ entry: Entry) {
             mask = entry.titleMask
@@ -851,13 +851,15 @@ private enum SearchText {
 
     // A punctuation query has no letters for the usual mask. Normalize
     // canonical equivalents and verify possible matches with String.contains.
-    static func symbols(_ text: String) -> UInt16 {
+    // Keep the lower 16 bits for ASCII punctuation. Use the upper 16 for
+    // UTF-8 byte patterns so a single emoji needn't scan every accented title.
+    static func symbols(_ text: String) -> UInt32 {
         let normalized = text.utf8.allSatisfy { $0 < 128 } ? text : text.decomposedStringWithCanonicalMapping
-        var mask: UInt16 = 0
+        var mask: UInt32 = 0
         for byte in normalized.utf8 {
             switch byte {
             case 0...32, 48...57, 65...90, 97...122: continue
-            case 128...255: mask |= 1 << 15
+            case 128...255: mask |= 1 << (16 + (byte & 15))
             default: mask |= 1 << (byte & 15)
             }
         }

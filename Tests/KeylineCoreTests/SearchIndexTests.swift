@@ -99,6 +99,20 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(index.search("#", fullText: true, contentMatches: [body]), [body])
     }
 
+    func testLiteralFilterAcrossScriptsAndComposedSymbolsMatchesStringSearch() {
+        let names = ["Réunion", "東京", "Связь", "مسودة", "📚 Reading", "🍎 Apple",
+                     "Tasks ☑️", "Draft — notes", "Draft ≠ final", "Notes =\u{0338} final",
+                     "Team 👩🏽‍💻", "Cost\u{037e} plan", "What?", "What_", "What/"]
+        let rows = (0..<720).map { item("\(names[$0 % names.count]) \($0).pdf") }
+        let index = SearchIndex(items: rows)
+        for query in ["📚", "🍎", "☑️", "—", "≠", "=\u{0338}", "👩🏽‍💻", ";", "\u{037e}", "?", "_", "/", "🔍"] {
+            let expected = rows.filter { $0.title.contains(query) }
+            let all = index.search(query, limit: rows.count)
+            XCTAssertEqual(Set(all.map(\.id)), Set(expected.map(\.id)), query)
+            XCTAssertEqual(index.search(query), Array(all.prefix(32)), query)
+        }
+    }
+
     func testFileNameWithoutExtensionBeatsPopularPrefixesButRespectsExplicitLearning() {
         let file = item("Café Plan.PDF", source: .drive)
         let drive = item("CafePlan.docx")
